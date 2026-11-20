@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.pyc
+tools/bin/
+tools/arduino15/
+tools/arduino-user/
+tools/roms/
+tools/icons/
+engine/esp32sim/target/
+build/
+*.egg-info/
+.espsim/
