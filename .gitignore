@@ -13,3 +13,5 @@ build/
 tools/arduino-cli.yaml
 recordings/
 captures/
+tools/esp-idf/
+tools/espressif/

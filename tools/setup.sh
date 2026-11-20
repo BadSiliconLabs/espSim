@@ -3,6 +3,7 @@
 #
 #   tools/setup.sh            install / update everything
 #   tools/setup.sh --desktop  also add an application-menu entry
+#   tools/setup.sh --idf      also install ESP-IDF (about 5 GB) for ESP-IDF projects
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
@@ -45,7 +46,16 @@ $A lib install "Adafruit GFX Library" "Adafruit ILI9341" "Adafruit SSD1306" "Ada
 step "Optional tools"
 command -v ffmpeg >/dev/null && echo "ffmpeg: ok (video recording)" || echo "ffmpeg: missing - install it for video recording (apt install ffmpeg)"
 
-if [ "${1:-}" = "--desktop" ]; then
+IDF_VERSION="v5.5.4"      # the IDF inside Arduino-ESP32 3.3.8, validated by the engine
+if [[ " $* " == *" --idf "* ]]; then
+  step "ESP-IDF $IDF_VERSION (tools/esp-idf, toolchains in tools/espressif)"
+  if [ ! -d tools/esp-idf ]; then
+    git clone --depth 1 --branch "$IDF_VERSION" --recursive --shallow-submodules https://github.com/espressif/esp-idf.git tools/esp-idf
+  fi
+  (cd tools/esp-idf && IDF_TOOLS_PATH="$ROOT/tools/espressif" ./install.sh esp32s3,esp32,esp32c3)
+fi
+
+if [[ " $* " == *" --desktop "* ]]; then
   step "Application menu entry"
   mkdir -p "$HOME/.local/share/applications"
   sed "s|@ROOT@|$ROOT|g" tools/espsim.desktop > "$HOME/.local/share/applications/espsim.desktop"

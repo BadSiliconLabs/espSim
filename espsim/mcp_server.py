@@ -128,7 +128,8 @@ def open_project(path: str) -> str:
 
 @mcp.tool()
 def new_project(path: str, template: str = "blink", board: str = "esp32s3-devkitc-1", name: str | None = None) -> str:
-    """Create and open a project. Templates: empty, blink, oled, tft, neopixel, webserver."""
+    """Create and open a project. Arduino templates: empty, blink, oled, tft, neopixel, webserver.
+    ESP-IDF templates (CMake project in firmware/, main/main.c): idf-hello, idf-blink."""
     return _j(B.call("new_project", path=path, template=template, board=board, name=name))
 
 

@@ -601,8 +601,14 @@ fn setup_c3(o: &Opts) -> esp32c3::Machine {
         attach_wifi(&mut m.bus, o, net_log);
     }
     attach_nearby_networks(&mut m.bus.periph.wifi.link, o);
-    for (flag, on) in [("--board", o.board != "atech14" && o.board != "none"), ("--cam-image", o.cam_image.is_some()), ("--cam-stream", o.cam_stream.is_some()), ("--cam-size", o.cam_size.is_some()), ("--psram-mb", o.psram_mb.is_some()), ("--flash-octal", o.flash_octal), ("--efuse-regs", o.efuse_regs.is_some()), ("--regs-init", o.regs_init.is_some()), ("--regstat", o.regstat.is_some())] {
+    // espSim: a JSON-wired board is the one board the C3 takes
+    let custom = o.board.starts_with("custom:");
+    for (flag, on) in [("--board", o.board != "atech14" && o.board != "none" && !custom), ("--cam-image", o.cam_image.is_some()), ("--cam-stream", o.cam_stream.is_some()), ("--cam-size", o.cam_size.is_some()), ("--psram-mb", o.psram_mb.is_some()), ("--flash-octal", o.flash_octal), ("--efuse-regs", o.efuse_regs.is_some()), ("--regs-init", o.regs_init.is_some()), ("--regstat", o.regstat.is_some())] {
         if on { eprintln!("{} is not available on the C3", flag); std::process::exit(2); }
+    }
+    if custom {
+        m.bus.board = esp_soc::custom_board::make(&o.board).unwrap_or_else(|| usage_error(&format!("--board {}: the circuit did not load", o.board)));
+        m.bus.attach_board_devices();
     }
     m
 }

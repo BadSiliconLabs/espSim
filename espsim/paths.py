@@ -40,6 +40,14 @@ def arduino_config() -> Path:
     return TOOLS / "arduino-cli.yaml"
 
 
+def idf_path() -> Path:
+    return Path(os.environ.get("ESPSIM_IDF_PATH", TOOLS / "esp-idf"))
+
+
+def idf_tools_path() -> Path:
+    return Path(os.environ.get("ESPSIM_IDF_TOOLS_PATH", TOOLS / "espressif"))
+
+
 def icons_dir() -> Path:
     return TOOLS / "icons"
 

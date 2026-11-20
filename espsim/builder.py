@@ -60,6 +60,121 @@ class BuildResult:
                 "log_tail": self.log[-log_tail:]}
 
 
+class IdfBuilder:
+    """ESP-IDF projects (CMakeLists.txt + main/) built with idf.py from tools/esp-idf."""
+
+    def __init__(self):
+        self.idf_path = paths.idf_path()
+        self.tools_path = paths.idf_tools_path()
+        self._env: dict | None = None
+        self._proc: subprocess.Popen | None = None
+        self._lock = threading.Lock()
+
+    def available(self) -> tuple[bool, str]:
+        if not (self.idf_path / "tools" / "idf.py").exists():
+            return False, f"ESP-IDF not found at {self.idf_path} (run tools/setup.sh --idf)"
+        return True, "ok"
+
+    def env(self) -> dict:
+        """The environment export.sh sets up, captured once."""
+        if self._env is None:
+            import os
+            base = {**os.environ, "IDF_PATH": str(self.idf_path), "IDF_TOOLS_PATH": str(self.tools_path)}
+            r = subprocess.run(["bash", "-c", f'. "{self.idf_path}/export.sh" >/dev/null 2>&1 && env -0'],
+                               capture_output=True, env=base, timeout=300)
+            if r.returncode != 0:
+                raise RuntimeError("ESP-IDF environment failed: " + r.stderr.decode(errors="replace")[-1500:])
+            env = dict(item.split("=", 1) for item in r.stdout.decode(errors="replace").split("\0") if "=" in item)
+            self._env = env
+        return self._env
+
+    def _run(self, args: list[str], cwd: Path, on_line, lines: list[str]) -> int:
+        with self._lock:
+            self._proc = subprocess.Popen(args, cwd=cwd, env=self.env(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                          text=True, bufsize=1)
+        proc = self._proc
+        assert proc.stdout
+        for raw in proc.stdout:
+            line = ANSI_RE.sub("", raw.rstrip("\n"))
+            lines.append(line)
+            if on_line:
+                on_line(line)
+        rc = proc.wait()
+        with self._lock:
+            self._proc = None
+        return rc
+
+    def compile(self, project, on_line: Callable[[str], None] | None = None, clean: bool = False) -> BuildResult:
+        ok, why = self.available()
+        if not ok:
+            return BuildResult(False, 0.0, None, log=why)
+        t0 = time.time()
+        src = project.sketch_dir
+        bdir = project.root / ".espsim" / "idf-build"
+        target = project.board.idf_target
+        lines: list[str] = []
+        mark = bdir / ".espsim-target"
+        if clean or (mark.exists() and mark.read_text().strip() != target):
+            import shutil
+            shutil.rmtree(bdir, ignore_errors=True)
+            sdk = src / "sdkconfig"
+            if sdk.exists() and mark.exists():
+                sdk.unlink()                   # the old target's configuration
+        bdir.mkdir(parents=True, exist_ok=True)
+        py = self.env().get("IDF_PYTHON_ENV_PATH", "")
+        python = str(Path(py) / "bin" / "python") if py else "python3"
+        idf = [python, str(self.idf_path / "tools" / "idf.py"), "-C", str(src), "-B", str(bdir)]
+        rc = self._run(idf + [f"-DIDF_TARGET={target}", "build"], src, on_line, lines)
+        diags: list[Diagnostic] = []
+        for line in lines:
+            m = DIAG_RE.match(line)
+            if m:
+                diags.append(Diagnostic(m["file"], int(m["line"]), int(m["col"] or 0), m["level"].replace("fatal error", "error"), m["msg"]))
+        fw = None
+        size: dict = {}
+        if rc == 0:
+            mark.write_text(target)
+            desc = json.loads((bdir / "project_description.json").read_text())
+            name = desc.get("project_name", "app")
+            out = project.build_dir
+            out.mkdir(parents=True, exist_ok=True)
+            import shutil
+            for srcf, dst in ((bdir / "bootloader" / "bootloader.bin", "bootloader.bin"),
+                              (bdir / "partition_table" / "partition-table.bin", "partition-table.bin"),
+                              (bdir / f"{name}.bin", f"{name}.bin"), (bdir / f"{name}.elf", f"{name}.elf")):
+                shutil.copy2(srcf, out / dst)
+            merged = out / "merged.bin"
+            self._run(idf + ["merge-bin", "-o", str(merged)], src, None, [])
+            fw = Firmware(out / "bootloader.bin", out / "partition-table.bin", out / f"{name}.bin", out / f"{name}.elf",
+                          merged if merged.exists() else None)
+            log = "\n".join(lines)
+            m = re.search(r"binary size (0x[0-9a-f]+) bytes\. Smallest app partition is (0x[0-9a-f]+) bytes", log)
+            if m:
+                used, part = int(m[1], 16), int(m[2], 16)
+                size = {"flash_bytes": used, "flash_pct": round(100 * used / part)}
+        return BuildResult(fw is not None, time.time() - t0, fw, diags, "\n".join(lines), size)
+
+    def cancel(self) -> None:
+        with self._lock:
+            if self._proc and self._proc.poll() is None:
+                self._proc.terminate()
+
+    def menuconfig_command(self, project) -> list[str]:
+        py = self.env().get("IDF_PYTHON_ENV_PATH", "")
+        python = str(Path(py) / "bin" / "python") if py else "python3"
+        return [python, str(self.idf_path / "tools" / "idf.py"), "-C", str(project.sketch_dir), "-B",
+                str(project.root / ".espsim" / "idf-build"), f"-DIDF_TARGET={project.board.idf_target}", "menuconfig"]
+
+    # libraries are Arduino's concept; IDF components come with idf_component.yml
+    def lib_search(self, query: str, limit: int = 25) -> list[dict]:
+        raise RuntimeError("ESP-IDF projects take components through main/idf_component.yml (idf.py add-dependency)")
+
+    lib_list = lambda self: []                           # noqa: E731
+
+    def lib_install(self, name: str, on_line=None) -> tuple[bool, str]:
+        return False, "ESP-IDF projects take components through main/idf_component.yml"
+
+
 class ArduinoBuilder:
     def __init__(self):
         self.cli = paths.arduino_cli()

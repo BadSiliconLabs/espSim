@@ -76,14 +76,17 @@ class Project:
 
     @classmethod
     def create(cls, root: str | os.PathLike, name: str | None = None, board: str = "esp32s3-devkitc-1",
-               template: str = "blink") -> "Project":
+               template: str = "blink", framework: str | None = None) -> "Project":
         root = Path(root).expanduser().resolve()
         if (root / FILE_NAME).exists():
             raise FileExistsError(f"{root / FILE_NAME} already exists")
         catalog.board_spec(board)
         root.mkdir(parents=True, exist_ok=True)
         name = name or root.name
-        data = {"espsim": SCHEMA_VERSION, "name": name, "board": board, "framework": "arduino", "sketch": "sketch",
+        from .templates import IDF_TEMPLATES
+        framework = framework or ("esp-idf" if template in IDF_TEMPLATES else "arduino")
+        data = {"espsim": SCHEMA_VERSION, "name": name, "board": board, "framework": framework,
+                "sketch": "firmware" if framework == "esp-idf" else "sketch",
                 "fqbn": None, "parts": [], "sim": copy.deepcopy(DEFAULT_SIM), "analyzer": {"channels": []},
                 "flash": {"port": None, "baud": 921600}}
         proj = cls(root, data)
@@ -141,8 +144,17 @@ class Project:
     @property
     def fqbn(self) -> str: return self.data.get("fqbn") or self.board.fqbn
 
+    @property
+    def framework(self) -> str:
+        return self.data.get("framework", "arduino")
+
     def sketch_main(self) -> Path:
-        """The .ino Arduino compiles: <sketch_dir>/<sketch_dir name>.ino."""
+        """The main source: the .ino Arduino compiles (<sketch>/<sketch>.ino), or IDF's main/main.c(pp)."""
+        if self.framework == "esp-idf":
+            for name in ("main.c", "main.cpp"):
+                if (self.sketch_dir / "main" / name).exists():
+                    return self.sketch_dir / "main" / name
+            return self.sketch_dir / "main" / "main.c"
         return self.sketch_dir / f"{self.sketch_dir.name}.ino"
 
     def part(self, pid: str) -> dict:

@@ -63,3 +63,32 @@ def test_sensors_with_real_libraries(ws):
     assert any(t["what"] == "read reg 0xD0 -> 60" for t in log["transactions"]), "BME280 chip-id read on the bus"
     tft = ws.bus_log(device="tft", limit=400)["transactions"]
     assert any("SLPOUT" in t["what"] for t in tft) and any("CASET" in t["what"] for t in tft)
+
+
+@pytest.mark.skipif(not (paths.idf_path() / "tools" / "idf.py").exists(), reason="ESP-IDF not installed (tools/setup.sh --idf)")
+def test_esp_idf_project(ws, tmp_path):
+    ws.new_project(str(tmp_path / "idf"), template="idf-blink")
+    assert ws.project.framework == "esp-idf"
+    r = ws.build()
+    assert r["ok"], r["log_tail"][-1500:]
+    ws.start_sim(build_first=False)
+    assert ws.wait_serial("idf blink ready", 30, since=0)["found"]
+    ws.press("btn1", 300)
+    assert ws.wait_serial("pressed 1 times", 10, since=0)["found"]
+
+
+@pytest.mark.parametrize("board", ["esp32-devkitc", "esp32c3-devkitm-1"])
+def test_other_chips_run_wired_parts(ws, tmp_path, board):
+    """The classic ESP32 and the C3 drive the same JSON-wired parts as the S3."""
+    ws.new_project(str(tmp_path / board), template="oled", board=board)
+    ws.add_part("bme280", id="bme")
+    sda, scl = ws.project.board.i2c_default
+    sketch = ws.read_file("sketch/sketch.ino").replace("#include <Adafruit_SSD1306.h>", "#include <Adafruit_SSD1306.h>\n#include <Adafruit_BME280.h>\nAdafruit_BME280 bme;")
+    sketch = sketch.replace("  oled.setTextColor(SSD1306_WHITE);", '  oled.setTextColor(SSD1306_WHITE);\n  Serial.printf("bme %d T=%.2f\\n", bme.begin(0x76), bme.readTemperature());')
+    ws.write_file("sketch/sketch.ino", sketch)
+    ws.set_sensor("bme", {"temperature": 19.5})
+    ws.start_sim()
+    assert ws.wait_serial(r"bme 1 T=19.50", 30, since=0)["found"]
+    ws.run_for(1.0)
+    import numpy as np
+    assert int((np.asarray(ws.display_image("oled"))[:, :, 0] > 128).sum()) > 100

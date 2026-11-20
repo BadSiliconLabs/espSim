@@ -180,6 +180,8 @@ class MainWindow(QMainWindow):
         self.a_clean = A("Clean build", None, None, lambda: self.build(True))
         self.a_cancel = A("Cancel build", "x", None, self.ws.cancel_build)
         self.a_libs = A("Libraries...", "books", "Ctrl+Shift+L", lambda: LibrariesDialog(self.ws, self).exec())
+        self.a_menuconfig = A("menuconfig (ESP-IDF)...", "adjustments-horizontal", None, self.menuconfig,
+                              "Configure the ESP-IDF project (sdkconfig) in a terminal")
         self.a_run = A("Run", "player-play", "F5", self.run, "Save, build if needed and start the simulation")
         self.a_stop = A("Stop", "player-stop", "Shift+F5", lambda: self._safe(self.ws.stop_sim))
         self.a_restart = A("Restart", "refresh", "Ctrl+F5", lambda: self.run(restart=True), "Restart the simulation")
@@ -214,6 +216,7 @@ class MainWindow(QMainWindow):
             b.addAction(a)
         b.addSeparator()
         b.addAction(self.a_libs)
+        b.addAction(self.a_menuconfig)
         s = m.addMenu("&Simulation")
         for a in (self.a_run, self.a_pause, self.a_restart, self.a_stop, self.a_reset, self.a_runfor):
             s.addAction(a)
@@ -272,10 +275,13 @@ class MainWindow(QMainWindow):
         for a in (self.a_stop, self.a_pause, self.a_reset, self.a_runfor, self.a_shot, self.a_rec):
             a.setEnabled(running)
         self.d_parts.setEnabled(has)
+        idf = has and self.ws.project.framework == "esp-idf"
+        self.a_libs.setEnabled(has and not idf)
+        self.a_menuconfig.setEnabled(idf)
         if has:
             p = self.ws.project
             self.setWindowTitle(f"{p.name} - espSim")
-            self.st_project.setText(f"{p.name}  |  {p.board.label}")
+            self.st_project.setText(f"{p.name}  |  {p.board.label}  |  {'ESP-IDF' if p.framework == 'esp-idf' else 'Arduino'}")
         else:
             self.setWindowTitle("espSim")
             self.st_project.setText("no project")
@@ -577,6 +583,25 @@ class MainWindow(QMainWindow):
             self.bottom.setCurrentWidget(self.problems)
         elif "fix the circuit" in msg:
             QMessageBox.warning(self, "Circuit problems", msg)
+
+    def menuconfig(self) -> None:
+        import shlex
+        import shutil
+        try:
+            cmd = self.ws.menuconfig_command()
+            env = self.ws.builder.env()
+        except Exception as e:
+            QMessageBox.warning(self, "menuconfig", str(e))
+            return
+        line = " ".join(shlex.quote(c) for c in cmd)
+        for term, args in (("x-terminal-emulator", ["-e", "bash", "-c", line]), ("gnome-terminal", ["--", *cmd]),
+                           ("konsole", ["-e", "bash", "-c", line]), ("xfce4-terminal", ["-x", *cmd]), ("xterm", ["-e", "bash", "-c", line])):
+            path = shutil.which(term)
+            if path:
+                subprocess.Popen([path, *args], env=env, cwd=str(self.ws.project.sketch_dir))
+                self.statusBar().showMessage("menuconfig opened in a terminal; save there, then build", 8000)
+                return
+        QMessageBox.information(self, "menuconfig", "No terminal emulator found. Run this in a terminal:\n\n" + line)
 
     def toggle_pause(self, checked: bool) -> None:
         s = self.ws.session

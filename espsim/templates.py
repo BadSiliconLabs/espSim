@@ -8,7 +8,75 @@ TEMPLATES = {
     "tft": "ILI9341 TFT on SPI with graphics",
     "neopixel": "8 NeoPixels and a potentiometer for speed",
     "webserver": "Wi-Fi web server that toggles an LED (open it in the Browser tab)",
+    "idf-hello": "ESP-IDF: chip information and a counter (CMake project, main/main.c)",
+    "idf-blink": "ESP-IDF: LED on GPIO5 and a button on GPIO0 with the GPIO driver",
 }
+IDF_TEMPLATES = {"idf-hello", "idf-blink"}
+
+IDF_ROOT_CMAKE = """cmake_minimum_required(VERSION 3.16)
+include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+project(NAME)
+"""
+IDF_MAIN_CMAKE = """idf_component_register(SRCS "main.c" INCLUDE_DIRS ".")
+"""
+IDF_HELLO = r"""#include <stdio.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "esp_chip_info.h"
+#include "esp_flash.h"
+#include "esp_log.h"
+
+static const char *TAG = "hello";
+
+void app_main(void)
+{
+    esp_chip_info_t chip;
+    esp_chip_info(&chip);
+    uint32_t flash = 0;
+    esp_flash_get_size(NULL, &flash);
+    ESP_LOGI(TAG, "%d cores, revision %d, %lu MB flash", chip.cores, chip.revision, (unsigned long)(flash >> 20));
+    for (int n = 0;; n++) {
+        printf("count %d\n", n);
+        vTaskDelay(pdMS_TO_TICKS(1000));
+    }
+}
+"""
+IDF_BLINK = r"""#include <stdio.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "driver/gpio.h"
+#include "esp_log.h"
+
+#define LED_PIN 5
+#define BTN_PIN 0
+
+static const char *TAG = "blink";
+
+void app_main(void)
+{
+    gpio_config_t out = {.pin_bit_mask = 1ULL << LED_PIN, .mode = GPIO_MODE_OUTPUT};
+    gpio_config(&out);
+    gpio_config_t in = {.pin_bit_mask = 1ULL << BTN_PIN, .mode = GPIO_MODE_INPUT, .pull_up_en = GPIO_PULLUP_ENABLE};
+    gpio_config(&in);
+    ESP_LOGI(TAG, "idf blink ready");
+    int level = 0, presses = 0, last = 1;
+    TickType_t t = xTaskGetTickCount();
+    while (1) {
+        int b = gpio_get_level(BTN_PIN);
+        if (!b && last) {
+            presses++;
+            printf("button pressed %d times\n", presses);
+        }
+        last = b;
+        if (xTaskGetTickCount() - t >= pdMS_TO_TICKS(500)) {
+            t = xTaskGetTickCount();
+            level = !level;
+            gpio_set_level(LED_PIN, level);
+        }
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+}
+"""
 
 EMPTY = """void setup() {
   Serial.begin(115200);
@@ -200,6 +268,18 @@ def apply_template(proj, name: str) -> None:
         proj.data["sim"]["wifi"] = [{"ssid": "espsim", "psk": "espsim-pass"}]
         proj.data["sim"]["hostfwd"] = ["8080:80"]
         code = WEBSERVER
+    if name in IDF_TEMPLATES:
+        d = proj.sketch_dir
+        (d / "main").mkdir(parents=True, exist_ok=True)
+        safe = "".join(c if c.isalnum() or c == "_" else "_" for c in proj.name) or "app"
+        (d / "CMakeLists.txt").write_text(IDF_ROOT_CMAKE.replace("NAME", safe))
+        (d / "main" / "CMakeLists.txt").write_text(IDF_MAIN_CMAKE)
+        (d / "sdkconfig.defaults").write_text(f"CONFIG_ESPTOOLPY_FLASHSIZE_{b.flash_mb}MB=y\n")
+        if name == "idf-blink":
+            proj.add_part("led", {"a": 5}, "led1", x=420, y=40)
+            proj.add_part("button", {"io": 0}, "btn1", x=420, y=140)
+        (d / "main" / "main.c").write_text(IDF_BLINK if name == "idf-blink" else IDF_HELLO)
+        return
     d = proj.sketch_dir
     d.mkdir(parents=True, exist_ok=True)
     main = proj.sketch_main()

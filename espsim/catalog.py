@@ -224,6 +224,10 @@ class BoardSpec:
     header: tuple[tuple[str, ...], tuple[str, ...]] = ((), ())   # left / right header labels
     status: str = "stable"             # engine maturity for this chip
     cpu_hz: int = 240_000_000
+
+    @property
+    def idf_target(self) -> str:
+        return {"s3": "esp32s3", "esp32": "esp32", "c3": "esp32c3", "c6": "esp32c6", "p4": "esp32p4"}[self.chip]
     i2c_default: tuple[int, int] = (8, 9)
     spi_default: dict = field(default_factory=dict)
 
@@ -250,16 +254,16 @@ BOARDS["esp32s3-devkitc-1-n16r8"] = BoardSpec(
     header=BOARDS["esp32s3-devkitc-1"].header, i2c_default=(8, 9), spi_default={"sclk": 12, "mosi": 11, "miso": 13, "cs": 10})
 # groundwork for the other chips: the engine runs them, but they are less mature
 BOARDS["esp32-devkitc"] = BoardSpec(
-    "esp32-devkitc", "ESP32-DevKitC (classic ESP32) [early]", "esp32", "esp32:esp32:esp32", 4, 0,
+    "esp32-devkitc", "ESP32-DevKitC (classic ESP32) [beta]", "esp32", "esp32:esp32:esp32", 4, 0,
     gpios=(0, 1, 2, 3, 4, 5, 12, 13, 14, 15, 16, 17, 18, 19, 21, 22, 23, 25, 26, 27, 32, 33, 34, 35, 36, 39),
     adc=(32, 33, 34, 35, 36, 39), reserved={0: "strapping pin", 2: "strapping pin", 12: "strapping pin (flash voltage)", 15: "strapping pin",
                                            1: "UART0 TX", 3: "UART0 RX", 34: "input only", 35: "input only", 36: "input only", 39: "input only"},
-    status="early", i2c_default=(21, 22), spi_default={"sclk": 18, "mosi": 23, "miso": 19, "cs": 5})
+    status="beta", i2c_default=(21, 22), spi_default={"sclk": 18, "mosi": 23, "miso": 19, "cs": 5})
 BOARDS["esp32c3-devkitm-1"] = BoardSpec(
-    "esp32c3-devkitm-1", "ESP32-C3-DevKitM-1 [draft, no custom parts yet]", "c3", "esp32:esp32:esp32c3", 4, 0,
+    "esp32c3-devkitm-1", "ESP32-C3-DevKitM-1 [beta]", "c3", "esp32:esp32:esp32c3", 4, 0,
     gpios=(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 18, 19, 20, 21), adc=(0, 1, 2, 3, 4),
     reserved={2: "strapping pin", 8: "strapping pin (on-board LED)", 9: "strapping pin (BOOT)", 18: "USB D-", 19: "USB D+", 20: "UART0 RX", 21: "UART0 TX"},
-    status="draft", i2c_default=(8, 9), spi_default={"sclk": 4, "mosi": 6, "miso": 5, "cs": 7}, cpu_hz=160_000_000)
+    status="beta", i2c_default=(8, 9), spi_default={"sclk": 4, "mosi": 6, "miso": 5, "cs": 7}, cpu_hz=160_000_000)
 
 
 def part_spec(type_: str) -> PartSpec:

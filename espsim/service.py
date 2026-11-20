@@ -21,7 +21,7 @@ from typing import Any, Callable
 
 from . import catalog, flasher, paths
 from .analyzer import DECODERS
-from .builder import ArduinoBuilder, BuildResult
+from .builder import ArduinoBuilder, BuildResult, IdfBuilder
 from .project import FILE_NAME, FileWatcher, Project, _hash
 from .render import VideoRecorder, render_board
 from .sim import SimOptions, SimSession
@@ -29,6 +29,11 @@ from .templates import TEMPLATES
 
 Event = Callable[[str, Any], None]
 SOURCE_EXT = {".ino", ".cpp", ".c", ".h", ".hpp", ".S"}
+SOURCE_NAMES = {"CMakeLists.txt", "sdkconfig.defaults", "idf_component.yml", "Kconfig.projbuild", "partitions.csv"}
+
+
+def is_source(f: Path) -> bool:
+    return f.suffix in SOURCE_EXT or f.name in SOURCE_NAMES
 
 
 class WorkspaceError(Exception):
@@ -39,7 +44,7 @@ class Workspace:
     def __init__(self, headless: bool = False):
         self.headless = headless
         self.project: Project | None = None
-        self.builder = ArduinoBuilder()
+        self.builders = {"arduino": ArduinoBuilder(), "esp-idf": IdfBuilder()}
         self.session: SimSession | None = None
         self.last_build: BuildResult | None = None
         self.listeners: list[Event] = []
@@ -70,6 +75,13 @@ class Workspace:
         del self.activity[:-500]
         self.emit("activity", entry)
 
+    @property
+    def builder(self):
+        fw = self.project.framework if self.project else "arduino"
+        if fw not in self.builders:
+            raise WorkspaceError(f"framework '{fw}' is not supported yet (arduino, esp-idf)")
+        return self.builders[fw]
+
     def _need_project(self) -> Project:
         if not self.project:
             raise WorkspaceError("no project is open (use open_project or new_project)")
@@ -89,8 +101,8 @@ class Workspace:
         return self.project_info()
 
     def new_project(self, path: str, name: str | None = None, board: str = "esp32s3-devkitc-1", template: str = "blink",
-                    origin: str = "user") -> dict:
-        proj = Project.create(path, name, board, template)
+                    framework: str | None = None, origin: str = "user") -> dict:
+        proj = Project.create(path, name, board, template, framework)
         self.log(origin, "new project", f"{proj.root} ({template})")
         return self.open_project(str(proj.root), origin)
 
@@ -109,7 +121,7 @@ class Workspace:
         self.watcher.watch(p.file)
         if p.sketch_dir.exists():
             for f in p.sketch_dir.rglob("*"):
-                if f.is_file() and f.suffix in SOURCE_EXT:
+                if f.is_file() and is_source(f) and "build" not in f.relative_to(p.sketch_dir).parts[:1]:
                     self.watcher.watch(f)
 
     def _remember(self, root: Path) -> None:
@@ -308,6 +320,12 @@ class Workspace:
         finally:
             self.building.release()
 
+    def menuconfig_command(self) -> list[str]:
+        p = self._need_project()
+        if p.framework != "esp-idf":
+            raise WorkspaceError("menuconfig is for ESP-IDF projects")
+        return self.builder.menuconfig_command(p)
+
     def cancel_build(self) -> None:
         self.builder.cancel()
 
@@ -369,7 +387,8 @@ class Workspace:
             t = Path(fw.app).stat().st_mtime
         except OSError:
             return True
-        return any(f.stat().st_mtime > t for f in p.sketch_dir.rglob("*") if f.is_file() and f.suffix in SOURCE_EXT)
+        return any(f.stat().st_mtime > t for f in p.sketch_dir.rglob("*")
+                   if f.is_file() and is_source(f) and "build" not in f.relative_to(p.sketch_dir).parts[:1])
 
     def stop_sim(self, origin: str = "user") -> dict:
         s = self.session

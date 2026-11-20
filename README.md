@@ -5,7 +5,7 @@ wire the circuit, write the firmware, build, run it on an emulated chip with liv
 signals, inspect its web pages, analyze its pins, then flash the same build to the real board.
 Everything a user can do in the window, an LLM agent can do through MCP, while the user watches.
 
-ESP32-S3 and Arduino first; the groundwork for the other chips and frameworks is in place.
+Chips: ESP32-S3, classic ESP32 and ESP32-C3. Frameworks: Arduino and ESP-IDF.
 
 ![The circuit view with a simulation running](docs/screenshot-circuit.png)
 
@@ -16,6 +16,7 @@ Linux (x86_64 or arm64). Needs `python3` (3.11+), `git`, `curl`, a C toolchain a
 ```sh
 tools/setup.sh            # Python venv, Rust + engine build, ROMs, arduino-cli + ESP32 core 3.3.8, base libraries
 tools/setup.sh --desktop  # same, plus an application-menu entry
+tools/setup.sh --idf      # same, plus ESP-IDF v5.5.4 for ESP-IDF projects (about 5 GB, inside tools/)
 ./espsim.sh               # start the app (optionally: ./espsim.sh path/to/project)
 ```
 
@@ -72,7 +73,9 @@ my_project/
 ```
 
 `pins` maps the part's pin names to GPIO numbers; other keys are part properties; `x`, `y`, `scale` are layout.
-Templates (File > New project): `empty`, `blink`, `oled`, `tft`, `neopixel`, `webserver`.
+Templates (File > New project): Arduino `empty`, `blink`, `oled`, `tft`, `neopixel`, `webserver`;
+ESP-IDF `idf-hello`, `idf-blink`. An ESP-IDF project has `"framework": "esp-idf"` and its CMake project in
+`firmware/` (`firmware/main/main.c`, `sdkconfig.defaults`); Build > menuconfig opens IDF's configuration in a terminal.
 `examples/kitchen_sink` uses most parts at once.
 
 ### Parts
@@ -102,8 +105,8 @@ while it runs; when stopped they set the start values. Each sensor tile shows ho
 Clicking a display that has a touch controller touches it. `examples/sensors` uses all sensors with their usual
 Arduino libraries.
 
-Boards: `esp32s3-devkitc-1` (N8), `esp32s3-devkitc-1-n16r8` (octal PSRAM), and, earlier stage,
-`esp32-devkitc` (classic ESP32) and `esp32c3-devkitm-1`.
+Boards: `esp32s3-devkitc-1` (N8), `esp32s3-devkitc-1-n16r8` (octal PSRAM), `esp32-devkitc` (classic ESP32, beta)
+and `esp32c3-devkitm-1` (beta). All parts and sensors run on the three chips; the S3 is the most complete in the engine.
 
 ## Agents (MCP)
 
@@ -159,7 +162,8 @@ Tools: `get_status`, `list_catalog`, `open_project`, `new_project`, `add_part`, 
 - Hardware SPI/I2C traffic is shown as decoded transactions (bus lanes, transaction table, `bus_log`), not as
   bit-level waveforms; the GPIO traces show software-driven pins and bit-banged buses. I2C transactions to addresses
   no part answers are not recorded.
-- Engine maturity: ESP32-S3 is mature; classic ESP32 early; C3/C6/P4 draft (the C3 has no custom board yet).
+- Engine maturity: ESP32-S3 is mature; the classic ESP32 and C3 pass the same parts and sensor tests (beta); C6/P4 are
+  not offered yet.
   Peripherals the engine lacks are listed by `--log-periph`; see `engine/esp32sim/docs/peripherals.md`.
 - Arduino-ESP32 core 3.3.8 is the validated version. Some libraries have their own bugs: ESP32Servo 3.2.1 hangs on
   the S3 (it reads `timerCount[-1]` after taking an MCPWM timer); drive servos with `ledcAttach`/`ledcWrite`.

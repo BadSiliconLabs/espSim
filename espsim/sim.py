@@ -117,8 +117,7 @@ class SimSession:
                     "c6": "esp32c6_rev0_rom.elf", "p4": "esp32p4_rev300_rom.elf"}.get(o.chip)
         cmd = [str(paths.engine_binary()), "--chip", o.chip, "--boot", "rom", "--console", o.console,
                "--bootloader", str(self.fw.bootloader), "--ptable", str(self.fw.partitions), "--app", str(self.fw.app), "--no-dump"]
-        if o.chip != "c3":
-            cmd += ["--board", f"custom:{self.circuit_path}"]
+        cmd += ["--board", f"custom:{self.circuit_path}"]
         if rom_chip and (paths.rom_dir() / rom_chip).exists():
             cmd += ["--rom", str(paths.rom_dir() / rom_chip)]
         if self.fw.elf:
