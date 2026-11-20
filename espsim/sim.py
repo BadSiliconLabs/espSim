@@ -1,0 +1,443 @@
+"""A running simulation: the engine process plus a live WebSocket link to it.
+
+`SimSession` is Qt-free and thread-safe. It keeps the latest state (consoles, display frames,
+part states, statistics), feeds GPIO edges into a `SignalStore`, and offers the inputs (buttons,
+switches, voltages, serial, touch, pause/resume/reset) and the waits an agent needs
+(`wait_serial`, `run_for`). Listeners get events from the reader thread; the GUI marshals them
+onto its own thread.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import socket
+import struct
+import subprocess
+import threading
+import time
+from collections import deque
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable
+
+import numpy as np
+
+from . import paths
+from .analyzer import SignalStore
+from .builder import Firmware
+
+try:
+    from websockets.sync.client import connect as ws_connect
+except ImportError:  # pragma: no cover
+    ws_connect = None
+
+Listener = Callable[[str, object], None]
+
+
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def rgb565_to_rgb888(raw: bytes, w: int, h: int) -> np.ndarray:
+    px = np.frombuffer(raw, dtype="<u2", count=w * h).reshape(h, w)
+    r = ((px >> 11) & 0x1F).astype(np.uint8)
+    g = ((px >> 5) & 0x3F).astype(np.uint8)
+    b = (px & 0x1F).astype(np.uint8)
+    return np.dstack(((r << 3) | (r >> 2), (g << 2) | (g >> 4), (b << 3) | (b >> 2)))
+
+
+@dataclass
+class SerialLine:
+    t: float
+    src: str
+    text: str
+
+
+@dataclass
+class SimOptions:
+    chip: str = "s3"
+    flash_mb: int | None = None
+    psram_mb: int | None = None
+    console: str = "both"
+    wifi: list = field(default_factory=list)          # [{"ssid": .., "psk": ..}]
+    hostfwd: list = field(default_factory=list)       # ["8080:80"]
+    realtime: bool = True
+    max_seconds: float | None = None
+    extra_args: list = field(default_factory=list)
+
+
+class SimSession:
+    def __init__(self, firmware: Firmware, circuit_path: Path, options: SimOptions, pin_names: dict[int, str] | None = None):
+        self.fw = firmware
+        self.circuit_path = Path(circuit_path)
+        self.opt = options
+        self.pin_names = pin_names or {}
+        self.port = free_port()
+        self.proc: subprocess.Popen | None = None
+        self.ws = None
+        self.signals = SignalStore()
+        self.listeners: list[Listener] = []
+        self._lock = threading.RLock()
+        self._send_lock = threading.Lock()
+        self._stop = threading.Event()
+        self._cond = threading.Condition(self._lock)
+        # state
+        self.hz = 240_000_000
+        self.board_info: dict = {}
+        self.display_ids: list[str] = []
+        self.displays: dict[int, tuple[int, int, bytes, int]] = {}   # idx -> (w, h, rgb565, version)
+        self.parts: dict = {}
+        self.gpio_out = 0
+        self.gpio_oe = 0
+        self.stat: dict = {}
+        self.sim_time = 0.0
+        self.paused = False
+        self.serial: deque[SerialLine] = deque(maxlen=20000)
+        self._serial_text = {"uart0": "", "usb": ""}
+        self.serial_total = 0                     # bytes ever received, for wait_serial cursors
+        self._serial_all = ""                     # bounded tail of everything, for regex waits
+        self._serial_base = 0                     # offset of _serial_all[0] in the total stream
+        self.engine_log: deque[str] = deque(maxlen=5000)
+        self.exit_code: int | None = None
+        self.started_at = 0.0
+        self.inputs: dict[int, int] = {}          # pin -> level the host drives
+        self.analog_in: dict[int, float] = {}
+        self._recorders: list = []
+
+    # ------------------------------------------------------------------ lifecycle
+    def command_line(self) -> list[str]:
+        o = self.opt
+        rom_chip = {"s3": "esp32s3_rev0_rom.elf", "esp32": "esp32_rev300_rom.elf", "c3": "esp32c3_rev3_rom.elf",
+                    "c6": "esp32c6_rev0_rom.elf", "p4": "esp32p4_rev300_rom.elf"}.get(o.chip)
+        cmd = [str(paths.engine_binary()), "--chip", o.chip, "--boot", "rom", "--console", o.console,
+               "--bootloader", str(self.fw.bootloader), "--ptable", str(self.fw.partitions), "--app", str(self.fw.app), "--no-dump"]
+        if o.chip != "c3":
+            cmd += ["--board", f"custom:{self.circuit_path}"]
+        if rom_chip and (paths.rom_dir() / rom_chip).exists():
+            cmd += ["--rom", str(paths.rom_dir() / rom_chip)]
+        if self.fw.elf:
+            cmd += ["--elf", str(self.fw.elf)]
+        if o.flash_mb:
+            cmd += ["--flash-mb", str(o.flash_mb)]
+        if o.psram_mb is not None and o.chip in ("s3", "esp32"):
+            cmd += ["--psram-mb", str(o.psram_mb)]
+        for w in o.wifi:
+            spec = f"ssid={w.get('ssid', 'espsim')}"
+            if w.get("psk"):
+                spec += f",psk={w['psk']}"
+            cmd += ["--wifi", spec]
+        for fwd in o.hostfwd:
+            host, _, guest = str(fwd).partition(":")
+            cmd += ["--hostfwd", f"tcp:127.0.0.1:{host}-:{guest or host}"]
+        if o.max_seconds:
+            cmd += ["--max-seconds", str(o.max_seconds)]
+        cmd += ["--web", str(self.port), "--web-dir", str(paths.engine_web_dir())]
+        cmd += [str(a) for a in o.extra_args]
+        return cmd
+
+    def start(self, connect_timeout: float = 10.0) -> None:
+        if ws_connect is None:
+            raise RuntimeError("the 'websockets' package is missing")
+        if not paths.engine_binary().exists():
+            raise RuntimeError(f"engine not built: {paths.engine_binary()} (run tools/setup.sh)")
+        cmd = self.command_line()
+        self.engine_log.append("$ " + " ".join(cmd))
+        self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, bufsize=0)
+        self.started_at = time.time()
+        threading.Thread(target=self._read_stdout, name="espsim-engine-out", daemon=True).start()
+        deadline = time.time() + connect_timeout
+        last_err = None
+        while time.time() < deadline:
+            if self.proc.poll() is not None:
+                raise RuntimeError("engine exited at start:\n" + "\n".join(list(self.engine_log)[-20:]))
+            try:
+                self.ws = ws_connect(f"ws://127.0.0.1:{self.port}/", max_size=None, open_timeout=2, compression=None)
+                break
+            except OSError as e:
+                last_err = e
+                time.sleep(0.05)
+        else:
+            self.stop()
+            raise RuntimeError(f"could not connect to the engine: {last_err}")
+        threading.Thread(target=self._read_ws, name="espsim-ws", daemon=True).start()
+        self.send({"t": "hello"})
+        for pin, lvl in self.inputs.items():
+            self.send({"t": "gpio", "pin": pin, "level": lvl})
+        for pin, v in self.analog_in.items():
+            self.send({"t": "adc", "pin": pin, "v": v})
+        self._emit("started", {"port": self.port, "cmd": cmd})
+
+    def stop(self) -> None:
+        self._stop.set()
+        for r in list(self._recorders):
+            r.stop()
+        try:
+            if self.ws:
+                self.ws.close()
+        except Exception:
+            pass
+        if self.proc and self.proc.poll() is None:
+            self.proc.terminate()
+            try:
+                self.proc.wait(3)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+        if self.proc:
+            self.exit_code = self.proc.returncode
+        with self._cond:
+            self._cond.notify_all()
+        self._emit("stopped", {"exit_code": self.exit_code})
+
+    @property
+    def running(self) -> bool:
+        return self.proc is not None and self.proc.poll() is None and not self._stop.is_set()
+
+    # ------------------------------------------------------------------ readers
+    def _read_stdout(self) -> None:
+        assert self.proc and self.proc.stdout
+        buf = b""
+        while True:
+            chunk = self.proc.stdout.read1(4096) if hasattr(self.proc.stdout, "read1") else self.proc.stdout.read(4096)
+            if not chunk:
+                break
+            buf += chunk
+            *lines, buf = buf.split(b"\n")
+            for line in lines:
+                s = line.decode("utf-8", "replace").rstrip("\r")
+                # the console arrives through the WebSocket; keep only the emulator's own lines here
+                if s.startswith("[") or s.startswith("thread ") or "panicked" in s:
+                    self.engine_log.append(s)
+                    self._emit("engine", s)
+        code = self.proc.wait()
+        self.exit_code = code
+        if not self._stop.is_set():
+            self.engine_log.append(f"[espsim] engine exited with code {code}")
+            self._emit("exited", code)
+            with self._cond:
+                self._cond.notify_all()
+
+    def _read_ws(self) -> None:
+        ws = self.ws
+        while not self._stop.is_set():
+            try:
+                m = ws.recv(timeout=0.5)
+            except TimeoutError:
+                continue
+            except Exception:
+                break
+            try:
+                if isinstance(m, (bytes, bytearray)):
+                    self._on_binary(bytes(m))
+                else:
+                    self._on_text(m)
+            except Exception as e:  # keep the link alive whatever one message does
+                self.engine_log.append(f"[espsim] bad message: {e}")
+        if not self._stop.is_set():
+            self._emit("disconnected", None)
+
+    def _on_text(self, m: str) -> None:
+        j = json.loads(m)
+        t = j.get("t")
+        if t == "stat":
+            with self._cond:
+                self.stat = j
+                self.sim_time = float(j.get("time", 0))
+                self._cond.notify_all()
+            self.signals.advance(self.sim_time)
+            self._emit("stat", j)
+        elif t == "serial":
+            data = j.get("data", "")
+            src = j.get("src", "uart0")
+            if not data:
+                return
+            with self._cond:
+                self.serial_total += len(data)
+                self._serial_all += data
+                if len(self._serial_all) > 2_000_000:
+                    cut = len(self._serial_all) - 1_000_000
+                    self._serial_all = self._serial_all[cut:]
+                    self._serial_base += cut
+                pend = self._serial_text.get(src, "") + data
+                *lines, rest = pend.split("\n")
+                self._serial_text[src] = rest
+                for line in lines:
+                    self.serial.append(SerialLine(self.sim_time, src, line.rstrip("\r")))
+                self._cond.notify_all()
+            self._emit("serial", {"src": src, "data": data, "t": self.sim_time})
+        elif t == "parts":
+            with self._lock:
+                self.parts = j.get("parts", {})
+                self.gpio_out = int(j.get("gpio_out", "0"), 16)
+                self.gpio_oe = int(j.get("gpio_oe", "0"), 16)
+            self._sample_analog(j.get("parts", {}))
+            self._emit("parts", self.parts)
+        elif t == "board":
+            with self._lock:
+                self.board_info = j
+                self.hz = int(j.get("hz", self.hz))
+                self.display_ids = list(j.get("displays", []))
+            self._emit("board", j)
+        elif t == "paused":
+            with self._cond:
+                self.paused = bool(j.get("v"))
+                self._cond.notify_all()
+            self._emit("paused", self.paused)
+        else:
+            self._emit("message", j)
+
+    def _on_binary(self, m: bytes) -> None:
+        kind = m[0]
+        if kind == 6 and len(m) >= 6:
+            idx = m[1]
+            w, h = struct.unpack_from("<HH", m, 2)
+            with self._lock:
+                old = self.displays.get(idx)
+                self.displays[idx] = (w, h, m[6:6 + w * h * 2], (old[3] + 1) if old else 1)
+            self._emit("display", idx)
+        elif kind == 7 and len(m) >= 5:
+            dropped = struct.unpack_from("<I", m, 1)[0]
+            n = (len(m) - 5) // 10
+            if n:
+                arr = np.frombuffer(m, dtype=np.dtype([("c", "<u8"), ("p", "u1"), ("l", "u1")]), count=n, offset=5)
+                hz = float(self.hz)
+                edges = [(float(c) / hz, int(p), int(l)) for c, p, l in zip(arr["c"], arr["p"], arr["l"])]
+                self.signals.add_edges(edges, dropped)
+            elif dropped:
+                self.signals.add_edges([], dropped)
+            self._emit("edges", n)
+        elif kind == 1 and len(m) >= 5:
+            w, h = struct.unpack_from("<HH", m, 1)
+            with self._lock:
+                old = self.displays.get(0)
+                self.displays[0] = (w, h, m[5:5 + w * h * 2], (old[3] + 1) if old else 1)
+            self._emit("display", 0)
+
+    def _sample_analog(self, parts: dict) -> None:
+        t = self.sim_time
+        for pid, st in parts.items():
+            if not isinstance(st, dict):
+                continue
+            if st.get("angle") is not None:
+                self.signals.add_sample(f"{pid}.angle", t, float(st["angle"]))
+            if "brightness" in st:
+                self.signals.add_sample(f"{pid}.brightness", t, float(st["brightness"]))
+            if st.get("tone_hz") is not None:
+                self.signals.add_sample(f"{pid}.tone_hz", t, float(st["tone_hz"]))
+
+    # ------------------------------------------------------------------ events
+    def add_listener(self, fn: Listener) -> None:
+        self.listeners.append(fn)
+
+    def remove_listener(self, fn: Listener) -> None:
+        if fn in self.listeners:
+            self.listeners.remove(fn)
+
+    def _emit(self, kind: str, payload) -> None:
+        for fn in list(self.listeners):
+            try:
+                fn(kind, payload)
+            except Exception as e:
+                self.engine_log.append(f"[espsim] listener failed on {kind}: {e}")
+
+    # ------------------------------------------------------------------ inputs
+    def send(self, msg: dict) -> None:
+        if not self.ws:
+            return
+        with self._send_lock:
+            try:
+                self.ws.send(json.dumps(msg))
+            except Exception as e:
+                self.engine_log.append(f"[espsim] send failed: {e}")
+
+    def set_gpio(self, pin: int, level: int) -> None:
+        self.inputs[int(pin)] = int(bool(level))
+        self.send({"t": "gpio", "pin": int(pin), "level": int(bool(level))})
+        self.signals.mark(self.sim_time, f"GPIO{pin}={int(bool(level))} (host)")
+
+    def set_voltage(self, pin: int, volts: float) -> None:
+        v = max(0.0, min(3.3, float(volts)))
+        self.analog_in[int(pin)] = v
+        self.send({"t": "adc", "pin": int(pin), "v": v})
+        self.signals.add_sample(f"GPIO{pin}.volts", self.sim_time, v)
+
+    def send_serial(self, text: str, src: str = "uart0", newline: bool = True) -> None:
+        if newline:
+            self.send({"t": "serial", "line": text, "src": src})
+        else:
+            self.send({"t": "key", "data": text, "src": src})
+
+    def touch(self, x: int, y: int, down: bool) -> None:
+        self.send({"t": "touch", "x": int(x), "y": int(y), "down": 1 if down else 0})
+
+    def pause(self) -> None:
+        self.send({"t": "pause"})
+
+    def resume(self) -> None:
+        self.send({"t": "resume"})
+
+    def reset(self) -> None:
+        self.send({"t": "reset"})
+
+    # ------------------------------------------------------------------ queries and waits
+    def serial_text(self, since: int = 0, limit: int = 20000) -> tuple[str, int]:
+        """Console text from byte offset `since` (as returned before), and the new offset."""
+        with self._lock:
+            start = max(since, self._serial_base)
+            text = self._serial_all[start - self._serial_base:]
+            total = self.serial_total
+        if len(text) > limit:
+            text = text[-limit:]
+        return text, total
+
+    def wait_serial(self, pattern: str, timeout: float = 10.0, since: int | None = None) -> dict:
+        """Wait for a regex in the console output after offset `since` (default: now)."""
+        rx = re.compile(pattern)
+        with self._cond:
+            pos = self.serial_total if since is None else since
+            deadline = time.time() + timeout
+            while True:
+                start = max(pos, self._serial_base)
+                hay = self._serial_all[start - self._serial_base:]
+                m = rx.search(hay)
+                if m:
+                    return {"found": True, "match": m.group(0), "groups": list(m.groups()), "sim_time": self.sim_time,
+                            "offset": start + m.end(), "context": hay[max(0, m.start() - 200): m.end() + 200]}
+                left = deadline - time.time()
+                if left <= 0 or not self.running:
+                    return {"found": False, "sim_time": self.sim_time, "running": self.running,
+                            "tail": self._serial_all[-1500:], "offset": self.serial_total}
+                self._cond.wait(min(left, 0.25))
+
+    def run_for(self, seconds: float, timeout: float | None = None) -> float:
+        """Block until emulated time advanced by `seconds` (resumes a paused run first)."""
+        if self.paused:
+            self.resume()
+        target = self.sim_time + seconds
+        deadline = time.time() + (timeout if timeout is not None else seconds * 20 + 10)
+        with self._cond:
+            while self.sim_time < target and self.running and time.time() < deadline:
+                self._cond.wait(0.1)
+        return self.sim_time
+
+    def display_image(self, idx: int = 0) -> np.ndarray | None:
+        with self._lock:
+            d = self.displays.get(idx)
+        if not d:
+            return None
+        w, h, raw, _ = d
+        return rgb565_to_rgb888(raw, w, h)
+
+    def display_index(self, part_id: str) -> int | None:
+        with self._lock:
+            return self.display_ids.index(part_id) if part_id in self.display_ids else None
+
+    def snapshot(self) -> dict:
+        with self._lock:
+            return {"running": self.running, "paused": self.paused, "sim_time": self.sim_time, "stat": dict(self.stat),
+                    "parts": json.loads(json.dumps(self.parts)), "gpio_out": f"{self.gpio_out:x}", "gpio_oe": f"{self.gpio_oe:x}",
+                    "gpio_in": self.stat.get("gpio_in"), "displays": {self.display_ids[i] if i < len(self.display_ids) else str(i): [d[0], d[1]]
+                                                                       for i, d in self.displays.items()},
+                    "web_port": self.port, "exit_code": self.exit_code}

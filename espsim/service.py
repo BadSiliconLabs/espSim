@@ -1,0 +1,591 @@
+"""The workspace: one open project, its builds, its simulation, its analyzer and the flasher.
+
+Every user-facing operation lives here once and returns plain JSON-able values, so the GUI,
+the local RPC server (what the MCP server talks to while the app is open) and the headless MCP
+mode all do exactly the same thing. Listeners receive events; the GUI marshals them to Qt.
+
+Live update: the workspace watches `espsim.json` and the sketch directory. An external change to
+the circuit reloads the project and, when a simulation runs, restarts it with the new wiring;
+an external change to the sources rebuilds and restarts when `auto_rebuild` is on.
+"""
+from __future__ import annotations
+
+import base64
+import io
+import json
+import threading
+import time
+import traceback
+from pathlib import Path
+from typing import Any, Callable
+
+from . import catalog, flasher, paths
+from .analyzer import DECODERS
+from .builder import ArduinoBuilder, BuildResult
+from .project import FILE_NAME, FileWatcher, Project, _hash
+from .render import VideoRecorder, render_board
+from .sim import SimOptions, SimSession
+from .templates import TEMPLATES
+
+Event = Callable[[str, Any], None]
+SOURCE_EXT = {".ino", ".cpp", ".c", ".h", ".hpp", ".S"}
+
+
+class WorkspaceError(Exception):
+    pass
+
+
+class Workspace:
+    def __init__(self, headless: bool = False):
+        self.headless = headless
+        self.project: Project | None = None
+        self.builder = ArduinoBuilder()
+        self.session: SimSession | None = None
+        self.last_build: BuildResult | None = None
+        self.listeners: list[Event] = []
+        self.lock = threading.RLock()
+        self.building = threading.Lock()
+        self.watcher = FileWatcher(self._on_file_changed)
+        self.auto_rebuild = True
+        self.auto_restart = True
+        self.recorder: VideoRecorder | None = None
+        self.activity: list[dict] = []
+        self.monitor: flasher.SerialMonitor | None = None
+        self._restart_timer: threading.Timer | None = None
+
+    # ------------------------------------------------------------------ events and activity
+    def add_listener(self, fn: Event) -> None:
+        self.listeners.append(fn)
+
+    def emit(self, kind: str, payload: Any = None) -> None:
+        for fn in list(self.listeners):
+            try:
+                fn(kind, payload)
+            except Exception:
+                traceback.print_exc()
+
+    def log(self, origin: str, action: str, detail: str = "") -> None:
+        entry = {"time": time.strftime("%H:%M:%S"), "origin": origin, "action": action, "detail": detail}
+        self.activity.append(entry)
+        del self.activity[:-500]
+        self.emit("activity", entry)
+
+    def _need_project(self) -> Project:
+        if not self.project:
+            raise WorkspaceError("no project is open (use open_project or new_project)")
+        return self.project
+
+    # ------------------------------------------------------------------ project
+    def open_project(self, path: str, origin: str = "user") -> dict:
+        with self.lock:
+            proj = Project.load(path)
+            self.stop_sim()
+            self.project = proj
+            self.last_build = None
+            self._watch()
+            self._remember(proj.root)
+        self.log(origin, "open project", str(proj.root))
+        self.emit("project", {"reason": "open"})
+        return self.project_info()
+
+    def new_project(self, path: str, name: str | None = None, board: str = "esp32s3-devkitc-1", template: str = "blink",
+                    origin: str = "user") -> dict:
+        proj = Project.create(path, name, board, template)
+        self.log(origin, "new project", f"{proj.root} ({template})")
+        return self.open_project(str(proj.root), origin)
+
+    def close_project(self) -> None:
+        with self.lock:
+            self.stop_sim()
+            self.project = None
+            self.watcher.unwatch_all()
+        self.emit("project", {"reason": "close"})
+
+    def _watch(self) -> None:
+        self.watcher.unwatch_all()
+        p = self.project
+        if not p:
+            return
+        self.watcher.watch(p.file)
+        if p.sketch_dir.exists():
+            for f in p.sketch_dir.rglob("*"):
+                if f.is_file() and f.suffix in SOURCE_EXT:
+                    self.watcher.watch(f)
+
+    def _remember(self, root: Path) -> None:
+        f = paths.user_state_dir() / "recent.json"
+        try:
+            recent = json.loads(f.read_text())
+        except Exception:
+            recent = []
+        recent = [str(root)] + [r for r in recent if r != str(root)]
+        f.write_text(json.dumps(recent[:12]))
+
+    @staticmethod
+    def recent_projects() -> list[str]:
+        try:
+            return [r for r in json.loads((paths.user_state_dir() / "recent.json").read_text()) if (Path(r) / FILE_NAME).exists()]
+        except Exception:
+            return []
+
+    def save_project(self, origin: str = "user", reason: str = "edit") -> None:
+        p = self._need_project()
+        h = p.save()
+        self.watcher.expect(p.file, h)
+        self.emit("project", {"reason": reason, "origin": origin})
+
+    def project_info(self) -> dict:
+        p = self._need_project()
+        info = p.summary()
+        info["files"] = self.list_files()
+        info["last_build"] = self.last_build.as_dict(400) if self.last_build else None
+        info["sim"] = {"config": p.data["sim"], "running": bool(self.session and self.session.running)}
+        return info
+
+    def _on_file_changed(self, path: Path) -> None:
+        p = self.project
+        if not p:
+            return
+        if path == p.file:
+            try:
+                old_parts = json.dumps(p.parts, sort_keys=True)
+                old_sim = json.dumps(p.data["sim"], sort_keys=True)
+                p.reload()
+            except Exception as e:
+                self.log("file", "espsim.json not reloaded", str(e))
+                self.emit("error", f"espsim.json has an error and was not reloaded: {e}")
+                return
+            self.log("file", "project reloaded", "espsim.json changed on disk")
+            self.emit("project", {"reason": "external"})
+            circuit_changed = (old_parts != json.dumps(p.parts, sort_keys=True) or old_sim != json.dumps(p.data["sim"], sort_keys=True))
+            if circuit_changed and self.auto_restart and self.session and self.session.running:
+                self._schedule(lambda: self.restart_sim(origin="file"))
+        else:
+            self.log("file", "source changed", str(path.relative_to(p.root)) if path.is_relative_to(p.root) else str(path))
+            self.emit("source_changed", str(path))
+            if self.auto_rebuild and self.session and self.session.running:
+                self._schedule(lambda: self.rebuild_and_restart(origin="file"))
+
+    def _schedule(self, fn: Callable[[], Any], delay: float = 0.4) -> None:
+        """Coalesce bursts of file events (an editor's save writes several times)."""
+        if self._restart_timer:
+            self._restart_timer.cancel()
+
+        def run():
+            try:
+                fn()
+            except Exception as e:
+                self.emit("error", str(e))
+        self._restart_timer = threading.Timer(delay, run)
+        self._restart_timer.daemon = True
+        self._restart_timer.start()
+
+    # ------------------------------------------------------------------ circuit
+    def catalog(self) -> dict:
+        d = catalog.describe_catalog()
+        d["templates"] = TEMPLATES
+        return d
+
+    def add_part(self, type: str, pins: dict | None = None, id: str | None = None, props: dict | None = None,
+                 x: int | None = None, y: int | None = None, origin: str = "user") -> dict:
+        with self.lock:
+            p = self._need_project()
+            part = p.add_part(type, pins, id, props, x, y)
+            self.save_project(origin, "circuit")
+        self.log(origin, "add part", f"{part['id']} ({type}) pins {part['pins']}")
+        self._circuit_changed(origin)
+        return {"part": part, "issues": [i.as_dict() for i in p.validate()]}
+
+    def update_part(self, id: str, pins: dict | None = None, props: dict | None = None, x: int | None = None,
+                    y: int | None = None, new_id: str | None = None, origin: str = "user", layout_only: bool = False) -> dict:
+        with self.lock:
+            p = self._need_project()
+            part = p.update_part(id, pins, props, x, y, new_id)
+            self.save_project(origin, "layout" if layout_only else "circuit")
+        if not layout_only:
+            self.log(origin, "update part", f"{part['id']}: " + ", ".join(f"{k}={v}" for k, v in {**(pins or {}), **(props or {})}.items()))
+            self._circuit_changed(origin)
+        return {"part": part, "issues": [i.as_dict() for i in p.validate()]}
+
+    def remove_part(self, id: str, origin: str = "user") -> dict:
+        with self.lock:
+            p = self._need_project()
+            p.part(id)
+            p.remove_part(id)
+            self.save_project(origin, "circuit")
+        self.log(origin, "remove part", id)
+        self._circuit_changed(origin)
+        return {"removed": id}
+
+    def set_board(self, board: str, origin: str = "user") -> dict:
+        catalog.board_spec(board)
+        with self.lock:
+            p = self._need_project()
+            p.data["board"] = board
+            self.save_project(origin, "circuit")
+        self.log(origin, "set board", board)
+        return self.project_info()
+
+    def set_sim_config(self, wifi: list | None = None, hostfwd: list | None = None, console: str | None = None,
+                       flash_mb: int | None = None, psram_mb: int | None = None, extra_args: list | None = None,
+                       origin: str = "user") -> dict:
+        with self.lock:
+            p = self._need_project()
+            s = p.data["sim"]
+            for k, v in (("wifi", wifi), ("hostfwd", hostfwd), ("console", console), ("flash_mb", flash_mb),
+                         ("psram_mb", psram_mb), ("extra_args", extra_args)):
+                if v is not None:
+                    s[k] = v
+            self.save_project(origin, "circuit")
+        self.log(origin, "simulation settings", json.dumps(p.data["sim"]))
+        return p.data["sim"]
+
+    def validate(self) -> list[dict]:
+        return [i.as_dict() for i in self._need_project().validate()]
+
+    def _circuit_changed(self, origin: str) -> None:
+        if self.auto_restart and self.session and self.session.running:
+            self._schedule(lambda: self.restart_sim(origin=origin))
+
+    # ------------------------------------------------------------------ files
+    def list_files(self) -> list[str]:
+        p = self._need_project()
+        out = []
+        for f in sorted(p.root.rglob("*")):
+            rel = f.relative_to(p.root)
+            if f.is_file() and not any(part in (".espsim", "build", ".git") for part in rel.parts):
+                out.append(str(rel))
+        return out
+
+    def _resolve(self, rel: str) -> Path:
+        p = self._need_project()
+        f = (p.root / rel).resolve()
+        if not f.is_relative_to(p.root):
+            raise WorkspaceError("path outside the project")
+        return f
+
+    def read_file(self, path: str) -> str:
+        f = self._resolve(path)
+        if not f.exists():
+            raise WorkspaceError(f"{path} does not exist")
+        return f.read_text(errors="replace")
+
+    def write_file(self, path: str, content: str, origin: str = "user") -> dict:
+        f = self._resolve(path)
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(content)
+        self.watcher.expect(f, _hash(content.encode()))
+        self.watcher.watch(f)
+        self.log(origin, "write file", path)
+        self.emit("file_written", {"path": str(f), "origin": origin})
+        if f == self._need_project().file:
+            self.project.reload()
+            self.emit("project", {"reason": "external", "origin": origin})
+        return {"path": str(f), "bytes": len(content.encode())}
+
+    # ------------------------------------------------------------------ build
+    def build(self, clean: bool = False, origin: str = "user") -> dict:
+        p = self._need_project()
+        if not self.building.acquire(blocking=False):
+            raise WorkspaceError("a build is already running")
+        try:
+            self.log(origin, "build", p.fqbn)
+            self.emit("build_start", {"fqbn": p.fqbn})
+            res = self.builder.compile(p, on_line=lambda l: self.emit("build_line", l), clean=clean)
+            self.last_build = res
+            self.emit("build_done", res.as_dict(0))
+            self.log(origin, "build " + ("succeeded" if res.ok else "FAILED"),
+                     f"{res.seconds:.1f}s" + (f", {len([d for d in res.diagnostics if d.level == 'error'])} errors" if not res.ok else ""))
+            return res.as_dict()
+        finally:
+            self.building.release()
+
+    def cancel_build(self) -> None:
+        self.builder.cancel()
+
+    def lib_search(self, query: str) -> list[dict]:
+        return self.builder.lib_search(query)
+
+    def lib_install(self, name: str, origin: str = "user") -> dict:
+        ok, text = self.builder.lib_install(name, on_line=lambda l: self.emit("build_line", l))
+        self.log(origin, "library install" + ("" if ok else " FAILED"), name)
+        return {"ok": ok, "output": text}
+
+    def lib_list(self) -> list[dict]:
+        return self.builder.lib_list()
+
+    # ------------------------------------------------------------------ simulation
+    def start_sim(self, build_first: bool = True, origin: str = "user") -> dict:
+        p = self._need_project()
+        errors = [i for i in p.validate() if i.level == "error" and "sketch file" not in i.message]
+        if errors:
+            raise WorkspaceError("fix the circuit first: " + "; ".join(str(i) for i in errors))
+        fw = self.last_build.firmware if self.last_build and self.last_build.ok else None
+        if fw is None or build_first and self._sources_newer(fw):
+            res = self.build(origin=origin)
+            if not res["ok"]:
+                raise WorkspaceError("build failed:\n" + "\n".join(f"{d['file']}:{d['line']}: {d['message']}" for d in res["diagnostics"] if d["level"] == "error")[:3000]
+                                     or res["log_tail"][-2000:])
+            fw = self.last_build.firmware
+        self.stop_sim(origin=origin)
+        circuit = p.write_engine_circuit()
+        s = p.data["sim"]
+        opt = SimOptions(chip=p.board.chip, flash_mb=s.get("flash_mb") or p.board.flash_mb, psram_mb=s.get("psram_mb") if s.get("psram_mb") is not None else p.board.psram_mb,
+                         console=s.get("console", "both"), wifi=s.get("wifi", []), hostfwd=s.get("hostfwd", []), extra_args=s.get("extra_args", []))
+        names = {g: ", ".join(v) for g, v in p.pin_map().items()}
+        sess = SimSession(fw, circuit, opt, names)
+        old = self.session
+        if old:
+            sess.inputs.update(old.inputs)
+            sess.analog_in.update(old.analog_in)
+        for part in p.parts:          # analog parts start at their configured voltage
+            if catalog.PARTS.get(part.get("type")) and catalog.PARTS[part["type"]].interactive == "analog":
+                pin = part.get("pins", {}).get("sig")
+                if pin is not None and pin not in sess.analog_in:
+                    sess.analog_in[pin] = float(part.get("value", 1.65))
+            if part.get("type") == "switch":
+                pin = part.get("pins", {}).get("io")
+                if pin is not None and pin not in sess.inputs:
+                    sess.inputs[pin] = 1 if part.get("active", "low") == "low" else 0
+        sess.add_listener(lambda k, v: self.emit("sim", (k, v)))
+        sess.start()
+        self.session = sess
+        self.log(origin, "simulation started", f"{p.board.label}, web UI port {sess.port}")
+        self.emit("sim_started", {"port": sess.port})
+        return self.sim_state()
+
+    def _sources_newer(self, fw) -> bool:
+        p = self._need_project()
+        try:
+            t = Path(fw.app).stat().st_mtime
+        except OSError:
+            return True
+        return any(f.stat().st_mtime > t for f in p.sketch_dir.rglob("*") if f.is_file() and f.suffix in SOURCE_EXT)
+
+    def stop_sim(self, origin: str = "user") -> dict:
+        s = self.session
+        if s:
+            if self.recorder:
+                self.stop_recording()
+            s.stop()
+            self.log(origin, "simulation stopped", "")
+            self.emit("sim_stopped", None)
+        return {"stopped": bool(s)}
+
+    def restart_sim(self, origin: str = "user") -> dict:
+        self.log(origin, "simulation restart", "")
+        return self.start_sim(build_first=False, origin=origin)
+
+    def rebuild_and_restart(self, origin: str = "user") -> dict:
+        res = self.build(origin=origin)
+        if not res["ok"]:
+            return res
+        return self.start_sim(build_first=False, origin=origin)
+
+    def _sess(self) -> SimSession:
+        if not self.session or not self.session.running:
+            raise WorkspaceError("the simulation is not running (use start_simulation)")
+        return self.session
+
+    def sim_state(self) -> dict:
+        if not self.session:
+            return {"running": False}
+        st = self.session.snapshot()
+        st["serial_offset"] = self.session.serial_total
+        return st
+
+    def pause(self, origin="user"):
+        self._sess().pause(); self.log(origin, "pause"); return {"ok": True}
+
+    def resume(self, origin="user"):
+        self._sess().resume(); self.log(origin, "resume"); return {"ok": True}
+
+    def reset(self, origin="user"):
+        self._sess().reset(); self.log(origin, "reset board"); return {"ok": True}
+
+    def _part_pin(self, part_or_pin, pin_name: str | None = None) -> tuple[int, dict | None]:
+        if isinstance(part_or_pin, int) or (isinstance(part_or_pin, str) and part_or_pin.isdigit()):
+            return int(part_or_pin), None
+        part = self._need_project().part(str(part_or_pin))
+        pins = part.get("pins", {})
+        name = pin_name or {"button": "io", "switch": "io", "potentiometer": "sig", "ldr": "sig"}.get(part["type"]) or next(iter(pins), None)
+        if name not in pins:
+            raise WorkspaceError(f"{part['id']} has no connected pin '{name}'")
+        return int(pins[name]), part
+
+    def press(self, part: str, ms: int | None = 150, origin: str = "user") -> dict:
+        s = self._sess()
+        pin, spec = self._part_pin(part)
+        active_low = (spec or {}).get("active", "low") == "low"
+        s.set_gpio(pin, 0 if active_low else 1)
+        self.log(origin, "press", f"{part}" + (f" for {ms} ms" if ms else ""))
+        if ms:
+            t_end = s.sim_time + ms / 1000.0
+            def release():
+                with s._cond:
+                    while s.running and s.sim_time < t_end:
+                        s._cond.wait(0.02)
+                s.set_gpio(pin, 1 if active_low else 0)
+            threading.Thread(target=release, daemon=True).start()
+        return {"pin": pin, "level": 0 if active_low else 1, "sim_time": s.sim_time}
+
+    def release(self, part: str, origin: str = "user") -> dict:
+        s = self._sess()
+        pin, spec = self._part_pin(part)
+        active_low = (spec or {}).get("active", "low") == "low"
+        s.set_gpio(pin, 1 if active_low else 0)
+        self.log(origin, "release", part)
+        return {"pin": pin}
+
+    def set_switch(self, part: str, on: bool, origin: str = "user") -> dict:
+        s = self._sess()
+        pin, spec = self._part_pin(part)
+        active_low = (spec or {}).get("active", "low") == "low"
+        lvl = (0 if active_low else 1) if on else (1 if active_low else 0)
+        s.set_gpio(pin, lvl)
+        self.log(origin, "switch", f"{part} {'on' if on else 'off'}")
+        return {"pin": pin, "level": lvl}
+
+    def set_input(self, pin: int, level: int, origin: str = "user") -> dict:
+        self._sess().set_gpio(int(pin), int(level))
+        self.log(origin, "drive input", f"GPIO{pin}={int(level)}")
+        return {"pin": pin, "level": level}
+
+    def set_voltage(self, part_or_pin, volts: float, origin: str = "user") -> dict:
+        s = self._sess()
+        pin, _ = self._part_pin(part_or_pin)
+        s.set_voltage(pin, volts)
+        self.log(origin, "set voltage", f"{part_or_pin} = {volts:.2f} V")
+        return {"pin": pin, "volts": volts}
+
+    def serial_send(self, text: str, newline: bool = True, src: str = "uart0", origin: str = "user") -> dict:
+        self._sess().send_serial(text, src, newline)
+        self.log(origin, "serial send", text[:80])
+        return {"sent": text}
+
+    def touch(self, part: str | None, x: int, y: int, down: bool = True, origin: str = "user") -> dict:
+        self._sess().touch(x, y, down)
+        return {"x": x, "y": y, "down": down}
+
+    def serial_read(self, since: int = 0, limit: int = 20000) -> dict:
+        if not self.session:
+            raise WorkspaceError("no simulation has run")
+        text, off = self.session.serial_text(since, limit)
+        return {"text": text, "offset": off, "sim_time": self.session.sim_time, "running": self.session.running}
+
+    def wait_serial(self, pattern: str, timeout: float = 10.0, since: int | None = None) -> dict:
+        return self._sess().wait_serial(pattern, timeout, since)
+
+    def run_for(self, seconds: float) -> dict:
+        t = self._sess().run_for(seconds)
+        return {"sim_time": t}
+
+    # ------------------------------------------------------------------ pictures and video
+    def board_image(self):
+        return render_board(self._need_project(), self.session)
+
+    def display_image(self, part: str):
+        from PIL import Image
+        s = self._sess()
+        idx = s.display_index(part)
+        if idx is None:
+            raise WorkspaceError(f"'{part}' is not a display with a frame (displays: {', '.join(s.display_ids) or 'none'})")
+        arr = s.display_image(idx)
+        if arr is None:
+            raise WorkspaceError(f"{part} has not drawn anything yet")
+        return Image.fromarray(arr, "RGB")
+
+    def screenshot(self, target: str = "board", path: str | None = None, scale: int = 0) -> dict:
+        img = self.board_image() if target == "board" else self.display_image(target)
+        if scale > 1:
+            from PIL import Image
+            img = img.resize((img.width * scale, img.height * scale), Image.NEAREST)
+        out = Path(path) if path else (self._need_project().root / ".espsim" / "shots" / f"{target}-{time.strftime('%H%M%S')}.png")
+        out.parent.mkdir(parents=True, exist_ok=True)
+        img.save(out)
+        buf = io.BytesIO()
+        img.save(buf, "PNG")
+        return {"path": str(out), "width": img.width, "height": img.height, "png_base64": base64.b64encode(buf.getvalue()).decode()}
+
+    def start_recording(self, path: str | None = None, fps: int = 20, target: str = "board", origin: str = "user") -> dict:
+        self._sess()
+        if self.recorder:
+            raise WorkspaceError("already recording")
+        out = Path(path) if path else (self._need_project().root / "recordings" / f"sim-{time.strftime('%Y%m%d-%H%M%S')}.mp4")
+        out.parent.mkdir(parents=True, exist_ok=True)
+        frame = (lambda: self.board_image()) if target == "board" else (lambda: self.display_image(target))
+        self.recorder = VideoRecorder(out, frame, fps)
+        self.recorder.start()
+        self.log(origin, "recording started", str(out))
+        self.emit("recording", True)
+        return {"path": str(out)}
+
+    def stop_recording(self, origin: str = "user") -> dict:
+        if not self.recorder:
+            raise WorkspaceError("not recording")
+        res = self.recorder.stop()
+        self.recorder = None
+        self.log(origin, "recording saved", f"{res['path']} ({res['frames']} frames)")
+        self.emit("recording", False)
+        return res
+
+    # ------------------------------------------------------------------ analyzer
+    def signals(self) -> dict:
+        s = self.session
+        if not s:
+            return {"digital": [], "analog": []}
+        names = s.pin_names
+        st = s.signals
+        return {"digital": [{"pin": p, "name": names.get(p, ""), "edges": len(st.t.get(p, []))} for p in st.pins()],
+                "analog": sorted(st.analog), "end_time": st.end_time, "dropped": st.dropped}
+
+    def measure(self, pin: int, t0: float = 0.0, t1: float | None = None) -> dict:
+        if not self.session:
+            raise WorkspaceError("no simulation has run")
+        return self.session.signals.measure(int(pin), t0, t1)
+
+    def decode(self, protocol: str, pins: dict, t0: float = 0.0, t1: float | None = None, options: dict | None = None,
+               limit: int = 500) -> dict:
+        if not self.session:
+            raise WorkspaceError("no simulation has run")
+        fn = DECODERS.get(protocol)
+        if not fn:
+            raise WorkspaceError(f"unknown protocol '{protocol}' ({', '.join(DECODERS)})")
+        args = {k: int(v) for k, v in pins.items()}
+        frames = fn(self.session.signals, **args, t0=t0, t1=t1, **(options or {}))
+        return {"frames": [f.as_dict() for f in frames[:limit]], "count": len(frames)}
+
+    def export_vcd(self, path: str | None = None) -> dict:
+        if not self.session:
+            raise WorkspaceError("no simulation has run")
+        out = Path(path) if path else (self._need_project().root / "captures" / f"capture-{time.strftime('%Y%m%d-%H%M%S')}.vcd")
+        out.parent.mkdir(parents=True, exist_ok=True)
+        names = {g: f"GPIO{g}_" + v.replace(", ", "_").replace(".", "_") for g, v in self.session.pin_names.items()}
+        self.session.signals.to_vcd(out, names)
+        return {"path": str(out)}
+
+    # ------------------------------------------------------------------ hardware
+    def list_ports(self) -> list[dict]:
+        return flasher.list_ports()
+
+    def flash(self, port: str | None = None, baud: int | None = None, erase: bool = False, origin: str = "user") -> dict:
+        p = self._need_project()
+        port = port or p.data["flash"].get("port")
+        if not port:
+            ports = [x for x in flasher.list_ports() if x["likely_esp"]] or flasher.list_ports()
+            if not ports:
+                raise WorkspaceError("no serial port found: connect the board over USB")
+            port = ports[0]["device"]
+        fw = self.last_build.firmware if self.last_build and self.last_build.ok else None
+        if fw is None:
+            res = self.build(origin=origin)
+            if not res["ok"]:
+                raise WorkspaceError("build failed")
+            fw = self.last_build.firmware
+        if self.monitor:
+            self.monitor.close(); self.monitor = None
+        self.log(origin, "flash", f"{port} @ {baud or p.data['flash']['baud']}")
+        ok, text = flasher.flash(fw, port, p.board.chip, baud or p.data["flash"]["baud"], on_line=lambda l: self.emit("flash_line", l), erase=erase)
+        self.log(origin, "flash " + ("done" if ok else "FAILED"), port)
+        self.emit("flash_done", ok)
+        return {"ok": ok, "port": port, "output": text}

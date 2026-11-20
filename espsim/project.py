@@ -1,0 +1,365 @@
+"""The project: one directory with an `espsim.json` and the firmware sources.
+
+`espsim.json` is the contract between the user (through the UI), LLM agents (through MCP or by
+editing the file directly) and the engine. The app watches it and reloads on every external
+change, so an agent can edit the circuit with a plain file write and see it live.
+
+    {
+      "espsim": 1,
+      "name": "weather_station",
+      "board": "esp32s3-devkitc-1",
+      "framework": "arduino",
+      "sketch": "sketch",                    # firmware source dir, relative to the project
+      "fqbn": null,                          # override the board's Arduino FQBN
+      "parts": [ {"id": "led1", "type": "led", "pins": {"a": 5}, "x": 40, "y": 60}, ... ],
+      "sim": {"wifi": [{"ssid": "espsim", "psk": ""}], "hostfwd": ["8080:80"], "console": "both",
+              "flash_mb": null, "psram_mb": null, "extra_args": []},
+      "analyzer": {"channels": [{"pin": 5, "name": "LED"}]},
+      "flash": {"port": null, "baud": 921600}
+    }
+"""
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+import os
+import re
+import threading
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable
+
+from . import catalog
+
+FILE_NAME = "espsim.json"
+SCHEMA_VERSION = 1
+
+DEFAULT_SIM = {"wifi": [], "hostfwd": [], "console": "both", "flash_mb": None, "psram_mb": None, "extra_args": []}
+ID_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_\-]{0,31}$")
+LAYOUT_KEYS = {"x", "y"}
+
+
+@dataclass
+class Issue:
+    level: str          # "error" or "warning"
+    part: str | None
+    message: str
+
+    def as_dict(self) -> dict:
+        return {"level": self.level, "part": self.part, "message": self.message}
+
+    def __str__(self) -> str:
+        return f"{self.level}: {self.part + ': ' if self.part else ''}{self.message}"
+
+
+def _hash(data: bytes) -> str:
+    return hashlib.sha1(data).hexdigest()
+
+
+class Project:
+    def __init__(self, root: Path, data: dict):
+        self.root = Path(root).resolve()
+        self.data = data
+        self._normalize()
+
+    # ------------------------------------------------------------------ load / save
+    @classmethod
+    def load(cls, path: str | os.PathLike) -> "Project":
+        p = Path(path).expanduser().resolve()
+        f = p if p.is_file() else p / FILE_NAME
+        if not f.exists():
+            raise FileNotFoundError(f"no {FILE_NAME} in {p}")
+        data = json.loads(f.read_text())
+        return cls(f.parent, data)
+
+    @classmethod
+    def create(cls, root: str | os.PathLike, name: str | None = None, board: str = "esp32s3-devkitc-1",
+               template: str = "blink") -> "Project":
+        root = Path(root).expanduser().resolve()
+        if (root / FILE_NAME).exists():
+            raise FileExistsError(f"{root / FILE_NAME} already exists")
+        catalog.board_spec(board)
+        root.mkdir(parents=True, exist_ok=True)
+        name = name or root.name
+        data = {"espsim": SCHEMA_VERSION, "name": name, "board": board, "framework": "arduino", "sketch": "sketch",
+                "fqbn": None, "parts": [], "sim": copy.deepcopy(DEFAULT_SIM), "analyzer": {"channels": []},
+                "flash": {"port": None, "baud": 921600}}
+        proj = cls(root, data)
+        from .templates import apply_template
+        apply_template(proj, template)
+        proj.save()
+        return proj
+
+    @property
+    def file(self) -> Path:
+        return self.root / FILE_NAME
+
+    def to_json(self) -> str:
+        return json.dumps(self.data, indent=2) + "\n"
+
+    def save(self) -> str:
+        """Atomic write; returns the content hash so a watcher can ignore its own write."""
+        text = self.to_json()
+        tmp = self.file.with_suffix(".json.tmp")
+        tmp.write_text(text)
+        os.replace(tmp, self.file)
+        return _hash(text.encode())
+
+    def reload(self) -> None:
+        self.data = json.loads(self.file.read_text())
+        self._normalize()
+
+    def _normalize(self) -> None:
+        d = self.data
+        d.setdefault("espsim", SCHEMA_VERSION)
+        d.setdefault("name", self.root.name)
+        d.setdefault("board", "esp32s3-devkitc-1")
+        d.setdefault("framework", "arduino")
+        d.setdefault("sketch", "sketch")
+        d.setdefault("fqbn", None)
+        d.setdefault("parts", [])
+        sim = d.setdefault("sim", {})
+        for k, v in DEFAULT_SIM.items():
+            sim.setdefault(k, copy.deepcopy(v))
+        d.setdefault("analyzer", {}).setdefault("channels", [])
+        d.setdefault("flash", {}).setdefault("baud", 921600)
+        d["flash"].setdefault("port", None)
+
+    # ------------------------------------------------------------------ accessors
+    @property
+    def name(self) -> str: return self.data["name"]
+    @property
+    def board(self) -> catalog.BoardSpec: return catalog.board_spec(self.data["board"])
+    @property
+    def parts(self) -> list[dict]: return self.data["parts"]
+    @property
+    def sketch_dir(self) -> Path: return self.root / self.data["sketch"]
+    @property
+    def build_dir(self) -> Path: return self.root / "build"
+    @property
+    def fqbn(self) -> str: return self.data.get("fqbn") or self.board.fqbn
+
+    def sketch_main(self) -> Path:
+        """The .ino Arduino compiles: <sketch_dir>/<sketch_dir name>.ino."""
+        return self.sketch_dir / f"{self.sketch_dir.name}.ino"
+
+    def part(self, pid: str) -> dict:
+        for p in self.parts:
+            if p.get("id") == pid:
+                return p
+        raise KeyError(f"no part '{pid}'")
+
+    def new_part_id(self, type_: str) -> str:
+        base = {"potentiometer": "pot", "ws2812": "pixels", "rgb_led": "rgb"}.get(type_, type_)
+        used = {p.get("id") for p in self.parts}
+        n = 1
+        while f"{base}{n}" in used:
+            n += 1
+        return f"{base}{n}"
+
+    # ------------------------------------------------------------------ edits
+    def add_part(self, type_: str, pins: dict | None = None, pid: str | None = None, props: dict | None = None,
+                 x: int | None = None, y: int | None = None) -> dict:
+        spec = catalog.part_spec(type_)
+        pid = pid or self.new_part_id(type_)
+        if any(p.get("id") == pid for p in self.parts):
+            raise ValueError(f"part id '{pid}' already used")
+        if not ID_RE.match(pid):
+            raise ValueError(f"bad part id '{pid}' (letters, digits, _ and -, starting with a letter)")
+        part = {"id": pid, "type": type_, "pins": {k: int(v) for k, v in (pins or {}).items() if v is not None}}
+        part.update(spec.prop_defaults())
+        for k, v in (props or {}).items():
+            part[k] = v
+        if x is None or y is None:
+            n = len(self.parts)
+            x, y = 380 + (n % 3) * 230, 30 + (n // 3) * 190
+        part["x"], part["y"] = int(x), int(y)
+        self.parts.append(part)
+        return part
+
+    def update_part(self, pid: str, pins: dict | None = None, props: dict | None = None,
+                    x: int | None = None, y: int | None = None, new_id: str | None = None) -> dict:
+        part = self.part(pid)
+        if pins:
+            for k, v in pins.items():
+                if v is None or v == "":
+                    part["pins"].pop(k, None)
+                else:
+                    part["pins"][k] = int(v)
+        for k, v in (props or {}).items():
+            if k in ("id", "type", "pins"):
+                continue
+            part[k] = v
+        if x is not None:
+            part["x"] = int(x)
+        if y is not None:
+            part["y"] = int(y)
+        if new_id and new_id != pid:
+            if not ID_RE.match(new_id) or any(p.get("id") == new_id for p in self.parts):
+                raise ValueError(f"bad or duplicate id '{new_id}'")
+            part["id"] = new_id
+        return part
+
+    def remove_part(self, pid: str) -> None:
+        self.data["parts"] = [p for p in self.parts if p.get("id") != pid]
+
+    # ------------------------------------------------------------------ validation
+    def validate(self) -> list[Issue]:
+        issues: list[Issue] = []
+        try:
+            board = self.board
+        except ValueError as e:
+            return [Issue("error", None, str(e))]
+        if board.status != "stable":
+            issues.append(Issue("warning", None, f"{board.label}: the engine's support for this chip is {board.status}"))
+        seen_ids: set[str] = set()
+        drivers: dict[int, list[str]] = {}       # gpio -> parts that drive / own it exclusively
+        bus_pins: dict[int, list[str]] = {}
+        i2c_addrs: dict[tuple, str] = {}
+        for p in self.parts:
+            pid, ty = p.get("id", "?"), p.get("type", "?")
+            if pid in seen_ids:
+                issues.append(Issue("error", pid, "duplicate part id"))
+            seen_ids.add(pid)
+            try:
+                spec = catalog.part_spec(ty)
+            except ValueError as e:
+                issues.append(Issue("error", pid, str(e)))
+                continue
+            pins = p.get("pins", {})
+            names = {ps.name for ps in spec.pins}
+            for k in pins:
+                if k not in names:
+                    issues.append(Issue("error", pid, f"{ty} has no pin '{k}' (pins: {', '.join(sorted(names))})"))
+            i2c_wired = "sda" in pins or "scl" in pins
+            spi_wired = "dc" in pins
+            for ps in spec.pins:
+                if ps.required and ps.name not in pins:
+                    issues.append(Issue("error", pid, f"pin '{ps.name}' is not connected ({ps.desc or ps.role})"))
+            if ty in ("ssd1306", "sh1106") and not i2c_wired and not spi_wired:
+                issues.append(Issue("error", pid, "connect sda/scl (I2C) or sclk/mosi/cs/dc (SPI)"))
+            for name, g in pins.items():
+                if not isinstance(g, int):
+                    issues.append(Issue("error", pid, f"pin '{name}' must be a GPIO number"))
+                    continue
+                if g not in board.gpios:
+                    issues.append(Issue("error", pid, f"GPIO{g} ({name}) is not available on {board.label}"))
+                elif g in board.reserved:
+                    issues.append(Issue("warning", pid, f"GPIO{g} ({name}): {board.reserved[g]}"))
+                ps = next((x for x in spec.pins if x.name == name), None)
+                if ps and ps.role == "analog" and g not in board.adc:
+                    issues.append(Issue("error", pid, f"GPIO{g} is not an ADC input on {board.label} (ADC pins: {', '.join(map(str, board.adc))})"))
+                if ps and ps.role == "bus":
+                    bus_pins.setdefault(g, []).append(f"{pid}.{name}")
+                elif ps and ps.name not in ("sclk", "mosi", "miso"):
+                    drivers.setdefault(g, []).append(f"{pid}.{name}")
+                else:
+                    bus_pins.setdefault(g, []).append(f"{pid}.{name}")
+            if i2c_wired:
+                key = (pins.get("sda"), pins.get("scl"), int(p.get("addr", 0)))
+                if key in i2c_addrs:
+                    issues.append(Issue("error", pid, f"I2C address 0x{key[2]:02x} already used by {i2c_addrs[key]} on the same bus"))
+                i2c_addrs[key] = pid
+        for g, users in drivers.items():
+            if len(users) > 1:
+                issues.append(Issue("error", None, f"GPIO{g} is wired to {', '.join(users)}"))
+            if g in bus_pins:
+                issues.append(Issue("error", None, f"GPIO{g} is both a bus line ({', '.join(bus_pins[g])}) and {', '.join(users)}"))
+        if not self.sketch_main().exists():
+            issues.append(Issue("warning", None, f"sketch file {self.sketch_main().relative_to(self.root)} does not exist"))
+        return issues
+
+    # ------------------------------------------------------------------ engine export
+    def engine_circuit(self) -> dict:
+        parts = []
+        for p in self.parts:
+            q = {k: v for k, v in p.items() if k not in LAYOUT_KEYS}
+            # numbers given as text in the UI ("90") are numbers for the engine; "auto" stays text
+            for k, v in list(q.items()):
+                if isinstance(v, str) and re.fullmatch(r"-?\d+", v) and k not in ("id", "type"):
+                    q[k] = int(v)
+            parts.append(q)
+        return {"parts": parts, "probe_mask": "ffffffffffffffff"}
+
+    def write_engine_circuit(self) -> Path:
+        out = self.root / ".espsim" / "circuit.json"
+        out.parent.mkdir(exist_ok=True)
+        out.write_text(json.dumps(self.engine_circuit(), indent=1))
+        return out
+
+    def pin_map(self) -> dict[int, list[str]]:
+        """GPIO -> ["part.pin", ...] for labels in the analyzer and the board view."""
+        m: dict[int, list[str]] = {}
+        for p in self.parts:
+            for name, g in p.get("pins", {}).items():
+                if isinstance(g, int):
+                    m.setdefault(g, []).append(f"{p['id']}.{name}")
+        return m
+
+    def summary(self) -> dict:
+        return {"name": self.name, "root": str(self.root), "board": self.data["board"], "chip": self.board.chip,
+                "fqbn": self.fqbn, "framework": self.data["framework"], "sketch": str(self.sketch_main()),
+                "parts": self.parts, "sim": self.data["sim"], "issues": [i.as_dict() for i in self.validate()]}
+
+
+class FileWatcher:
+    """Polls a set of files and calls back on external changes (content, not mtime, decides).
+
+    `expect(path, hash)` marks a write of our own so it does not echo back as a change."""
+
+    def __init__(self, callback: Callable[[Path], None], interval: float = 0.4):
+        self.callback = callback
+        self.interval = interval
+        self._files: dict[Path, tuple[float, str]] = {}
+        self._expected: dict[Path, str] = {}
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, name="espsim-watch", daemon=True)
+        self._thread.start()
+
+    def watch(self, path: Path) -> None:
+        path = Path(path)
+        with self._lock:
+            self._files[path] = self._stat(path)
+
+    def unwatch_all(self) -> None:
+        with self._lock:
+            self._files.clear()
+
+    def expect(self, path: Path, content_hash: str) -> None:
+        with self._lock:
+            self._expected[Path(path)] = content_hash
+
+    @staticmethod
+    def _stat(path: Path) -> tuple[float, str]:
+        try:
+            st = path.stat()
+            return (st.st_mtime, _hash(path.read_bytes()))
+        except OSError:
+            return (0.0, "")
+
+    def _run(self) -> None:
+        while not self._stop.wait(self.interval):
+            with self._lock:
+                items = list(self._files.items())
+            for path, (mtime, h) in items:
+                try:
+                    m = path.stat().st_mtime
+                except OSError:
+                    continue
+                if m == mtime:
+                    continue
+                new = self._stat(path)
+                with self._lock:
+                    self._files[path] = new
+                    expected = self._expected.pop(path, None)
+                if new[1] != h and new[1] != expected:
+                    try:
+                        self.callback(path)
+                    except Exception as e:      # a broken callback must not kill the watcher
+                        print(f"[watch] callback failed: {e}")
+
+    def stop(self) -> None:
+        self._stop.set()

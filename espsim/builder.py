@@ -1,0 +1,181 @@
+"""Firmware builds. Arduino (arduino-cli) today; the `Builder` interface is what ESP-IDF,
+PlatformIO and MicroPython builders will implement later."""
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+import threading
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable
+
+from . import paths
+
+DIAG_RE = re.compile(r"^(?P<file>[^:\s][^:]*):(?P<line>\d+):(?:(?P<col>\d+):)?\s*(?P<level>fatal error|error|warning|note):\s*(?P<msg>.*)$")
+ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
+
+
+@dataclass
+class Diagnostic:
+    file: str
+    line: int
+    col: int
+    level: str
+    message: str
+
+    def as_dict(self) -> dict:
+        return self.__dict__.copy()
+
+
+@dataclass
+class Firmware:
+    """The images the simulator and the flasher take."""
+    bootloader: Path
+    partitions: Path
+    app: Path
+    elf: Path | None
+    merged: Path | None = None
+
+    def exists(self) -> bool:
+        return self.bootloader.exists() and self.partitions.exists() and self.app.exists()
+
+    def as_dict(self) -> dict:
+        return {k: (str(v) if v else None) for k, v in self.__dict__.items()}
+
+
+@dataclass
+class BuildResult:
+    ok: bool
+    seconds: float
+    firmware: Firmware | None
+    diagnostics: list[Diagnostic] = field(default_factory=list)
+    log: str = ""
+    size: dict = field(default_factory=dict)
+
+    def as_dict(self, log_tail: int = 4000) -> dict:
+        return {"ok": self.ok, "seconds": round(self.seconds, 2), "firmware": self.firmware.as_dict() if self.firmware else None,
+                "diagnostics": [d.as_dict() for d in self.diagnostics], "size": self.size,
+                "log_tail": self.log[-log_tail:]}
+
+
+class ArduinoBuilder:
+    def __init__(self):
+        self.cli = paths.arduino_cli()
+        self.config = paths.arduino_config()
+        self._proc: subprocess.Popen | None = None
+        self._lock = threading.Lock()
+
+    def _base(self) -> list[str]:
+        cmd = [str(self.cli)]
+        if self.config.exists():
+            cmd += ["--config-file", str(self.config)]
+        return cmd
+
+    def available(self) -> tuple[bool, str]:
+        if not self.cli.exists():
+            return False, f"arduino-cli not found at {self.cli} (run tools/setup.sh)"
+        return True, "ok"
+
+    @staticmethod
+    def firmware_in(build_dir: Path, sketch_name: str) -> Firmware:
+        b = Path(build_dir)
+        stem = f"{sketch_name}.ino"
+        merged = b / f"{stem}.merged.bin"
+        elf = b / f"{stem}.elf"
+        return Firmware(b / f"{stem}.bootloader.bin", b / f"{stem}.partitions.bin", b / f"{stem}.bin",
+                        elf if elf.exists() else None, merged if merged.exists() else None)
+
+    def compile(self, project, on_line: Callable[[str], None] | None = None, clean: bool = False) -> BuildResult:
+        ok, why = self.available()
+        if not ok:
+            return BuildResult(False, 0.0, None, log=why)
+        sketch = project.sketch_dir
+        out = project.build_dir
+        cache = project.root / ".espsim" / "build-cache"
+        cache.mkdir(parents=True, exist_ok=True)
+        cmd = self._base() + ["compile", "-b", project.fqbn, "--output-dir", str(out), "--build-path", str(cache),
+                              "--warnings", "default", "--no-color"]
+        if clean:
+            cmd.append("--clean")
+        cmd.append(str(sketch))
+        t0 = time.time()
+        lines: list[str] = []
+        diags: list[Diagnostic] = []
+        with self._lock:
+            self._proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+        proc = self._proc
+        assert proc.stdout
+        for raw in proc.stdout:
+            line = ANSI_RE.sub("", raw.rstrip("\n"))
+            lines.append(line)
+            m = DIAG_RE.match(line)
+            if m:
+                f = m["file"]
+                # the preprocessed copy of the sketch maps back to the .ino
+                if f.endswith(".ino.cpp"):
+                    f = str(project.sketch_main())
+                diags.append(Diagnostic(f, int(m["line"]), int(m["col"] or 0), m["level"].replace("fatal error", "error"), m["msg"]))
+            if on_line:
+                on_line(line)
+        rc = proc.wait()
+        with self._lock:
+            self._proc = None
+        log = "\n".join(lines)
+        size = {}
+        m = re.search(r"Sketch uses (\d+) bytes \((\d+)%\) of program storage space", log)
+        if m:
+            size["flash_bytes"], size["flash_pct"] = int(m[1]), int(m[2])
+        m = re.search(r"Global variables use (\d+) bytes \((\d+)%\) of dynamic memory", log)
+        if m:
+            size["ram_bytes"], size["ram_pct"] = int(m[1]), int(m[2])
+        fw = self.firmware_in(out, sketch.name)
+        ok = rc == 0 and fw.exists()
+        return BuildResult(ok, time.time() - t0, fw if ok else None, diags, log, size)
+
+    def cancel(self) -> None:
+        with self._lock:
+            if self._proc and self._proc.poll() is None:
+                self._proc.terminate()
+
+    # ------------------------------------------------------------------ libraries
+    def _json(self, *args: str, timeout: float = 120) -> dict | list:
+        r = subprocess.run(self._base() + list(args) + ["--json"], capture_output=True, text=True, timeout=timeout)
+        if r.returncode != 0:
+            raise RuntimeError((r.stderr or r.stdout).strip()[:2000])
+        return json.loads(r.stdout or "{}")
+
+    def lib_search(self, query: str, limit: int = 25) -> list[dict]:
+        data = self._json("lib", "search", query)
+        libs = data.get("libraries", []) if isinstance(data, dict) else []
+        out = []
+        for lib in libs[:limit]:
+            latest = lib.get("latest") or (lib.get("releases") or {}).get(max(lib.get("releases", {"": 0})), {})
+            out.append({"name": lib.get("name"), "version": latest.get("version", ""), "author": latest.get("author", ""),
+                        "sentence": latest.get("sentence", "")})
+        return out
+
+    def lib_list(self) -> list[dict]:
+        data = self._json("lib", "list")
+        items = data.get("installed_libraries", []) if isinstance(data, dict) else data
+        return [{"name": i["library"]["name"], "version": i["library"].get("version", "")} for i in items]
+
+    def lib_install(self, name: str, on_line: Callable[[str], None] | None = None) -> tuple[bool, str]:
+        r = subprocess.run(self._base() + ["lib", "install", name], capture_output=True, text=True, timeout=600)
+        text = ANSI_RE.sub("", (r.stdout + r.stderr))
+        if on_line:
+            for line in text.splitlines():
+                if "%" not in line:
+                    on_line(line)
+        return r.returncode == 0, text.strip()[-2000:]
+
+    def core_version(self) -> str:
+        try:
+            data = self._json("core", "list")
+            for p in data.get("platforms", []) if isinstance(data, dict) else []:
+                if p.get("id") == "esp32:esp32":
+                    return p.get("installed_version", "")
+        except Exception:
+            pass
+        return ""

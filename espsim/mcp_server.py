@@ -1,0 +1,386 @@
+"""espSim MCP server (stdio).
+
+    python -m espsim.mcp_server
+
+When the espSim app is open, every tool drives the app (the user watches the agent work: parts
+appear in the builder, the simulation starts, the activity log fills). When it is not, the tools
+run a headless workspace in this process. Either way the same operations and results.
+"""
+from __future__ import annotations
+
+import base64
+import json
+import sys
+from typing import Any
+
+from mcp.server.mcpserver import Image, MCPServer
+
+from .rpc import RpcClient
+
+INSTRUCTIONS = """espSim simulates ESP32 projects (ESP32-S3 first) with real, unmodified firmware: displays,
+LEDs, buttons, potentiometers, NeoPixels, servos, I2C LCDs, Wi-Fi.
+
+Typical loop:
+1. get_status, then open_project(path) or new_project(path, template).
+2. list_catalog to see part types, their pins and the board's usable GPIOs.
+3. add_part / update_part to wire parts (pins map part pin names to GPIO numbers). validate_circuit.
+4. write_file("sketch/sketch.ino", code) (the sketch dir name and .ino name must match), then build.
+   Build errors come back with file:line diagnostics.
+5. start_simulation, then observe: wait_for_serial (regex), read_serial, screenshot (board or one display),
+   get_sim_state (every part's state: LED on/brightness, servo angle, LCD text, NeoPixel colours...).
+6. interact: press_button, set_switch, set_voltage (pots/sensors), send_serial, touch.
+7. signals: list_signals / measure_signal (frequency, duty) / decode_signal (uart, i2c, spi on GPIO edges) /
+   export_vcd. Hardware SPI/I2C traffic is not on the GPIO edges; bit-banged and plain GPIO is.
+8. flash_firmware writes the same build to a real board over USB.
+Editing espsim.json directly also works: the app reloads it and restarts a running simulation.
+Times are emulated seconds. The simulation runs in real time while started."""
+
+mcp = MCPServer("espsim", instructions=INSTRUCTIONS)
+
+
+class Backend:
+    def __init__(self):
+        self.client: RpcClient | None = None
+        self.local = None
+
+    def mode(self) -> str:
+        return "app" if self._client() else "headless"
+
+    def _client(self) -> RpcClient | None:
+        if self.client:
+            try:
+                self.client.call("ping", timeout=1.5)
+                return self.client
+            except Exception:
+                self.client = None
+        self.client = RpcClient.discover()
+        if self.client and self.local and self.local.session:
+            self.local.stop_sim()          # the app took over
+        return self.client
+
+    def _workspace(self):
+        if self.local is None:
+            from .service import Workspace
+            self.local = Workspace(headless=True)
+        return self.local
+
+    def call(self, method: str, **params) -> Any:
+        params = {k: v for k, v in params.items() if v is not None}
+        c = self._client()
+        if c:
+            return c.call(method, **params)
+        ws = self._workspace()
+        if method == "activity_log":
+            return ws.activity[-int(params.get("limit", 50)):]
+        from .rpc import METHODS
+        if METHODS.get(method):
+            params["origin"] = "agent"
+        return getattr(ws, method)(**params)
+
+
+B = Backend()
+
+
+def _j(x: Any) -> str:
+    return json.dumps(x, indent=1, default=str)
+
+
+# ---------------------------------------------------------------------- project and circuit
+@mcp.tool()
+def get_status() -> str:
+    """Where we are: app or headless mode, the open project (board, parts, issues, files, last build) and the simulation state."""
+    out: dict = {"mode": B.mode()}
+    try:
+        out["project"] = B.call("project_info")
+        out["simulation"] = B.call("sim_state")
+    except Exception as e:
+        out["project"] = None
+        out["note"] = str(e)
+        out["recent_projects"] = B.call("recent_projects")
+    return _j(out)
+
+
+@mcp.tool()
+def list_catalog() -> str:
+    """Every part type (pins with roles, properties with defaults), every board (usable GPIOs, ADC pins, reserved pins,
+    default I2C/SPI pins) and the project templates."""
+    return _j(B.call("catalog"))
+
+
+@mcp.tool()
+def open_project(path: str) -> str:
+    """Open the project in `path` (a directory with espsim.json)."""
+    return _j(B.call("open_project", path=path))
+
+
+@mcp.tool()
+def new_project(path: str, template: str = "blink", board: str = "esp32s3-devkitc-1", name: str | None = None) -> str:
+    """Create and open a project. Templates: empty, blink, oled, tft, neopixel, webserver."""
+    return _j(B.call("new_project", path=path, template=template, board=board, name=name))
+
+
+@mcp.tool()
+def add_part(type: str, pins: dict[str, int], id: str | None = None, props: dict[str, Any] | None = None) -> str:
+    """Place a part and wire it. `pins` maps the part's pin names to GPIO numbers, e.g. type="ssd1306",
+    pins={"sda": 8, "scl": 9}, props={"addr": 60}. Returns the part and the circuit's validation issues."""
+    return _j(B.call("add_part", type=type, pins=pins, id=id, props=props))
+
+
+@mcp.tool()
+def update_part(id: str, pins: dict[str, int | None] | None = None, props: dict[str, Any] | None = None, new_id: str | None = None) -> str:
+    """Rewire or reconfigure a part. A pin set to null disconnects it."""
+    return _j(B.call("update_part", id=id, pins=pins, props=props, new_id=new_id))
+
+
+@mcp.tool()
+def remove_part(id: str) -> str:
+    """Remove a part from the circuit."""
+    return _j(B.call("remove_part", id=id))
+
+
+@mcp.tool()
+def set_board(board: str) -> str:
+    """Change the dev board (see list_catalog for ids)."""
+    return _j(B.call("set_board", board=board))
+
+
+@mcp.tool()
+def set_sim_config(wifi: list[dict] | None = None, hostfwd: list[str] | None = None, flash_mb: int | None = None,
+                   psram_mb: int | None = None) -> str:
+    """Simulation settings. wifi: access points the firmware can join, e.g. [{"ssid": "espsim", "psk": "espsim-pass"}]
+    (DHCP, DNS, NTP and NAT to the real network). hostfwd: ["8080:80"] exposes the firmware's port 80 on localhost:8080."""
+    return _j(B.call("set_sim_config", wifi=wifi, hostfwd=hostfwd, flash_mb=flash_mb, psram_mb=psram_mb))
+
+
+@mcp.tool()
+def validate_circuit() -> str:
+    """Check the wiring: missing pins, pin conflicts, non-ADC analog pins, reserved/strapping pins, I2C address clashes."""
+    return _j(B.call("validate"))
+
+
+# ---------------------------------------------------------------------- files and build
+@mcp.tool()
+def list_files() -> str:
+    """Files of the project (relative paths)."""
+    return _j(B.call("list_files"))
+
+
+@mcp.tool()
+def read_file(path: str) -> str:
+    """Read a project file (relative path, e.g. sketch/sketch.ino or espsim.json)."""
+    return B.call("read_file", path=path)
+
+
+@mcp.tool()
+def write_file(path: str, content: str) -> str:
+    """Create or overwrite a project file. Writing espsim.json reloads the project."""
+    return _j(B.call("write_file", path=path, content=content))
+
+
+@mcp.tool()
+def build(clean: bool = False) -> str:
+    """Compile the firmware. Returns ok, diagnostics (file, line, level, message), flash/RAM size and the log tail."""
+    return _j(B.call("build", clean=clean))
+
+
+@mcp.tool()
+def search_libraries(query: str) -> str:
+    """Search the Arduino library index."""
+    return _j(B.call("lib_search", query=query))
+
+
+@mcp.tool()
+def install_library(name: str) -> str:
+    """Install an Arduino library by name (optionally name@version)."""
+    return _j(B.call("lib_install", name=name))
+
+
+@mcp.tool()
+def list_libraries() -> str:
+    """Installed Arduino libraries."""
+    return _j(B.call("lib_list"))
+
+
+# ---------------------------------------------------------------------- simulation control
+@mcp.tool()
+def start_simulation(build_first: bool = True) -> str:
+    """Start (or restart) the simulation, building first when sources changed. Runs in real time until stopped."""
+    return _j(B.call("start_sim", build_first=build_first))
+
+
+@mcp.tool()
+def stop_simulation() -> str:
+    """Stop the simulation."""
+    return _j(B.call("stop_sim"))
+
+
+@mcp.tool()
+def rebuild_and_restart() -> str:
+    """Build, then restart the simulation with the new firmware."""
+    return _j(B.call("rebuild_and_restart"))
+
+
+@mcp.tool()
+def pause_simulation() -> str:
+    """Freeze emulated time."""
+    return _j(B.call("pause"))
+
+
+@mcp.tool()
+def resume_simulation() -> str:
+    """Continue after pause."""
+    return _j(B.call("resume"))
+
+
+@mcp.tool()
+def reset_board() -> str:
+    """Press the board's reset (EN) button: the firmware reboots from the ROM."""
+    return _j(B.call("reset"))
+
+
+@mcp.tool()
+def get_sim_state() -> str:
+    """Emulated time, GPIO levels, and every part's state: LED on/brightness, RGB values, button pressed, servo angle and
+    pulse, buzzer tone, NeoPixel colours, LCD text lines, display on/off. Also `serial_offset` for wait_for_serial."""
+    return _j(B.call("sim_state"))
+
+
+@mcp.tool()
+def run_for(seconds: float) -> str:
+    """Wait until `seconds` of emulated time have passed."""
+    return _j(B.call("run_for", seconds=seconds))
+
+
+# ---------------------------------------------------------------------- interaction
+@mcp.tool()
+def press_button(part: str, ms: int = 150) -> str:
+    """Press a button part (by id) for `ms` milliseconds of emulated time; ms=0 holds it until release_button."""
+    return _j(B.call("press", part=part, ms=ms or None))
+
+
+@mcp.tool()
+def release_button(part: str) -> str:
+    """Release a held button."""
+    return _j(B.call("release", part=part))
+
+
+@mcp.tool()
+def set_switch(part: str, on: bool) -> str:
+    """Set a slide switch on or off."""
+    return _j(B.call("set_switch", part=part, on=on))
+
+
+@mcp.tool()
+def set_voltage(part_or_pin: str, volts: float) -> str:
+    """Put a voltage (0..3.3 V) on a potentiometer / light sensor part or an ADC GPIO number."""
+    return _j(B.call("set_voltage", part_or_pin=part_or_pin, volts=volts))
+
+
+@mcp.tool()
+def set_gpio_input(pin: int, level: int) -> str:
+    """Drive a GPIO input pad high (1) or low (0) from outside."""
+    return _j(B.call("set_input", pin=pin, level=level))
+
+
+@mcp.tool()
+def send_serial(text: str, newline: bool = True) -> str:
+    """Type into the firmware's UART0 console (Serial)."""
+    return _j(B.call("serial_send", text=text, newline=newline))
+
+
+@mcp.tool()
+def touch(x: int, y: int, down: bool = True) -> str:
+    """Touch a touch panel at display pixel (x, y); down=false releases."""
+    return _j(B.call("touch", part=None, x=x, y=y, down=down))
+
+
+# ---------------------------------------------------------------------- observation
+@mcp.tool()
+def read_serial(since: int = 0, limit: int = 8000) -> str:
+    """Console output from byte offset `since` (0 = everything kept). Returns text and the new offset."""
+    return _j(B.call("serial_read", since=since, limit=limit))
+
+
+@mcp.tool()
+def wait_for_serial(pattern: str, timeout: float = 10.0, since: int | None = None) -> str:
+    """Wait for a regex on the console. `since` = offset from get_sim_state/read_serial to only match newer output
+    (default: only output from now on). Returns found, match, groups, sim_time, offset, context."""
+    return _j(B.call("wait_serial", pattern=pattern, timeout=timeout, since=since))
+
+
+@mcp.tool()
+def screenshot(target: str = "board", scale: int = 0) -> list:
+    """See the simulation: target="board" composes every display and part; a display part id (e.g. "tft", "oled")
+    returns that display's exact pixels (scale>1 enlarges small panels)."""
+    r = B.call("screenshot", target=target, scale=scale)
+    data = base64.b64decode(r["png_base64"])
+    return [Image(data=data, format="png"), f"{r['width']}x{r['height']} saved to {r['path']}"]
+
+
+@mcp.tool()
+def start_recording(path: str | None = None, fps: int = 20, target: str = "board") -> str:
+    """Record the board (or one display) to an .mp4 (or .gif) until stop_recording."""
+    return _j(B.call("start_recording", path=path, fps=fps, target=target))
+
+
+@mcp.tool()
+def stop_recording() -> str:
+    """Finish the recording; returns the file path and frame count."""
+    return _j(B.call("stop_recording"))
+
+
+@mcp.tool()
+def list_signals() -> str:
+    """Captured channels: GPIOs with edges (and what they are wired to), analog channels (servo angle, LED brightness,
+    voltages set), capture end time."""
+    return _j(B.call("signals"))
+
+
+@mcp.tool()
+def measure_signal(pin: int, t0: float = 0.0, t1: float | None = None) -> str:
+    """Frequency, period, duty cycle, pulse width and edge counts of a GPIO between t0 and t1 (emulated seconds)."""
+    return _j(B.call("measure", pin=pin, t0=t0, t1=t1))
+
+
+@mcp.tool()
+def decode_signal(protocol: str, pins: dict[str, int], t0: float = 0.0, t1: float | None = None,
+                  options: dict[str, Any] | None = None) -> str:
+    """Decode GPIO edges: protocol "uart" pins={"pin": 17} options={"baud": 9600}; "i2c" pins={"sda": .., "scl": ..};
+    "spi" pins={"sclk": .., "mosi": .., "cs": ..}. Works on bit-banged buses and plain GPIO."""
+    return _j(B.call("decode", protocol=protocol, pins=pins, t0=t0, t1=t1, options=options))
+
+
+@mcp.tool()
+def export_vcd(path: str | None = None) -> str:
+    """Write the captured GPIO edges to a VCD file (GTKWave, PulseView)."""
+    return _j(B.call("export_vcd", path=path))
+
+
+# ---------------------------------------------------------------------- hardware
+@mcp.tool()
+def list_serial_ports() -> str:
+    """Serial ports, likely ESP32 boards first."""
+    return _j(B.call("list_ports"))
+
+
+@mcp.tool()
+def flash_firmware(port: str | None = None, baud: int | None = None, erase: bool = False) -> str:
+    """Write the last build to a real board over USB (builds first if needed). Ask the user before flashing."""
+    return _j(B.call("flash", port=port, baud=baud, erase=erase))
+
+
+@mcp.tool()
+def get_activity_log(limit: int = 50) -> str:
+    """Recent actions in the workspace by the user, the agent and file changes."""
+    return _j(B.call("activity_log", limit=limit))
+
+
+def main() -> None:
+    if len(sys.argv) > 1 and sys.argv[1] == "--http":
+        mcp.run("streamable-http")
+    else:
+        mcp.run("stdio")
+
+
+if __name__ == "__main__":
+    main()

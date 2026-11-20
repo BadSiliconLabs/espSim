@@ -105,8 +105,10 @@ impl Oled {
         if !self.on { return false; }
         if self.entire_on { return true; }
         let off = if self.kind == OledKind::Sh1106 { (self.ram_cols - self.width) / 2 } else { 0 };
-        let col = if self.seg_remap { self.ram_cols - 1 - (x + off) } else { x + off };
-        let row = if self.com_flip { self.height - 1 - y } else { y };
+        // modules mount the glass so the usual init (A1 segment remap, C8 COM scan reversed)
+        // shows the RAM upright; without them the picture is mirrored, as on the real module
+        let col = if self.seg_remap { x + off } else { self.ram_cols - 1 - (x + off) };
+        let row = if self.com_flip { y } else { self.height - 1 - y };
         let row = (row + self.start_line as usize) % (self.pages() * 8);
         let b = self.ram.get((row / 8) * self.ram_cols + col).copied().unwrap_or(0);
         ((b >> (row % 8)) & 1 != 0) != self.inverted
@@ -145,7 +147,7 @@ mod tests {
     #[test]
     fn horizontal_mode_fills_the_window() {
         let mut o = Oled::new(OledKind::Ssd1306, 128, 64);
-        for c in [0xaf, 0x20, 0x00, 0x21, 0, 127, 0x22, 0, 7] { o.command(c); }
+        for c in [0xaf, 0xa1, 0xc8, 0x20, 0x00, 0x21, 0, 127, 0x22, 0, 7] { o.command(c); }
         o.data(0x01); o.data(0x80);
         assert!(o.pixel(0, 0) && o.pixel(1, 7) && !o.pixel(1, 0));
         for _ in 2..128 { o.data(0); }
@@ -156,7 +158,7 @@ mod tests {
     fn i2c_control_byte_selects_data() {
         let st = Arc::new(Mutex::new(Oled::new(OledKind::Ssd1306, 128, 32)));
         let mut d = OledI2c::new(st.clone(), None);
-        d.start(false); d.write(0x00); d.write(0xaf); d.stop();
+        d.start(false); d.write(0x00); d.write(0xaf); d.write(0xa1); d.write(0xc8); d.stop();
         d.start(false); d.write(0x40); d.write(0xff); d.stop();
         let s = st.lock().unwrap();
         assert!(s.on && s.pixel(0, 0) && s.pixel(0, 7));
