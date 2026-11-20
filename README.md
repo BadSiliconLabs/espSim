@@ -7,6 +7,8 @@ Everything a user can do in the window, an LLM agent can do through MCP, while t
 
 ESP32-S3 and Arduino first; the groundwork for the other chips and frameworks is in place.
 
+![The circuit view with a simulation running](docs/screenshot-circuit.png)
+
 ## Install
 
 Linux (x86_64 or arm64). Needs `python3` (3.11+), `git`, `curl`, a C toolchain and optionally `ffmpeg`.
