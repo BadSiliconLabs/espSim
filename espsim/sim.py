@@ -106,6 +106,7 @@ class SimSession:
         self.started_at = 0.0
         self.inputs: dict[int, int] = {}          # pin -> level the host drives
         self.analog_in: dict[int, float] = {}
+        self.part_values: dict[str, dict] = {}    # live sensor values, re-applied after a restart
         self._recorders: list = []
         self._ws_stack = contextlib.ExitStack()
 
@@ -171,6 +172,8 @@ class SimSession:
             self.send({"t": "gpio", "pin": pin, "level": lvl})
         for pin, v in self.analog_in.items():
             self.send({"t": "adc", "pin": pin, "v": v})
+        for pid, vals in self.part_values.items():
+            self.send({"t": "part", "id": pid, **vals})
         self._emit("started", {"port": self.port, "cmd": cmd})
 
     def stop(self) -> None:
@@ -371,8 +374,17 @@ class SimSession:
         else:
             self.send({"t": "key", "data": text, "src": src})
 
-    def touch(self, x: int, y: int, down: bool) -> None:
-        self.send({"t": "touch", "x": int(x), "y": int(y), "down": 1 if down else 0})
+    def touch(self, x: int, y: int, down: bool, part: str | None = None) -> None:
+        if part:
+            self.send({"t": "part", "id": part, "x": int(x), "y": int(y), "down": bool(down)})
+        else:
+            self.send({"t": "touch", "x": int(x), "y": int(y), "down": 1 if down else 0})
+
+    def set_part_values(self, part: str, values: dict) -> None:
+        self.part_values.setdefault(part, {}).update(values)
+        self.send({"t": "part", "id": part, **values})
+        for k, v in values.items():
+            self.signals.add_sample(f"{part}.{k}", self.sim_time, float(v))
 
     def pause(self) -> None:
         self.send({"t": "pause"})

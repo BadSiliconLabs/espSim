@@ -184,7 +184,7 @@ def apply_template(proj, name: str) -> None:
         proj.add_part("ssd1306", {"sda": sda, "scl": scl}, "oled", x=420, y=40)
         code = OLED.replace("SDA_PIN", str(sda)).replace("SCL_PIN", str(scl))
     elif name == "tft":
-        pins = {"sclk": spi["sclk"], "mosi": spi["mosi"], "miso": spi["miso"], "cs": spi["cs"], "dc": 9 if b.chip == "s3" else 2, "rst": 14 if b.chip == "s3" else 4}
+        pins = {"sclk": spi["sclk"], "mosi": spi["mosi"], "miso": spi["miso"], "cs": spi["cs"], "dc": 14 if b.chip == "s3" else 2, "rst": 21 if b.chip == "s3" else 4}
         proj.add_part("ili9341", pins, "tft", x=420, y=40)
         code = TFT
         for k, v in pins.items():

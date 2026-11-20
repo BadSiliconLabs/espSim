@@ -169,6 +169,9 @@ pub trait BoardModel {
     fn set_probe_mask(&mut self, _mask: u64) {}
     /// A level the host put on an input pad (button, switch, script), at the bus cycle it took effect.
     fn host_input(&mut self, _cycle: VirtualCycle, _pin: u8, _level: bool) {}
+    /// Host input addressed to a part by id: sensor values (`temperature`, `distance`, ...) or a
+    /// touch (`x`, `y`, `down`) on a display or touch controller.
+    fn part_input(&mut self, _cycle: VirtualCycle, _id: &str, _msg: &crate::json::Json) {}
 }
 
 pub type Board = Box<dyn BoardModel>;

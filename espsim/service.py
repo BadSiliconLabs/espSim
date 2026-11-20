@@ -217,6 +217,14 @@ class Workspace:
         self._circuit_changed(origin)
         return {"removed": id}
 
+    def arrange(self, origin: str = "user") -> dict:
+        with self.lock:
+            p = self._need_project()
+            p.arrange()
+            self.save_project(origin, "circuit")
+        self.log(origin, "auto arrange", f"{len(p.parts)} parts")
+        return {"parts": [{"id": q["id"], "x": q["x"], "y": q["y"]} for q in p.parts]}
+
     def set_board(self, board: str, origin: str = "user") -> dict:
         catalog.board_spec(board)
         with self.lock:
@@ -338,6 +346,7 @@ class Workspace:
         if old:
             sess.inputs.update(old.inputs)
             sess.analog_in.update(old.analog_in)
+            sess.part_values.update({k: dict(v) for k, v in old.part_values.items() if any(q.get("id") == k for q in p.parts)})
         for part in p.parts:          # analog parts start at their configured voltage
             if catalog.PARTS.get(part.get("type")) and catalog.PARTS[part["type"]].interactive == "analog":
                 pin = part.get("pins", {}).get("sig")
@@ -464,8 +473,35 @@ class Workspace:
         return {"sent": text}
 
     def touch(self, part: str | None, x: int, y: int, down: bool = True, origin: str = "user") -> dict:
-        self._sess().touch(x, y, down)
-        return {"x": x, "y": y, "down": down}
+        """Touch a display (by its part id, or the touch controller's id) at display pixel (x, y)."""
+        if part is None:
+            part = next((q.get("display") or q["id"] for q in self._need_project().parts
+                         if catalog.PARTS.get(q.get("type")) and catalog.PARTS[q["type"]].touch), None)
+        self._sess().touch(x, y, down, part)
+        if origin == "agent":
+            self.log(origin, "touch", f"{part} ({x}, {y}) {'down' if down else 'up'}")
+        return {"part": part, "x": x, "y": y, "down": down}
+
+    def set_sensor(self, part: str, values: dict, persist: bool = False, origin: str = "user") -> dict:
+        """Live sensor values (temperature, humidity, pressure, distance, ax.., gx..). `persist` also
+        stores them as the part's start values in espsim.json."""
+        p = self._need_project()
+        spec = catalog.part_spec(p.part(part)["type"])
+        names = {c.name: c for c in spec.controls}
+        if not names:
+            raise WorkspaceError(f"{part} ({spec.type}) has no sensor values")
+        bad = [k for k in values if k not in names]
+        if bad:
+            raise WorkspaceError(f"{part} has no value {', '.join(bad)} (it has: {', '.join(names)})")
+        vals = {k: max(names[k].min, min(names[k].max, float(v))) for k, v in values.items()}
+        if self.session and self.session.running:
+            self.session.set_part_values(part, vals)
+        if persist or not (self.session and self.session.running):
+            with self.lock:
+                p.update_part(part, props=vals)
+                self.save_project(origin, "layout")
+        self.log(origin, "set sensor", f"{part}: " + ", ".join(f"{k}={v:g}" for k, v in vals.items()))
+        return {"part": part, "values": vals}
 
     def serial_read(self, since: int = 0, limit: int = 20000) -> dict:
         if not self.session:

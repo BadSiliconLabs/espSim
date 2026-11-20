@@ -4,12 +4,16 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import (QCheckBox, QColorDialog, QComboBox, QDoubleSpinBox, QFormLayout, QGroupBox, QHBoxLayout,
+from PySide6.QtWidgets import (QSlider, QCheckBox, QColorDialog, QComboBox, QDoubleSpinBox, QFormLayout, QGroupBox, QHBoxLayout,
                                QLabel, QLineEdit, QListWidget, QListWidgetItem, QPushButton, QScrollArea, QSpinBox,
                                QVBoxLayout, QWidget)
 
 from .. import catalog
 from .common import icon
+
+
+def c_name_of(w) -> str:
+    return w.property("control")
 
 
 class Inspector(QScrollArea):
@@ -19,6 +23,7 @@ class Inspector(QScrollArea):
     deleteRequested = Signal(str)
     boardChanged = Signal(str)
     simConfigChanged = Signal(dict)
+    sensorChanged = Signal(str, str, float)     # part, value name, value
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -65,6 +70,8 @@ class Inspector(QScrollArea):
     def _gpio_combo(self, part: dict, pin: catalog.PinSpec) -> QComboBox:
         b = self.project.board
         cb = QComboBox()
+        cb.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        cb.setMinimumContentsLength(8)
         cb.addItem("(not connected)", -1)
         owners = {}
         for p in self.project.parts:
@@ -126,6 +133,8 @@ class Inspector(QScrollArea):
                     sc.setToolTip("zoom of the display on the canvas")
                     pf.addRow("view zoom", sc)
                 self.lay.addWidget(props)
+            if spec.controls:
+                self.lay.addWidget(self._controls_box(part, spec))
             if spec.arduino_libs:
                 libs = QLabel("Arduino libraries usually used: " + ", ".join(spec.arduino_libs))
                 libs.setWordWrap(True)
@@ -144,6 +153,48 @@ class Inspector(QScrollArea):
         delete = QPushButton(icon("trash"), "Delete part")
         delete.clicked.connect(lambda: self.deleteRequested.emit(part["id"]))
         self.lay.addWidget(delete)
+
+    def _controls_box(self, part: dict, spec) -> QGroupBox:
+        """A slider and an exact entry per physical value. While the simulation runs they act live;
+        otherwise they set the values the next run starts with."""
+        box = QGroupBox("Sensor values")
+        f = QFormLayout(box)
+        self.live_values = getattr(self, "live_values", {})
+        for c in spec.controls:
+            row = QWidget()
+            h = QHBoxLayout(row)
+            h.setContentsMargins(0, 0, 0, 0)
+            k = 1 / c.step
+            sl = QSlider(Qt.Horizontal)
+            sl.setRange(int(c.min * k), int(c.max * k))
+            sb = QDoubleSpinBox()
+            sb.setRange(c.min, c.max)
+            sb.setSingleStep(c.step)
+            sb.setDecimals(0 if c.step >= 1 else (1 if c.step >= 0.1 else 3))
+            sb.setSuffix(f" {c.unit}" if c.unit else "")
+            sb.setMinimumWidth(96)
+            sl.setMinimumWidth(60)
+            v = float(part.get(c.name, c.default))
+            sl.setValue(int(round(v * k)))
+            sb.setValue(v)
+            def from_slider(i, sb=sb, k=k):
+                sb.blockSignals(True); sb.setValue(i / k); sb.blockSignals(False)
+                if not self._building: self.sensorChanged.emit(part["id"], c_name_of(sb), i / k)
+            def from_box(x, sl=sl, k=k, sb=sb):
+                sl.blockSignals(True); sl.setValue(int(round(x * k))); sl.blockSignals(False)
+                if not self._building: self.sensorChanged.emit(part["id"], c_name_of(sb), x)
+            sb.setProperty("control", c.name)
+            sl.valueChanged.connect(from_slider)
+            sb.valueChanged.connect(from_box)
+            h.addWidget(sl, 1)
+            h.addWidget(sb)
+            f.addRow(c.label, row)
+            self.live_values[(part["id"], c.name)] = (sl, sb, k)
+        note = QLabel("Live while the simulation runs; otherwise the values the next run starts with.")
+        note.setWordWrap(True)
+        note.setStyleSheet("color: #555")
+        f.addRow(note)
+        return box
 
     def _prop_editor(self, part: dict, pr: catalog.PropSpec) -> QWidget:
         val = part.get(pr.name, pr.default)
@@ -184,6 +235,8 @@ class Inspector(QScrollArea):
         g = QGroupBox("Board")
         f = QFormLayout(g)
         cb = QComboBox()
+        cb.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        cb.setMinimumContentsLength(12)
         for b in catalog.BOARDS.values():
             cb.addItem(b.label, b.id)
         cb.setCurrentIndex(max(0, cb.findData(p.data["board"])))

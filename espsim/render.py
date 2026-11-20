@@ -11,7 +11,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from . import paths
+from . import catalog, paths
 
 BG = (236, 236, 232)
 PANEL = (255, 255, 255)
@@ -112,6 +112,12 @@ def render_part(part: dict, state: dict | None, session, scale_displays: bool = 
             txt = f"{st['tone_hz']:.0f} Hz" if st.get("tone_hz") else "silent"
         elif ty in ("relay", "logic_probe"):
             txt = f"level {st.get('level', '?')}"
+        elif ty in catalog.PARTS and catalog.PARTS[ty].controls:
+            spec = catalog.PARTS[ty]
+            vals = [f"{c.name}={float(st.get(c.name, part.get(c.name, c.default))):g}{c.unit}" for c in spec.controls]
+            txt = ", ".join(vals[:3]) + ("..." if len(vals) > 3 else "")
+            body = Image.new("RGB", (max(120, int(f.getlength(txt)) + 12), 40), PANEL)
+            d = ImageDraw.Draw(body)
         elif ty in ("potentiometer", "ldr"):
             pin = part.get("pins", {}).get("sig")
             v = session.analog_in.get(pin) if session else None

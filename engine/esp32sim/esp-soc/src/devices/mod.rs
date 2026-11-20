@@ -9,8 +9,10 @@ pub mod dcs_panel;
 pub mod ft5x06;
 pub mod hd44780;
 pub mod imu_motion;
+pub mod sensors;
 pub mod spi_bitbang;
 pub mod ssd1306;
+pub mod timed;
 pub mod ws2812;
 
 pub use bmi270::{Bmi270, BMI270_ADDRESS};
@@ -21,3 +23,5 @@ pub use spi_bitbang::SpiBitBang;
 pub use ws2812::Ws2812Chain;
 pub use hd44780::{Hd44780, Pcf8574Lcd};
 pub use ssd1306::{Oled, OledI2c, OledKind};
+pub use sensors::{Bme280, Mpu6050, RegDevice, RegI2c, Xpt2046};
+pub use timed::{Dht, Ds18b20, HcSr04};

@@ -154,7 +154,8 @@ class Project:
     def new_part_id(self, type_: str) -> str:
         base = {"potentiometer": "pot", "ws2812": "pixels", "rgb_led": "rgb", "ssd1306": "oled", "sh1106": "oled",
                 "ili9341": "tft", "st7789": "tft", "st7735": "tft", "lcd1602": "lcd", "lcd2004": "lcd", "button": "btn",
-                "logic_probe": "probe"}.get(type_, type_)
+                "logic_probe": "probe", "xpt2046": "touch", "ft6206": "touch", "bme280": "bme", "bmp280": "bmp",
+                "mpu6050": "imu", "ds18b20": "temp", "hcsr04": "sonar"}.get(type_, type_)
         used = {p.get("id") for p in self.parts}
         n = 1
         while f"{base}{n}" in used:
@@ -230,6 +231,11 @@ class Project:
         part.update(spec.prop_defaults())
         for k, v in (props or {}).items():
             part[k] = v
+        if spec.touch and not part.get("display"):
+            # cover the first display that has no touch controller yet
+            taken = {p.get("display") for p in self.parts if catalog.PARTS.get(p.get("type")) and catalog.PARTS[p["type"]].touch}
+            part["display"] = next((p["id"] for p in self.parts if catalog.PARTS.get(p.get("type")) and catalog.PARTS[p["type"]].display
+                                    and p["id"] not in taken), "")
         if x is None or y is None:
             x, y = self.free_spot(part)
         part["x"], part["y"] = int(x), int(y)
@@ -249,6 +255,8 @@ class Project:
         if part.get("type") == "ws2812":
             n = int(part.get("width") or 0) or int(part.get("count", 8))
             return max(160, n * 18 + 70), 70 + 18 * max(1, int(part.get("height") or 1))
+        if spec and spec.controls:
+            return 280, 34 + 12 * len(spec.controls) + 14 + 30
         w, h = spec.size if spec else (80, 50)
         return max(140, w + 80), max(100, h + 50)
 
@@ -256,11 +264,23 @@ class Project:
         """The first free place right of the board, scanning rows, so parts never overlap."""
         w, h = self.footprint(new)
         rects = [(p.get("x", 0), p.get("y", 0), *self.footprint(p)) for p in self.parts if p is not new]
-        for y in range(30, 3000, 30):
-            for x in range(330, 1500, 30):
+        right = max(1200 - w, 331)      # wrap into rows within a usual canvas width
+        for y in range(30, 4000, 30):
+            for x in range(330, right, 30):
                 if all(x + w <= rx or rx + rw <= x or y + h <= ry or ry + rh <= y for rx, ry, rw, rh in rects):
                     return x + 44, y      # the pin labels sit left of the part's frame
         return 330, 30 + 200 * len(self.parts)
+
+    def arrange(self) -> None:
+        """Re-place every part without overlaps: displays first (largest), then the rest."""
+        order = sorted(self.parts, key=lambda p: -self.footprint(p)[0] * self.footprint(p)[1])
+        placed: list[dict] = []
+        saved = self.data["parts"]
+        for p in order:
+            self.data["parts"] = placed
+            p["x"], p["y"] = self.free_spot(p)
+            placed.append(p)
+        self.data["parts"] = [p for p in saved]
 
     def update_part(self, pid: str, pins: dict | None = None, props: dict | None = None,
                     x: int | None = None, y: int | None = None, new_id: str | None = None) -> dict:
@@ -364,7 +384,7 @@ class Project:
                 if isinstance(v, str) and re.fullmatch(r"-?\d+", v) and k not in ("id", "type"):
                     q[k] = int(v)
             parts.append(q)
-        return {"parts": parts, "probe_mask": "ffffffffffffffff"}
+        return {"parts": parts, "probe_mask": "ffffffffffffffff", "cpu_hz": self.board.cpu_hz}
 
     def write_engine_circuit(self) -> Path:
         out = self.root / ".espsim" / "circuit.json"

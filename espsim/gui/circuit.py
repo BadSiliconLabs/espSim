@@ -173,6 +173,8 @@ class PartItem(QGraphicsObject):
             return max(110, w * s + 20), h * s + 44
         if self.spec and self.spec.interactive == "analog":
             return 150, 84
+        if self.spec and self.spec.controls:
+            return 220, 34 + 12 * len(self.spec.controls) + 14
         sw, sh = self.spec.size if self.spec else (80, 50)
         return max(96, sw + 30), max(70, sh + 30)
 
@@ -338,6 +340,24 @@ class PartItem(QGraphicsObject):
             p.setPen(QColor("#fff") if ty == "relay" else QColor("#222")); p.setFont(QFont(MONO, 9, QFont.Bold))
             p.drawText(QRectF(r.x() + 6, r.y() + 4, r.width() - 12, r.height() - 20), Qt.AlignCenter,
                        ("ON" if on else "OFF") if ty == "relay" else ("1" if on else ("0" if lvl == 0 else "-")))
+            return
+        if self.spec and self.spec.controls:
+            lines = []
+            for c in self.spec.controls:
+                v = st.get(c.name, self.part.get(c.name, c.default)) if st else self.part.get(c.name, c.default)
+                lines.append(f"{c.label[:11]:<11} {float(v):8.2f} {c.unit}")
+            reads = st.get("reads", st.get("conversions", st.get("pings"))) if st else None
+            p.setPen(QColor("#2a2a2a")); p.setFont(QFont(MONO, 7))
+            p.drawText(QRectF(r.x(), r.y(), r.width(), r.height()), Qt.AlignLeft | Qt.AlignTop, "\n".join(lines))
+            if reads is not None:
+                p.setPen(QColor("#2f6db5"))
+                p.drawText(QRectF(r.x(), r.y(), r.width(), r.height()), Qt.AlignRight | Qt.AlignBottom, f"read {reads}x")
+            return
+        if self.spec and self.spec.touch:
+            p.setPen(QColor("#333")); p.setFont(QFont(MONO, 7))
+            disp = self.part.get("display") or "(no display)"
+            down = st.get("down") if st else False
+            p.drawText(r, Qt.AlignCenter, f"covers {disp}\n{'TOUCHED' if down else 'click the display'}")
             return
         if self.spec and self.spec.interactive == "analog":
             pin = self.part.get("pins", {}).get("sig")

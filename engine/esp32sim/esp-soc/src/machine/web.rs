@@ -192,6 +192,13 @@ impl<S: Soc> Machine<S> {
                     self.ws.disp_sent.iter_mut().for_each(|v| *v = u64::MAX);
                     self.ws.parts_last.clear();
                 }
+                // espSim: a sensor value or a touch for one part of a custom board
+                "part" => {
+                    let id = field("id").unwrap_or_default();
+                    let c = self.bus.cycles();
+                    self.bus.board().part_input(c, &id, &message);
+                    *self.bus.irq_dirty() = true;
+                }
                 "pause" => { self.ws.paused = true; w.send_text(&format!("{{\"t\":\"paused\",\"v\":true,\"time\":{:.6}}}", self.seconds())); }
                 "resume" => { if self.ws.paused { self.ws.paused = false; self.rt_resync(); w.send_text("{\"t\":\"paused\",\"v\":false}"); } }
                 "knobpress" => { let v = field("v").unwrap_or_default() == "1"; if let Some(sw) = self.bus.board_ref().named_pin("sw") { self.bus.gpio_set_input(sw, !v); *self.bus.irq_dirty() = true; } }

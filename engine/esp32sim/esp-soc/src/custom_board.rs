@@ -24,7 +24,8 @@
 //! frame per display (type 6), a `parts` JSON message with every part's state, and `edges`, the
 //! timestamped GPIO transitions the logic analyzer draws.
 use crate::board::{BoardEdge, BoardModel, SpiPins, VirtualCycle};
-use crate::devices::{DcsPanel, Hd44780, Oled, OledI2c, OledKind, Pcf8574Lcd, SpiBitBang, Ws2812Chain};
+use crate::devices::{Bme280, DcsPanel, Dht, Ds18b20, Ft5x06, Ft5x06Points, HcSr04, Hd44780, Mpu6050, Oled, OledI2c, OledKind, Pcf8574Lcd,
+                     RegI2c, SpiBitBang, Ws2812Chain, Xpt2046};
 use crate::json::{parse_json, Json};
 use esp_periph::i2c::I2cDevice;
 use std::fmt::Write as _;
@@ -52,6 +53,13 @@ enum Kind {
           panel_bgr: bool, native_invert: bool, rotation: Option<u16>, frame_ver: u64 },
     Oled { state: Arc<Mutex<Oled>>, i2c: Option<(u8, Option<(u8, u8)>)>, spi: Option<(SpiWiring, Option<SpiBitBang>)>, color: u16 },
     Lcd { state: Arc<Mutex<Hd44780>>, addr: u8, pins: Option<(u8, u8)> },
+    Bme { state: Arc<Mutex<Bme280>>, addr: u8, pins: Option<(u8, u8)> },
+    Mpu { state: Arc<Mutex<Mpu6050>>, addr: u8, pins: Option<(u8, u8)> },
+    Dht { pin: u8, dev: Dht },
+    Sonar { trig: u8, echo: u8, dev: HcSr04 },
+    OneWire { pin: u8, dev: Ds18b20 },
+    Xpt { dev: Xpt2046, cs: u8, irq: Option<u8>, display: String },
+    Ft { points: Ft5x06Points, addr: u8, pins: Option<(u8, u8)>, irq: Option<u8>, display: String, chip: u8 },
 }
 
 struct Part { id: String, kind: Kind }
@@ -67,6 +75,11 @@ pub struct CustomBoard {
     gpio_events: u64,
     spi_bytes: u64,
     errors: Vec<String>,
+    /// cycles per microsecond of the chip running the board (from the circuit's `cpu_hz`)
+    cpu: f64,
+    /// input edges the parts scheduled, in cycle order, and the bus time they were last advanced to
+    pending: Vec<BoardEdge>,
+    now: u64,
 }
 
 fn pin_of(p: &Json, k: &str) -> Option<u8> { p.get("pins").and_then(|m| m.get(k)).and_then(Json::as_i64).and_then(|v| u8::try_from(v).ok()) }
@@ -88,7 +101,8 @@ impl CustomBoard {
     pub fn from_json(text: &str) -> Result<Self, String> {
         let root = parse_json(text).map_err(|e| format!("circuit JSON: {e:?}"))?;
         let mut b = CustomBoard { parts: Vec::new(), out: 0, oe: 0, inputs: 0, inputs_known: 0, edges: Vec::new(), edges_dropped: 0,
-                                  probe_mask: u64::MAX, gpio_events: 0, spi_bytes: 0, errors: Vec::new() };
+                                  probe_mask: u64::MAX, gpio_events: 0, spi_bytes: 0, errors: Vec::new(),
+                                  cpu: root.get("cpu_hz").and_then(Json::as_f64).unwrap_or(240e6) / 1e6, pending: Vec::new(), now: 0 };
         for p in root.get("parts").and_then(Json::as_arr).unwrap_or(&[]) {
             let id = p.str_or("id", "?").to_string();
             let ty = p.str_or("type", "");
@@ -107,6 +121,7 @@ impl CustomBoard {
         let need = |k: &str| pin_of(p, k).ok_or_else(|| format!("missing pin '{k}'"));
         let spi = || SpiWiring { sclk: pin_of(p, "sclk"), mosi: pin_of(p, "mosi"), cs: pin_of(p, "cs"), dc: pin_of(p, "dc"), rst: pin_of(p, "rst"), bl: pin_of(p, "bl") };
         let num = |k: &str, d: i64| p.i64_or(k, d).max(0) as usize;
+        let fnum = |k: &str, d: f64| p.get(k).and_then(Json::as_f64).unwrap_or(d);
         let bool_or = |k: &str, d: bool| match p.get(k) { Some(Json::Bool(v)) => *v, _ => d };
         Ok(Some(match ty {
             "led" => Kind::Led { pin: need("a")?, active: active_of(p, Active::High) },
@@ -155,6 +170,29 @@ impl CustomBoard {
                 let (c, r) = if ty == "lcd2004" { (20, 4) } else { (16, 2) };
                 Kind::Lcd { state: Arc::new(Mutex::new(Hd44780::new(c, r))), addr: p.i64_or("addr", 0x27) as u8, pins: pin_of(p, "sda").zip(pin_of(p, "scl")) }
             }
+            "bme280" | "bmp280" => {
+                let state = Bme280::new(ty == "bmp280", fnum("temperature", 22.0), fnum("humidity", 45.0), fnum("pressure", 1013.25));
+                Kind::Bme { state: Arc::new(Mutex::new(state)), addr: p.i64_or("addr", 0x76) as u8, pins: pin_of(p, "sda").zip(pin_of(p, "scl")) }
+            }
+            "mpu6050" => {
+                let mut m = Mpu6050::new();
+                m.accel = [fnum("ax", 0.0), fnum("ay", 0.0), fnum("az", 1.0)];
+                m.gyro = [fnum("gx", 0.0), fnum("gy", 0.0), fnum("gz", 0.0)];
+                m.temperature = fnum("temperature", 25.0);
+                Kind::Mpu { state: Arc::new(Mutex::new(m)), addr: p.i64_or("addr", 0x68) as u8, pins: pin_of(p, "sda").zip(pin_of(p, "scl")) }
+            }
+            "dht22" | "dht11" => Kind::Dht { pin: need("data")?, dev: Dht::new(ty == "dht11", fnum("temperature", 22.0), fnum("humidity", 45.0)) },
+            "hcsr04" => Kind::Sonar { trig: need("trig")?, echo: need("echo")?, dev: HcSr04::new(fnum("distance", 100.0)) },
+            "ds18b20" => {
+                let serial = p.str_or("id", "x").bytes().fold(0x9e37u64, |a, b| a.wrapping_mul(31).wrapping_add(b as u64));
+                Kind::OneWire { pin: need("data")?, dev: Ds18b20::new(fnum("temperature", 22.0), serial) }
+            }
+            "xpt2046" => Kind::Xpt { dev: Xpt2046::new(), cs: need("cs")?, irq: pin_of(p, "irq"), display: p.str_or("display", "").to_string() },
+            "ft6206" | "ft6236" => {
+                let chip = if ty == "ft6236" { 0x36 } else { 0x06 };
+                Kind::Ft { points: Default::default(), addr: p.i64_or("addr", 0x38) as u8, pins: pin_of(p, "sda").zip(pin_of(p, "scl")),
+                           irq: pin_of(p, "irq"), display: p.str_or("display", "").to_string(), chip }
+            }
             "potentiometer" | "pot" | "ldr" | "analog" | "slide_pot" | "joystick" | "resistor" | "label" => return Ok(None),
             other => return Err(format!("unknown part type '{other}'")),
         }))
@@ -196,15 +234,7 @@ impl CustomBoard {
         };
         // how the module is mounted: explicit, or the rotation that shows the firmware's x axis
         // running left to right (from MADCTL's MV/MX/MY and the glass's own mirror)
-        let rot = rotation.unwrap_or_else(|| {
-            let mv = panel.madctl & 0x20 != 0;
-            let (mut dx, mut dy) = if mv { (0i32, 1i32) } else { (1, 0) };
-            if panel.madctl & 0x40 != 0 { dx = -dx; }
-            if panel.madctl & 0x80 != 0 { dy = -dy; }
-            if mirror.0 { dx = -dx; }
-            if mirror.1 { dy = -dy; }
-            match (dx, dy) { (1, 0) => 0, (0, 1) => 270, (-1, 0) => 180, _ => 90 }
-        });
+        let rot = Self::tft_rot(panel, mirror, rotation);
         let (ow, oh) = if rot % 180 == 0 { (w, h) } else { (h, w) };
         let mut out = Vec::with_capacity(ow * oh);
         for y in 0..oh { for x in 0..ow {
@@ -216,6 +246,74 @@ impl CustomBoard {
     }
 
     fn json_str(s: &str) -> String { crate::web::json_escape(s) }
+
+    /// How the module is mounted: explicit, or the rotation that shows the firmware's x axis
+    /// running left to right (from MADCTL's MV/MX/MY and the glass's own mirror).
+    fn tft_rot(panel: &DcsPanel, mirror: (bool, bool), rotation: Option<u16>) -> u16 {
+        rotation.unwrap_or_else(|| {
+            let mv = panel.madctl & 0x20 != 0;
+            let (mut dx, mut dy) = if mv { (0i32, 1i32) } else { (1, 0) };
+            if panel.madctl & 0x40 != 0 { dx = -dx; }
+            if panel.madctl & 0x80 != 0 { dy = -dy; }
+            if mirror.0 { dx = -dx; }
+            if mirror.1 { dy = -dy; }
+            match (dx, dy) { (1, 0) => 0, (0, 1) => 270, (-1, 0) => 180, _ => 90 }
+        })
+    }
+
+    /// Insert scheduled input edges for `pin`, keeping the queue in cycle order.
+    fn schedule(&mut self, pin: u8, edges: &[(u64, bool)]) {
+        for &(cycle, level) in edges {
+            let i = self.pending.partition_point(|e| e.cycle <= cycle);
+            self.pending.insert(i, BoardEdge { cycle, pin, level });
+        }
+    }
+
+    /// A point on a display (in the frame `displays()` shows) to the glass of that display:
+    /// (glass x, glass y, glass width, glass height).
+    fn display_to_glass(&self, display: &str, x: u16, y: u16) -> Option<(f64, f64, f64, f64)> {
+        for p in &self.parts {
+            if p.id != display { continue; }
+            if let Kind::Tft { panel, win, native_mirror, rotation, .. } = &p.kind {
+                let (w, h) = (win.2 as i64, win.3 as i64);
+                let rot = Self::tft_rot(panel, *native_mirror, *rotation);
+                let (x, y) = (x as i64, y as i64);
+                let (gx, gy) = match rot { 0 => (x, y), 90 => (y, h - 1 - x), 180 => (w - 1 - x, h - 1 - y), _ => (w - 1 - y, x) };
+                return Some((gx.clamp(0, w - 1) as f64, gy.clamp(0, h - 1) as f64, w as f64, h as f64));
+            }
+            if let Kind::Oled { state, .. } = &p.kind {
+                let o = state.lock().unwrap();
+                return Some((x as f64, y as f64, o.width as f64, o.height as f64));
+            }
+        }
+        None
+    }
+
+    /// Touch on a display (or on the touch part itself): the touch controllers that overlay it.
+    fn touch_at_display(&mut self, cycle: u64, target: &str, x: u16, y: u16, down: bool) {
+        let mut irqs = Vec::new();
+        let ids: Vec<(usize, String)> = self.parts.iter().enumerate().filter_map(|(i, p)| match &p.kind {
+            Kind::Xpt { display, .. } | Kind::Ft { display, .. } if display == target || p.id == target => Some((i, display.clone())),
+            _ => None,
+        }).collect();
+        for (i, display) in ids {
+            let g = self.display_to_glass(&display, x, y);
+            match &mut self.parts[i].kind {
+                Kind::Xpt { dev, irq, .. } => {
+                    let (gx, gy, w, h) = g.unwrap_or((x as f64, y as f64, 240.0, 320.0));
+                    dev.set_point(gx, gy, w, h, down);
+                    if let Some(pin) = irq { irqs.push((*pin, !down)); }
+                }
+                Kind::Ft { points, irq, .. } => {
+                    let (gx, gy) = g.map_or((x as f64, y as f64), |g| (g.0, g.1));
+                    points.lock().unwrap()[0] = down.then_some((gx as u16, gy as u16));
+                    if let Some(pin) = irq { irqs.push((*pin, !down)); }
+                }
+                _ => {}
+            }
+        }
+        for (pin, level) in irqs { self.schedule(pin, &[(cycle, level)]); }
+    }
 }
 
 /// Every pin a part is wired to, for the report and the UI.
@@ -251,6 +349,61 @@ impl BoardModel for CustomBoard {
             }
         }
         self.out = output;
+        self.now = self.now.max(cycle);
+        // pulse-timed sensors watch how the MCU drives their line
+        let cpu = self.cpu;
+        let mut sched: Vec<(u8, Vec<(u64, bool)>)> = Vec::new();
+        for p in &mut self.parts {
+            let mut out = Vec::new();
+            let pin = match &mut p.kind {
+                Kind::Dht { pin, dev } => { let low = (enabled >> *pin) & 1 != 0 && (output >> *pin) & 1 == 0; dev.line(cycle, low, cpu, &mut out); *pin }
+                Kind::OneWire { pin, dev } => { let low = (enabled >> *pin) & 1 != 0 && (output >> *pin) & 1 == 0; dev.line(cycle, low, cpu, &mut out); *pin }
+                Kind::Sonar { trig, echo, dev } => { let high = (enabled >> *trig) & 1 != 0 && (output >> *trig) & 1 != 0; dev.trig(cycle, high, cpu, &mut out); *echo }
+                _ => continue,
+            };
+            if !out.is_empty() { sched.push((pin, out)); }
+        }
+        for (pin, edges) in sched { self.schedule(pin, &edges); }
+    }
+
+    fn next_deadline(&self) -> Option<VirtualCycle> { self.pending.first().map(|e| e.cycle) }
+    fn advance_to(&mut self, cycle: VirtualCycle) { self.now = self.now.max(cycle); }
+    fn take_edges(&mut self) -> Vec<BoardEdge> {
+        let n = self.pending.partition_point(|e| e.cycle <= self.now);
+        let due: Vec<BoardEdge> = self.pending.drain(..n).collect();
+        for e in &due { self.push_edge(e.cycle, e.pin, e.level); }
+        due
+    }
+
+    fn touch(&mut self, x: u16, y: u16, down: bool) {
+        let target = self.parts.iter().find_map(|p| match &p.kind { Kind::Xpt { display, .. } | Kind::Ft { display, .. } => Some(display.clone()), _ => None });
+        if let Some(t) = target { let c = self.now; self.touch_at_display(c, &t, x, y, down); }
+    }
+
+    fn part_input(&mut self, cycle: VirtualCycle, id: &str, msg: &Json) {
+        self.now = self.now.max(cycle);
+        let f = |k: &str| msg.get(k).and_then(Json::as_f64);
+        if let (Some(x), Some(y)) = (f("x"), f("y")) {
+            let down = matches!(msg.get("down"), Some(Json::Bool(true)) | Some(Json::Int(1)));
+            self.touch_at_display(cycle, id, x.max(0.0) as u16, y.max(0.0) as u16, down);
+            return;
+        }
+        for p in &mut self.parts {
+            if p.id != id { continue; }
+            match &mut p.kind {
+                Kind::Bme { state, .. } => state.lock().unwrap().set(f("temperature"), f("humidity"), f("pressure")),
+                Kind::Mpu { state, .. } => {
+                    let mut m = state.lock().unwrap();
+                    for (i, k) in ["ax", "ay", "az"].iter().enumerate() { if let Some(v) = f(k) { m.accel[i] = v.clamp(-16.0, 16.0); } }
+                    for (i, k) in ["gx", "gy", "gz"].iter().enumerate() { if let Some(v) = f(k) { m.gyro[i] = v.clamp(-2000.0, 2000.0); } }
+                    if let Some(v) = f("temperature") { m.temperature = v; }
+                }
+                Kind::Dht { dev, .. } => { if let Some(v) = f("temperature") { dev.temperature = v; } if let Some(v) = f("humidity") { dev.humidity = v; } }
+                Kind::Sonar { dev, .. } => { if let Some(v) = f("distance") { dev.distance_cm = v.max(0.0); } }
+                Kind::OneWire { dev, .. } => { if let Some(v) = f("temperature") { dev.temperature = v; } }
+                _ => {}
+            }
+        }
     }
 
     fn rmt_frame(&mut self, pin: u8, bits: &[bool]) {
@@ -265,8 +418,10 @@ impl BoardModel for CustomBoard {
             match s.cs { Some(cs) => (pins.cs >> cs) & 1 != 0, None => s.sclk.is_some_and(|c| (pins.sclk >> c) & 1 != 0) }
         };
         let mut hit = false;
+        let mut rx = None;
         for p in &mut self.parts {
             match &mut p.kind {
+                Kind::Xpt { dev, cs, .. } if (pins.cs >> *cs) & 1 != 0 => { rx = Some(dev.transfer(tx, rx_len)); }
                 Kind::Tft { panel, spi, .. } if selected(spi) => {
                     hit = true;
                     if let Some(dc) = spi.dc { panel.dc = (out >> dc) & 1 != 0; }
@@ -282,7 +437,7 @@ impl BoardModel for CustomBoard {
             }
         }
         if hit { self.spi_bytes += tx.len() as u64; }
-        vec![0xff; rx_len]
+        match rx { Some(mut r) => { r.resize(rx_len, 0); r } None => vec![0xff; rx_len] }
     }
 
     fn i2c_devices(&mut self) -> Vec<(u8, u8, Box<dyn I2cDevice>)> {
@@ -293,6 +448,23 @@ impl BoardModel for CustomBoard {
                 Kind::Oled { state, i2c: Some((addr, pins)), .. } => {
                     let buses: &[u8] = if pins.is_some() { &[0, 1] } else { &[0] };
                     for &bus in buses { v.push((bus, *addr, Box::new(OledI2c::new(state.clone(), *pins)))); }
+                }
+                Kind::Bme { state, addr, pins } => {
+                    let buses: &[u8] = if pins.is_some() { &[0, 1] } else { &[0] };
+                    for &bus in buses { v.push((bus, *addr, Box::new(RegI2c::new(state.clone(), *pins)))); }
+                }
+                Kind::Mpu { state, addr, pins } => {
+                    let buses: &[u8] = if pins.is_some() { &[0, 1] } else { &[0] };
+                    for &bus in buses { v.push((bus, *addr, Box::new(RegI2c::new(state.clone(), *pins)))); }
+                }
+                Kind::Ft { points, addr, pins, chip, .. } => {
+                    let buses: &[u8] = if pins.is_some() { &[0, 1] } else { &[0] };
+                    for &bus in buses {
+                        let mut d = Ft5x06::new(points.clone());
+                        d.start(false); d.write(0xa3); d.write(*chip);      // FT62x6 chip id
+                        d.start(false); d.write(0xa8); d.write(0x11);       // FocalTech
+                        v.push((bus, *addr, Box::new(PinnedFt { inner: d, pins: *pins })));
+                    }
                 }
                 Kind::Lcd { state, addr, pins } => {
                     let buses: &[u8] = if pins.is_some() { &[0, 1] } else { &[0] };
@@ -320,9 +492,13 @@ impl BoardModel for CustomBoard {
     fn input_levels(&self) -> Vec<(u8, bool)> {
         // idle level of every button: released
         self.parts.iter().filter_map(|p| match &p.kind {
-            Kind::Button { pin, active, pressed } => Some((*pin, (*active == Active::High) == *pressed)),
+            Kind::Button { pin, active, pressed } => Some(vec![(*pin, (*active == Active::High) == *pressed)]),
+            Kind::Dht { pin, .. } | Kind::OneWire { pin, .. } => Some(vec![(*pin, true)]),      // pulled up
+            Kind::Sonar { echo, .. } => Some(vec![(*echo, false)]),
+            Kind::Xpt { irq: Some(pin), dev, .. } => Some(vec![(*pin, !dev.down)]),
+            Kind::Ft { irq: Some(pin), .. } => Some(vec![(*pin, true)]),
             _ => None,
-        }).collect()
+        }).flatten().collect()
     }
 
     fn named_pin(&self, name: &str) -> Option<u8> {
@@ -411,6 +587,23 @@ impl BoardModel for CustomBoard {
                     let _ = write!(s, "{{\"on\":{},\"sleeping\":{},\"madctl\":{},\"frames\":{},\"backlight\":{bl}}}", panel.on, panel.sleeping, panel.madctl, panel.frames);
                 }
                 Kind::Oled { state, .. } => { let o = state.lock().unwrap(); let _ = write!(s, "{{\"on\":{},\"contrast\":{}}}", o.on, o.contrast); }
+                Kind::Bme { state, .. } => {
+                    let b = state.lock().unwrap();
+                    let _ = write!(s, "{{\"temperature\":{:.2},\"humidity\":{:.2},\"pressure\":{:.2},\"reads\":{}}}", b.temperature, b.humidity, b.pressure, b.reads);
+                }
+                Kind::Mpu { state, .. } => {
+                    let m = state.lock().unwrap();
+                    let _ = write!(s, "{{\"ax\":{:.3},\"ay\":{:.3},\"az\":{:.3},\"gx\":{:.2},\"gy\":{:.2},\"gz\":{:.2},\"temperature\":{:.2},\"reads\":{}}}",
+                                   m.accel[0], m.accel[1], m.accel[2], m.gyro[0], m.gyro[1], m.gyro[2], m.temperature, m.reads);
+                }
+                Kind::Dht { dev, .. } => { let _ = write!(s, "{{\"temperature\":{:.2},\"humidity\":{:.2},\"reads\":{}}}", dev.temperature, dev.humidity, dev.reads); }
+                Kind::Sonar { dev, .. } => { let _ = write!(s, "{{\"distance\":{:.1},\"pings\":{}}}", dev.distance_cm, dev.pings); }
+                Kind::OneWire { dev, .. } => { let _ = write!(s, "{{\"temperature\":{:.3},\"conversions\":{}}}", dev.temperature, dev.conversions); }
+                Kind::Xpt { dev, .. } => { let _ = write!(s, "{{\"down\":{},\"raw_x\":{},\"raw_y\":{},\"conversions\":{}}}", dev.down, dev.x, dev.y, dev.conversions); }
+                Kind::Ft { points, .. } => {
+                    let p0 = points.lock().unwrap()[0];
+                    match p0 { Some((x, y)) => { let _ = write!(s, "{{\"down\":true,\"x\":{x},\"y\":{y}}}"); } None => { let _ = write!(s, "{{\"down\":false}}"); } }
+                }
                 Kind::Lcd { state, .. } => {
                     let l = state.lock().unwrap();
                     let lines: Vec<String> = l.lines().iter().map(|r| r.iter().map(|&c| c.to_string()).collect::<Vec<_>>().join(",")).map(|r| format!("[{r}]")).collect();
@@ -480,4 +673,14 @@ pub fn make(name: &str) -> Option<crate::board::Board> {
         Ok(b) => Some(Box::new(b)),
         Err(e) => { eprintln!("[custom] {e}"); None }
     }
+}
+
+/// The FT5x06 model with a pin binding, for boards that wire it to chosen I2C pins.
+struct PinnedFt { inner: Ft5x06, pins: Option<(u8, u8)> }
+impl I2cDevice for PinnedFt {
+    fn pins(&self) -> Option<(u8, u8)> { self.pins }
+    fn start(&mut self, read: bool) -> bool { self.inner.start(read) }
+    fn write(&mut self, b: u8) -> bool { self.inner.write(b) }
+    fn read(&mut self) -> u8 { self.inner.read() }
+    fn stop(&mut self) { self.inner.stop() }
 }

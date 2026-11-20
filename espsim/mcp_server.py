@@ -153,6 +153,12 @@ def remove_part(id: str) -> str:
 
 
 @mcp.tool()
+def arrange_parts() -> str:
+    """Re-place all parts on the canvas without overlaps (layout only, wiring unchanged)."""
+    return _j(B.call("arrange"))
+
+
+@mcp.tool()
 def set_board(board: str) -> str:
     """Change the dev board (see list_catalog for ids)."""
     return _j(B.call("set_board", board=board))
@@ -303,9 +309,19 @@ def send_serial(text: str, newline: bool = True) -> str:
 
 
 @mcp.tool()
-def touch(x: int, y: int, down: bool = True) -> str:
-    """Touch a touch panel at display pixel (x, y); down=false releases."""
-    return _j(B.call("touch", part=None, x=x, y=y, down=down))
+def touch(x: int, y: int, down: bool = True, display: str | None = None) -> str:
+    """Touch a display at pixel (x, y) of the picture screenshot shows; down=false releases. Needs a touch
+    controller part (xpt2046 or ft6206) whose `display` is that display. `display` defaults to the first one."""
+    return _j(B.call("touch", part=display, x=x, y=y, down=down))
+
+
+@mcp.tool()
+def set_sensor(part: str, values: dict[str, float], persist: bool = False) -> str:
+    """Set a sensor's physical values while the simulation runs, e.g. part="bme1", values={"temperature": 31.5,
+    "humidity": 70}; hcsr04: {"distance": 42}; mpu6050: {"ax": 0, "ay": 0, "az": 1, "gx": 0, ...}; ds18b20/dht22:
+    {"temperature": ..}. persist=true also makes them the start values in espsim.json. The firmware reads them through
+    its normal driver; get_sim_state shows how often it read the sensor."""
+    return _j(B.call("set_sensor", part=part, values=values, persist=persist))
 
 
 # ---------------------------------------------------------------------- observation

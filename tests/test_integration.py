@@ -42,3 +42,20 @@ def test_oled_frame(ws, tmp_path):
     import numpy as np
     lit = int((np.asarray(img)[:, :, 0] > 128).sum())
     assert lit > 200, "the OLED shows text"
+
+
+def test_sensors_with_real_libraries(ws):
+    """BME280, MPU6050, DS18B20, HC-SR04 and XPT2046 through unmodified Arduino libraries."""
+    ws.open_project(str(paths.ROOT / "examples" / "sensors"))
+    ws.start_sim()
+    assert ws.wait_serial("sensors ready", 30, since=0)["found"]
+    assert ws.wait_serial(r"ds18b20 devices 1", 1, since=0)["found"]
+    ws.set_sensor("bme", {"temperature": 31.5, "humidity": 70, "pressure": 990})
+    ws.set_sensor("imu", {"az": -1.0})
+    ws.set_sensor("probe", {"temperature": 41.25})
+    ws.set_sensor("sonar", {"distance": 37})
+    ws.wait_serial(r"BME.*cm\n", 10)
+    line = ws.wait_serial(r"BME.*cm\n", 10)["match"]
+    assert "T=31.50 H=70.0 P=990.0" in line and "az=-1.00" in line and "DS T=41.25" in line and "SR04 37.0 cm" in line
+    ws.touch("tft", 160, 120, True)
+    assert ws.wait_serial(r"XPT touch \d+ \d+", 5)["found"]

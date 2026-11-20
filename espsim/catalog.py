@@ -33,6 +33,18 @@ class PropSpec:
 
 
 @dataclass(frozen=True)
+class ControlSpec:
+    """A physical quantity the user or an agent sets while the simulation runs."""
+    name: str
+    label: str
+    min: float
+    max: float
+    default: float
+    unit: str = ""
+    step: float = 0.1
+
+
+@dataclass(frozen=True)
 class PartSpec:
     type: str
     label: str
@@ -44,9 +56,13 @@ class PartSpec:
     display: bool = False                 # produces a display frame
     interactive: str = ""                 # "button", "switch", "analog" ...
     arduino_libs: tuple[str, ...] = ()    # libraries the usual sketch needs
+    controls: tuple[ControlSpec, ...] = ()  # live sensor inputs (also initial-value properties)
+    touch: bool = False                    # a touch controller overlaying a display
 
     def prop_defaults(self) -> dict:
-        return {p.name: p.default for p in self.props}
+        d = {p.name: p.default for p in self.props}
+        d.update({c.name: c.default for c in self.controls})
+        return d
 
 
 SPI_DISPLAY_PINS = (
@@ -150,6 +166,50 @@ _add(PartSpec("logic_probe", "Logic probe", "Basic I/O", "Shows a pin's level; a
               (PinSpec("io", "out"),), (), size=(40, 30)))
 
 
+# ---- sensors ------------------------------------------------------------------------------
+TEMP = ControlSpec("temperature", "Temperature", -40, 85, 22.0, "C", 0.1)
+_add(PartSpec("bme280", "BME280 temperature / humidity / pressure", "Sensors",
+              "Bosch environmental sensor on I2C (0x76 or 0x77). Adafruit_BME280, SparkFun, Bosch API.", I2C_PINS,
+              (PropSpec("addr", "int", 0x76, "I2C address"),), size=(90, 60), arduino_libs=("Adafruit BME280 Library",),
+              controls=(TEMP, ControlSpec("humidity", "Humidity", 0, 100, 45.0, "%RH", 0.5),
+                        ControlSpec("pressure", "Pressure", 300, 1100, 1013.25, "hPa", 0.5))))
+_add(PartSpec("bmp280", "BMP280 temperature / pressure", "Sensors", "Bosch pressure sensor on I2C (0x76 or 0x77).", I2C_PINS,
+              (PropSpec("addr", "int", 0x76),), size=(90, 60), arduino_libs=("Adafruit BMP280 Library",),
+              controls=(TEMP, ControlSpec("pressure", "Pressure", 300, 1100, 1013.25, "hPa", 0.5))))
+_add(PartSpec("mpu6050", "MPU6050 accelerometer / gyro", "Sensors", "6-axis IMU on I2C (0x68). Values in g and degrees/s.",
+              I2C_PINS, (PropSpec("addr", "int", 0x68),), size=(90, 60), arduino_libs=("Adafruit MPU6050",),
+              controls=(ControlSpec("ax", "Accel X", -4, 4, 0.0, "g", 0.01), ControlSpec("ay", "Accel Y", -4, 4, 0.0, "g", 0.01),
+                        ControlSpec("az", "Accel Z", -4, 4, 1.0, "g", 0.01), ControlSpec("gx", "Gyro X", -500, 500, 0.0, "dps", 1),
+                        ControlSpec("gy", "Gyro Y", -500, 500, 0.0, "dps", 1), ControlSpec("gz", "Gyro Z", -500, 500, 0.0, "dps", 1),
+                        ControlSpec("temperature", "Die temp", -40, 85, 25.0, "C", 0.1))))
+_add(PartSpec("dht22", "DHT22 / AM2302 temperature / humidity", "Sensors", "Single-wire sensor (data pin with pull-up).",
+              (PinSpec("data", "bus", desc="data line (pulled up)"),), (), size=(70, 60), arduino_libs=("DHT sensor library", "Adafruit Unified Sensor"),
+              controls=(ControlSpec("temperature", "Temperature", -40, 80, 22.0, "C", 0.1), ControlSpec("humidity", "Humidity", 0, 100, 45.0, "%RH", 0.5))))
+_add(PartSpec("dht11", "DHT11 temperature / humidity", "Sensors", "Single-wire sensor, whole degrees and percent.",
+              (PinSpec("data", "bus"),), (), size=(70, 60), arduino_libs=("DHT sensor library", "Adafruit Unified Sensor"),
+              controls=(ControlSpec("temperature", "Temperature", 0, 50, 22.0, "C", 1), ControlSpec("humidity", "Humidity", 20, 90, 45.0, "%RH", 1))))
+_add(PartSpec("ds18b20", "DS18B20 1-Wire thermometer", "Sensors", "Dallas 1-Wire temperature sensor (OneWire + DallasTemperature).",
+              (PinSpec("data", "bus", desc="1-Wire bus (pulled up)"),), (), size=(70, 60), arduino_libs=("OneWire", "DallasTemperature"),
+              controls=(ControlSpec("temperature", "Temperature", -55, 125, 22.0, "C", 0.0625),)))
+_add(PartSpec("hcsr04", "HC-SR04 ultrasonic distance", "Sensors", "TRIG pulse in, ECHO pulse out (pulseIn); 2..400 cm.",
+              (PinSpec("trig", "out"), PinSpec("echo", "in")), (), size=(100, 60),
+              controls=(ControlSpec("distance", "Distance", 2, 450, 100.0, "cm", 1),)))
+
+# ---- touch -------------------------------------------------------------------------------
+_add(PartSpec("xpt2046", "XPT2046 resistive touch (TFT modules)", "Touch",
+              "Touch controller of the usual ILI9341 modules, on the TFT's SPI bus with its own CS. Clicks on the display "
+              "named in `display` become touches. Raw X/Y run 200..3900 across the glass.",
+              (PinSpec("sclk", "out"), PinSpec("mosi", "out"), PinSpec("miso", "in", required=False), PinSpec("cs", "out"),
+               PinSpec("irq", "in", required=False, desc="T_IRQ, low while touched")),
+              (PropSpec("display", "str", "", "id of the display it covers"),), size=(90, 50), touch=True,
+              arduino_libs=("XPT2046_Touchscreen",)))
+_add(PartSpec("ft6206", "FT6206 capacitive touch (I2C)", "Touch",
+              "Capacitive touch controller on I2C 0x38 (Adafruit 2.8\" capacitive TFT). Reports glass pixel coordinates.",
+              I2C_PINS + (PinSpec("irq", "in", required=False),),
+              (PropSpec("display", "str", "", "id of the display it covers"), PropSpec("addr", "int", 0x38)), size=(90, 50), touch=True,
+              arduino_libs=("Adafruit FT6206 Library",)))
+
+
 @dataclass(frozen=True)
 class BoardSpec:
     id: str
@@ -163,6 +223,7 @@ class BoardSpec:
     reserved: dict = field(default_factory=dict)   # gpio -> warning
     header: tuple[tuple[str, ...], tuple[str, ...]] = ((), ())   # left / right header labels
     status: str = "stable"             # engine maturity for this chip
+    cpu_hz: int = 240_000_000
     i2c_default: tuple[int, int] = (8, 9)
     spi_default: dict = field(default_factory=dict)
 
@@ -198,7 +259,7 @@ BOARDS["esp32c3-devkitm-1"] = BoardSpec(
     "esp32c3-devkitm-1", "ESP32-C3-DevKitM-1 [draft, no custom parts yet]", "c3", "esp32:esp32:esp32c3", 4, 0,
     gpios=(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 18, 19, 20, 21), adc=(0, 1, 2, 3, 4),
     reserved={2: "strapping pin", 8: "strapping pin (on-board LED)", 9: "strapping pin (BOOT)", 18: "USB D-", 19: "USB D+", 20: "UART0 RX", 21: "UART0 TX"},
-    status="draft", i2c_default=(8, 9), spi_default={"sclk": 4, "mosi": 6, "miso": 5, "cs": 7})
+    status="draft", i2c_default=(8, 9), spi_default={"sclk": 4, "mosi": 6, "miso": 5, "cs": 7}, cpu_hz=160_000_000)
 
 
 def part_spec(type_: str) -> PartSpec:
@@ -221,7 +282,9 @@ def describe_catalog() -> dict:
         "parts": {t: {"label": s.label, "category": s.category, "description": s.desc,
                       "pins": [{"name": p.name, "role": p.role, "required": p.required, "description": p.desc} for p in s.pins],
                       "props": [{"name": p.name, "kind": p.kind, "default": p.default, "description": p.desc, "choices": list(p.choices)} for p in s.props],
-                      "display": s.display, "interactive": s.interactive, "arduino_libs": list(s.arduino_libs)}
+                      "display": s.display, "interactive": s.interactive, "arduino_libs": list(s.arduino_libs),
+                      "controls": [{"name": c.name, "label": c.label, "min": c.min, "max": c.max, "default": c.default, "unit": c.unit}
+                                   for c in s.controls], "touch": s.touch}
                   for t, s in PARTS.items()},
         "boards": {b.id: {"label": b.label, "chip": b.chip, "fqbn": b.fqbn, "flash_mb": b.flash_mb, "psram_mb": b.psram_mb,
                           "gpios": list(b.gpios), "adc_gpios": list(b.adc), "reserved": {str(k): v for k, v in b.reserved.items()},

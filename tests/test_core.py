@@ -115,3 +115,24 @@ def test_measure_and_vcd(tmp_path):
     assert abs(m["freq_hz"] - 1000) < 1 and abs(m["duty"] - 0.5) < 0.05
     out = st.to_vcd(tmp_path / "c.vcd", {4: "pwm"})
     assert "$var wire 1" in out.read_text() and "pwm" in out.read_text()
+
+
+def test_sensor_and_touch_parts_wire_themselves(proj):
+    proj.add_part("ili9341")
+    for t in ("bme280", "mpu6050", "dht22", "ds18b20", "hcsr04", "xpt2046"):
+        proj.add_part(t)
+    assert [i for i in proj.validate() if i.level == "error"] == []
+    touch = next(p for p in proj.parts if p["type"] == "xpt2046")
+    assert touch["display"] == "tft1" and touch["id"] == "touch1"
+    assert next(p for p in proj.parts if p["type"] == "bme280")["temperature"] == 22.0
+    assert proj.engine_circuit()["cpu_hz"] == 240_000_000
+
+
+def test_arrange_removes_overlaps(proj):
+    for t in ("ili9341", "bme280", "mpu6050", "led", "ssd1306", "lcd1602"):
+        proj.add_part(t, x=400, y=40)
+    proj.arrange()
+    rects = [(p["x"], p["y"], *Project.footprint(p)) for p in proj.parts]
+    for i, a in enumerate(rects):
+        for b in rects[i + 1:]:
+            assert a[0] + a[2] <= b[0] or b[0] + b[2] <= a[0] or a[1] + a[3] <= b[1] or b[1] + b[3] <= a[1]

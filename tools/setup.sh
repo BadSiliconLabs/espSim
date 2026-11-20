@@ -39,7 +39,8 @@ fi
 $A core update-index >/dev/null
 $A core install "esp32:esp32@$CORE_VERSION"
 $A lib install "Adafruit GFX Library" "Adafruit ILI9341" "Adafruit SSD1306" "Adafruit ST7735 and ST7789 Library" \
-  "Adafruit NeoPixel" "LiquidCrystal I2C" >/dev/null
+  "Adafruit NeoPixel" "LiquidCrystal I2C" "Adafruit BME280 Library" "Adafruit BMP280 Library" "Adafruit MPU6050" \
+  "DHT sensor library" "Adafruit Unified Sensor" "OneWire" "DallasTemperature" "XPT2046_Touchscreen" "Adafruit FT6206 Library" >/dev/null
 
 step "Optional tools"
 command -v ffmpeg >/dev/null && echo "ffmpeg: ok (video recording)" || echo "ffmpeg: missing - install it for video recording (apt install ffmpeg)"

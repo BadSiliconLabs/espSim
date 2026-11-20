@@ -1,0 +1,124 @@
+{
+  "espsim": 1,
+  "name": "sensors",
+  "board": "esp32s3-devkitc-1",
+  "framework": "arduino",
+  "sketch": "sketch",
+  "fqbn": null,
+  "parts": [
+    {
+      "id": "bme",
+      "type": "bme280",
+      "pins": {
+        "sda": 8,
+        "scl": 9
+      },
+      "addr": 118,
+      "temperature": 22.0,
+      "humidity": 45.0,
+      "pressure": 1013.25,
+      "x": 824,
+      "y": 210
+    },
+    {
+      "id": "imu",
+      "type": "mpu6050",
+      "pins": {
+        "sda": 8,
+        "scl": 9
+      },
+      "addr": 104,
+      "ax": 0.0,
+      "ay": 0.0,
+      "az": 1.0,
+      "gx": 0.0,
+      "gy": 0.0,
+      "gz": 0.0,
+      "temperature": 25.0,
+      "x": 824,
+      "y": 30
+    },
+    {
+      "id": "dht",
+      "type": "dht22",
+      "pins": {
+        "data": 4
+      },
+      "temperature": 22.0,
+      "humidity": 45.0,
+      "x": 824,
+      "y": 330
+    },
+    {
+      "id": "probe",
+      "type": "ds18b20",
+      "pins": {
+        "data": 5
+      },
+      "temperature": 22.0,
+      "x": 374,
+      "y": 420
+    },
+    {
+      "id": "sonar",
+      "type": "hcsr04",
+      "pins": {
+        "trig": 6,
+        "echo": 7
+      },
+      "distance": 100.0,
+      "x": 704,
+      "y": 450
+    },
+    {
+      "id": "tft",
+      "type": "ili9341",
+      "pins": {
+        "sclk": 12,
+        "mosi": 11,
+        "miso": 13,
+        "cs": 10,
+        "dc": 2,
+        "rst": 3
+      },
+      "rotation": "auto",
+      "x_offset": 0,
+      "y_offset": 0,
+      "bgr": true,
+      "ips": false,
+      "width": 240,
+      "height": 320,
+      "x": 374,
+      "y": 30
+    },
+    {
+      "id": "touch",
+      "type": "xpt2046",
+      "pins": {
+        "sclk": 12,
+        "mosi": 11,
+        "miso": 13,
+        "cs": 15,
+        "irq": 16
+      },
+      "display": "tft",
+      "x": 1034,
+      "y": 450
+    }
+  ],
+  "sim": {
+    "wifi": [],
+    "hostfwd": [],
+    "console": "both",
+    "flash_mb": null,
+    "psram_mb": null,
+    "extra_args": []
+  },
+  "analyzer": {
+    "channels": []
+  },
+  "flash": {
+    "port": null,
+    "baud": 921600
+  }
+}
