@@ -12,6 +12,7 @@ use esp_soc::{Board, BoardModel, NoBoard};
 
 pub fn make_board(name: &str) -> Option<Board> {
     match name {
+        n if n.starts_with("custom:") => esp_soc::custom_board::make(n),
         "none" | "bare" => Some(Box::new(NoBoard)),
         "mosaico" | "esp-mosaico" => Some(Box::new(Mosaico::new())),
         _ => None,

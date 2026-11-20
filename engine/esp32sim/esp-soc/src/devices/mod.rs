@@ -7,8 +7,10 @@ pub mod bmm150;
 pub mod co5300;
 pub mod dcs_panel;
 pub mod ft5x06;
+pub mod hd44780;
 pub mod imu_motion;
 pub mod spi_bitbang;
+pub mod ssd1306;
 pub mod ws2812;
 
 pub use bmi270::{Bmi270, BMI270_ADDRESS};
@@ -17,3 +19,5 @@ pub use dcs_panel::DcsPanel;
 pub use ft5x06::{Ft5x06, Ft5x06Points, FT5X06_ADDRESS};
 pub use spi_bitbang::SpiBitBang;
 pub use ws2812::Ws2812Chain;
+pub use hd44780::{Hd44780, Pcf8574Lcd};
+pub use ssd1306::{Oled, OledI2c, OledKind};

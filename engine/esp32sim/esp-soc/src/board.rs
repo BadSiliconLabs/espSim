@@ -155,6 +155,20 @@ pub trait BoardModel {
     /// Whether `camera_frame_with_clock` currently returns one whole JPEG file (its length
     /// is the file's) rather than `w`x`h` raw pixels. Queried only by capture adapters.
     fn camera_frame_is_jpeg(&self) -> bool { false }
+
+    // ---- espSim additions (custom JSON-wired boards). Appended so existing vtable offsets stay put.
+    /// Every display the board has: (part id, width, height, RGB565 pixels, change counter).
+    /// When non-empty the web UI receives one type-6 frame per display instead of type 1.
+    fn displays(&self) -> Vec<(String, u32, u32, Vec<u16>, u64)> { Vec::new() }
+    /// The state of every part as a `{"t":"parts",...}` JSON message, given the SoC's PWM view of
+    /// a pin (frequency, duty 0..=65535).
+    fn parts_json(&self, _pwm: &dyn Fn(u8) -> Option<(f64, u32)>) -> Option<String> { None }
+    /// GPIO transitions recorded since the last call: (bus cycle, pin, level), and how many were dropped.
+    fn take_probe_edges(&mut self) -> (Vec<(u64, u8, bool)>, u64) { (Vec::new(), 0) }
+    /// Which pins (bit n = GPIO n) `take_probe_edges` records.
+    fn set_probe_mask(&mut self, _mask: u64) {}
+    /// A level the host put on an input pad (button, switch, script), at the bus cycle it took effect.
+    fn host_input(&mut self, _cycle: VirtualCycle, _pin: u8, _level: bool) {}
 }
 
 pub type Board = Box<dyn BoardModel>;

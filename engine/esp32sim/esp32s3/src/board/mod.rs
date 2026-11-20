@@ -26,6 +26,7 @@ pub use waveshare_lcd4b::*;
 /// Board by name: `atech14` (default), `none`, `stopwatch` or a supported Waveshare board.
 pub fn make_board(name: &str) -> Option<Board> {
     match name {
+        n if n.starts_with("custom:") => esp_soc::custom_board::make(n),
         "atech14" | "atech" => Some(Box::new(Atech14::new())),
         "none" | "bare" => Some(Box::new(NoBoard)),
         "stopwatch" | "m5stack-stopwatch" => Some(Box::new(StopWatch::new())),

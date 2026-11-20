@@ -6,6 +6,7 @@
 pub mod ble;
 pub mod board;
 pub mod camera;
+pub mod custom_board;
 mod console;
 pub mod debug;
 pub mod devices;

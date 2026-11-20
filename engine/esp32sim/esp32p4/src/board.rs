@@ -14,6 +14,7 @@ use esp_soc::{Board, BoardModel, NoBoard};
 
 pub fn make_board(name: &str) -> Option<Board> {
     match name {
+        n if n.starts_with("custom:") => esp_soc::custom_board::make(n),
         "none" | "bare" => Some(Box::new(NoBoard)),
         "waveshare-p4-lcd35" | "p4-lcd35" | "lcd35" => Some(Box::new(WaveshareP4Lcd35::new())),
         _ => None,

@@ -41,7 +41,9 @@ impl<S: Soc> Machine<S> {
         let Some(w) = self.web.clone() else { return };
         self.drain_console();
         let board = self.bus.board_ref();
-        let ver = board.display_version();
+        let displays = board.displays();
+        let multi = !displays.is_empty();
+        let ver = if multi { self.ws.px_sent } else { board.display_version() };
         // Prefer one quiet push interval for pixel streams, but never defer a changed frame
         // twice: continuous drawing must remain visible. This is a UI snapshot, not scanout.
         let changed = ver != self.ws.px_sent;
@@ -53,6 +55,33 @@ impl<S: Soc> Machine<S> {
                 self.ws.px_sent = ver;
                 w.send_binary(&display_message(w_, h_, &px));
             }
+        }
+        // espSim: one type-6 frame per display of a custom board, `parts` state, probe edges
+        self.ws.disp_sent.resize(displays.len(), u64::MAX);
+        for (i, (_, dw, dh, px, v)) in displays.iter().enumerate() {
+            if self.ws.disp_sent[i] == *v { continue; }
+            self.ws.disp_sent[i] = *v;
+            let mut m = Vec::with_capacity(6 + px.len() * 2);
+            m.extend_from_slice(&[6, i as u8, *dw as u8, (*dw >> 8) as u8, *dh as u8, (*dh >> 8) as u8]);
+            m.extend(px.iter().flat_map(|p| p.to_le_bytes()));
+            w.send_binary(&m);
+        }
+        {
+            let bus = &self.bus;
+            let pwm = |pin: u8| bus.pwm_output(pin);
+            if let Some(parts) = bus.board_ref().parts_json(&pwm) {
+                if parts != self.ws.parts_last { w.send_text(&parts); self.ws.parts_last = parts; }
+            }
+        }
+        let (edges, dropped) = self.bus.board().take_probe_edges();
+        if !edges.is_empty() || dropped > 0 {
+            for chunk in edges.chunks(50_000) {
+                let mut m = Vec::with_capacity(5 + chunk.len() * 10);
+                m.push(7); m.extend_from_slice(&(dropped.min(u32::MAX as u64) as u32).to_le_bytes());
+                for &(c, p, l) in chunk { m.extend_from_slice(&c.to_le_bytes()); m.push(p); m.push(l as u8); }
+                w.send_binary(&m);
+            }
+            if edges.is_empty() { let mut m = vec![7]; m.extend_from_slice(&(dropped.min(u32::MAX as u64) as u32).to_le_bytes()); w.send_binary(&m); }
         }
         let board = self.bus.board_ref();
         if self.ws.cam_pushed != self.bus.camera_frames() / 20 || !self.ws.cam_sent {
@@ -94,15 +123,22 @@ impl<S: Soc> Machine<S> {
             let mut hello: Vec<Vec<u8>> = Vec::new();
             hello.push(frame(1, format!("{{\"t\":\"serial\",\"src\":\"uart0\",\"data\":\"{}\"}}", json_escape(&String::from_utf8_lossy(&self.console.uart0))).as_bytes()));
             hello.push(frame(1, format!("{{\"t\":\"serial\",\"src\":\"usb\",\"data\":\"{}\"}}", json_escape(&String::from_utf8_lossy(&self.console.usb))).as_bytes()));
-            hello.push(frame(1, format!("{{\"t\":\"board\",\"name\":\"{}\",\"chip\":\"{}\"}}", board.name(), S::NAME).as_bytes()));
+            let ids: Vec<String> = board.displays().iter().map(|d| format!("\"{}\"", json_escape(&d.0))).collect();
+            hello.push(frame(1, format!("{{\"t\":\"board\",\"name\":\"{}\",\"chip\":\"{}\",\"hz\":{},\"displays\":[{}],\"cycle\":{}}}", board.name(), S::NAME, S::CPU_HZ, ids.join(","), self.bus.cycles()).as_bytes()));
+            for (i, (_, dw, dh, px, _)) in board.displays().iter().enumerate() {
+                let mut m = vec![6, i as u8, *dw as u8, (*dw >> 8) as u8, *dh as u8, (*dh >> 8) as u8];
+                m.extend(px.iter().flat_map(|p| p.to_le_bytes()));
+                hello.push(frame(2, &m));
+            }
+            if !self.ws.parts_last.is_empty() { hello.push(frame(1, self.ws.parts_last.as_bytes())); }
             if self.net_tap.as_ref().is_some_and(|t| t.lock().unwrap().live_enabled()) { hello.push(frame(1, b"{\"t\":\"netmon\",\"linktype\":1}")); }
-            if let Some((w_, h_, px, _)) = board.display() { hello.push(frame(2, &display_message(w_, h_, &px))); }
+            if !multi { if let Some((w_, h_, px, _)) = board.display() { hello.push(frame(2, &display_message(w_, h_, &px))); } }
             if let Some(rgb) = board.camera_preview(320, 240) { hello.push(frame(2, &camera_message(&rgb))); }
             if let Some((leds, _)) = board.leds() { hello.push(frame(1, format!("{{\"t\":\"ring\",\"leds\":[{}]}}", leds_json(leds)).as_bytes())); }
             for (id, leds, _) in board.led_grids() { hello.push(frame(1, format!("{{\"t\":\"grid\",\"id\":\"{}\",\"leds\":[{}]}}", id, leds_json(leds)).as_bytes())); }
             w.set_hello(hello);
         }
-        w.send_text(&format!("{{\"t\":\"stat\",\"time\":{:.2},\"insns\":{},\"frames\":{},\"behind\":{:.2},\"resyncs\":{},\"speed\":{},\"cam\":{},\"gpio_in\":\"{:x}\"}}", self.seconds(), self.insns(), board.display_frames(), self.rt.behind, self.rt.resyncs, self.rt.speed.map_or_else(|| "null".to_string(), |s| format!("{:.3}", s)), self.bus.camera_frames(), self.bus.gpio_input()));
+        w.send_text(&format!("{{\"t\":\"stat\",\"time\":{:.2},\"insns\":{},\"frames\":{},\"behind\":{:.2},\"resyncs\":{},\"speed\":{},\"cam\":{},\"gpio_in\":\"{:x}\",\"cycle\":{}}}", self.seconds(), self.insns(), board.display_frames(), self.rt.behind, self.rt.resyncs, self.rt.speed.map_or_else(|| "null".to_string(), |s| format!("{:.3}", s)), self.bus.camera_frames(), self.bus.gpio_input(), self.bus.cycles()));
     }
 
     pub(super) fn poll_camera_input(&mut self) {
@@ -132,13 +168,32 @@ impl<S: Soc> Machine<S> {
                 }
             }
         }
+        loop {
         for m in w.poll_incoming() {
             let Ok(message) = parse_json(&m) else { continue };
             let field = |key| message.get(key).and_then(Json::scalar_text);
             let t = field("t").unwrap_or_default();
             match t.as_str() {
                 "btn" => { let pin: u8 = field("pin").and_then(|x| x.parse().ok()).unwrap_or(0); let v = field("v").unwrap_or_default() == "1";
-                           self.bus.gpio_set_input(pin, !v); *self.bus.irq_dirty() = true; }
+                           self.bus.gpio_set_input(pin, !v); *self.bus.irq_dirty() = true;
+                           let c = self.bus.cycles(); self.bus.board().host_input(c, pin, !v); }
+                // espSim: a pad level (switches, any GPIO), a pad voltage, the probe mask, pause
+                "gpio" => { let pin: u8 = field("pin").and_then(|x| x.parse().ok()).unwrap_or(0); let l = matches!(field("level").as_deref(), Some("1" | "true"));
+                            self.bus.gpio_set_input(pin, l); *self.bus.irq_dirty() = true;
+                            let c = self.bus.cycles(); self.bus.board().host_input(c, pin, l); }
+                "adc" => { let pin: u8 = field("pin").and_then(|x| x.parse().ok()).unwrap_or(0); let v: f32 = field("v").and_then(|x| x.parse().ok()).unwrap_or(0.0);
+                           self.bus.analog_set(pin, esp_periph::AnalogSource::Const(v.clamp(0.0, 3.3))); }
+                "probe" => { if let Some(m) = field("mask").and_then(|m| u64::from_str_radix(m.trim_start_matches("0x"), 16).ok()) { self.bus.board().set_probe_mask(m); } }
+                // espSim: a client (re)announces itself: resend the board, every display and the parts state
+                "hello" => {
+                    let board = self.bus.board_ref();
+                    let ids: Vec<String> = board.displays().iter().map(|d| format!("\"{}\"", json_escape(&d.0))).collect();
+                    w.send_text(&format!("{{\"t\":\"board\",\"name\":\"{}\",\"chip\":\"{}\",\"hz\":{},\"displays\":[{}],\"cycle\":{}}}", board.name(), S::NAME, S::CPU_HZ, ids.join(","), self.bus.cycles()));
+                    self.ws.disp_sent.iter_mut().for_each(|v| *v = u64::MAX);
+                    self.ws.parts_last.clear();
+                }
+                "pause" => { self.ws.paused = true; w.send_text(&format!("{{\"t\":\"paused\",\"v\":true,\"time\":{:.6}}}", self.seconds())); }
+                "resume" => { if self.ws.paused { self.ws.paused = false; self.rt_resync(); w.send_text("{\"t\":\"paused\",\"v\":false}"); } }
                 "knobpress" => { let v = field("v").unwrap_or_default() == "1"; if let Some(sw) = self.bus.board_ref().named_pin("sw") { self.bus.gpio_set_input(sw, !v); *self.bus.irq_dirty() = true; } }
                 "knob" => {
                     // Bound each browser message to about one second of encoder motion.
@@ -187,6 +242,9 @@ impl<S: Soc> Machine<S> {
                              let down = field("down").unwrap_or_default() == "1"; self.bus.touch_input(x, y, down); }
                 _ => {}
             }
+        }
+        if !self.ws.paused { break; }
+        std::thread::sleep(std::time::Duration::from_millis(10));
         }
     }
 

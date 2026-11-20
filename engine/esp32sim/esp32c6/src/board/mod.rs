@@ -22,6 +22,7 @@ pub use xiao::XiaoEsp32C6;
 /// Board by name: `none` (a bare module), `waveshare-c6-lcd147` or `xiao-esp32c6`.
 pub fn make_board(name: &str) -> Option<Board> {
     match name {
+        n if n.starts_with("custom:") => esp_soc::custom_board::make(n),
         "none" | "bare" => Some(Box::new(NoBoard)),
         "waveshare-c6-lcd147" | "c6-lcd147" | "lcd147" => Some(Box::new(WaveshareC6Lcd147::new())),
         "xiao-esp32c6" | "xiao-c6" | "xiao" => Some(Box::new(XiaoEsp32C6::new())),
