@@ -436,7 +436,7 @@ class Workspace:
             return int(part_or_pin), None
         part = self._need_project().part(str(part_or_pin))
         pins = part.get("pins", {})
-        name = pin_name or {"button": "io", "switch": "io", "potentiometer": "sig", "ldr": "sig"}.get(part["type"]) or next(iter(pins), None)
+        name = pin_name or {"button": "io", "switch": "io", "potentiometer": "sig", "ldr": "sig", "rotary_encoder": "sw"}.get(part["type"]) or next(iter(pins), None)
         if name not in pins:
             raise WorkspaceError(f"{part['id']} has no connected pin '{name}'")
         return int(pins[name]), part
@@ -500,6 +500,16 @@ class Workspace:
         if origin == "agent":
             self.log(origin, "touch", f"{part} ({x}, {y}) {'down' if down else 'up'}")
         return {"part": part, "x": x, "y": y, "down": down}
+
+    def turn_encoder(self, part: str, detents: int, origin: str = "user") -> dict:
+        """Turn a rotary encoder: positive = clockwise. Each detent is a full quadrature cycle (2 ms per phase)."""
+        p = self._need_project()
+        if p.part(part)["type"] != "rotary_encoder":
+            raise WorkspaceError(f"{part} is not a rotary encoder")
+        self._sess().send({"t": "part", "id": part, "turn": int(detents)})
+        if origin == "agent" or abs(detents) > 1:
+            self.log(origin, "turn encoder", f"{part} {detents:+d}")
+        return {"part": part, "detents": int(detents)}
 
     def set_sensor(self, part: str, values: dict, persist: bool = False, origin: str = "user") -> dict:
         """Live sensor values (temperature, humidity, pressure, distance, ax.., gx..). `persist` also

@@ -136,3 +136,10 @@ def test_arrange_removes_overlaps(proj):
     for i, a in enumerate(rects):
         for b in rects[i + 1:]:
             assert a[0] + a[2] <= b[0] or b[0] + b[2] <= a[0] or a[1] + a[3] <= b[1] or b[1] + b[3] <= a[1]
+
+
+def test_motion_parts_validate(proj):
+    for t in ("max7219", "tm1637", "rotary_encoder", "a4988", "uln2003"):
+        proj.add_part(t)
+    assert [i for i in proj.validate() if i.level == "error"] == []
+    assert {p["id"] for p in proj.parts} >= {"matrix1", "segs1", "knob1", "stepper1", "stepper2"}

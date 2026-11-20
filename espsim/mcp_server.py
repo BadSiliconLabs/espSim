@@ -317,6 +317,12 @@ def touch(x: int, y: int, down: bool = True, display: str | None = None) -> str:
 
 
 @mcp.tool()
+def turn_encoder(part: str, detents: int) -> str:
+    """Turn a rotary encoder part by `detents` (positive clockwise). Press its switch with press_button(part)."""
+    return _j(B.call("turn_encoder", part=part, detents=detents))
+
+
+@mcp.tool()
 def set_sensor(part: str, values: dict[str, float], persist: bool = False) -> str:
     """Set a sensor's physical values while the simulation runs, e.g. part="bme1", values={"temperature": 31.5,
     "humidity": 70}; hcsr04: {"distance": 42}; mpu6050: {"ax": 0, "ay": 0, "az": 1, "gx": 0, ...}; ds18b20/dht22:

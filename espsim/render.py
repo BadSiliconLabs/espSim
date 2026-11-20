@@ -40,6 +40,29 @@ def _scale_for(w: int, h: int, max_w: int = 360, max_h: int = 300) -> int:
     return max(1, min(max_w // max(w, 1), max_h // max(h, 1), 4))
 
 
+SEG_CHARS = {0x3f: "0", 0x06: "1", 0x5b: "2", 0x4f: "3", 0x66: "4", 0x6d: "5", 0x7d: "6", 0x07: "7", 0x7f: "8", 0x6f: "9",
+             0x77: "A", 0x7c: "b", 0x39: "C", 0x5e: "d", 0x79: "E", 0x71: "F", 0x40: "-", 0x00: " ", 0x76: "H", 0x38: "L",
+             0x73: "P", 0x3e: "U", 0x63: "o"}
+
+
+def _seg_char(v: int) -> str:
+    """A 7-segment pattern (bit 0 = a, bit 7 = dp) as the character it shows."""
+    return SEG_CHARS.get(v & 0x7f, "?") + ("." if v & 0x80 else "")
+
+
+def _seg_text(dev: dict, i: int) -> str:
+    v = (dev.get("digits") or [0] * 8)[i]
+    if not dev.get("on"):
+        return " "
+    if dev.get("decode", 0) >> i & 1:
+        return "0123456789-EHLP "[v & 0x0f] + ("." if v & 0x80 else "")
+    tm = 0
+    for k, bit in enumerate((6, 5, 4, 3, 2, 1, 0)):
+        if v >> bit & 1:
+            tm |= 1 << k
+    return _seg_char(tm | (v & 0x80))
+
+
 def render_part(part: dict, state: dict | None, session, scale_displays: bool = True) -> Image.Image:
     """One tile: a title strip and the part's current look."""
     f, fs = _font(12), _font(11)
@@ -103,6 +126,45 @@ def render_part(part: dict, state: dict | None, session, scale_displays: bool = 
             d.text((4, 64), f"{float(ang):.0f} deg", fill=INK, font=fs)
         else:
             d.text((4, 64), "no pulse", fill=MUTED, font=fs)
+    elif ty == "max7219":
+        devs = st.get("devices") or []
+        n = int(part.get("chain", 1) or 1)
+        matrix = part.get("shape", "matrix") == "matrix"
+        col = _hex(part.get("color", "#ff2a2a"))
+        if matrix:
+            body = Image.new("RGB", (n * 8 * 10 + 8, 8 * 10 + 8), (20, 20, 20))
+            d = ImageDraw.Draw(body)
+            for k in range(n):
+                dev = devs[k] if k < len(devs) else {}
+                for r in range(8):
+                    v = 0xff if dev.get("test") else (dev.get("digits") or [0] * 8)[r]
+                    for c in range(8):
+                        on = (dev.get("on") or dev.get("test")) and v >> (7 - c) & 1
+                        d.ellipse((4 + k * 80 + c * 10, 4 + r * 10, 12 + k * 80 + c * 10, 12 + r * 10), fill=col if on else (60, 20, 20))
+        else:
+            txt = "".join(_seg_text(dev, i) for dev in devs[:n] for i in range(7, -1, -1))
+            body = Image.new("RGB", (max(120, len(txt) * 14 + 12), 40), (20, 20, 20))
+            ImageDraw.Draw(body).text((6, 8), txt, fill=col, font=_font(20))
+    elif ty == "tm1637":
+        segs = st.get("segments") or [0] * 6
+        txt = "".join(_seg_char(v) for v in segs[: int(part.get("digits", 4))]) if st.get("on") else ""
+        body = Image.new("RGB", (int(part.get("digits", 4)) * 22 + 16, 40), (20, 20, 20))
+        ImageDraw.Draw(body).text((8, 6), txt, fill=_hex(part.get("color", "#ff2a2a")), font=_font(22))
+    elif ty in ("a4988", "uln2003", "rotary_encoder"):
+        import math
+        body = Image.new("RGB", (120, 80), PANEL)
+        d = ImageDraw.Draw(body)
+        d.ellipse((30, 10, 90, 70), fill=(190, 190, 190), outline=INK)
+        if ty == "rotary_encoder":
+            pos = st.get("position", 0)
+            a = math.radians(90 - pos * 18)
+            label = f"pos {pos}" + (" pressed" if st.get("pressed") else "")
+        else:
+            ang = float(st.get("angle", 0.0))
+            a = math.radians(90 - ang)
+            label = f"{ang:.1f} deg, pos {st.get('position', 0)}"
+        d.line((60, 40, 60 + 26 * math.cos(a), 40 - 26 * math.sin(a)), fill=(200, 80, 20), width=4)
+        d.text((4, 66), label, fill=INK, font=_font(10))
     else:
         body = Image.new("RGB", (120, 40), PANEL)
         d = ImageDraw.Draw(body)

@@ -167,7 +167,8 @@ class Project:
         base = {"potentiometer": "pot", "ws2812": "pixels", "rgb_led": "rgb", "ssd1306": "oled", "sh1106": "oled",
                 "ili9341": "tft", "st7789": "tft", "st7735": "tft", "lcd1602": "lcd", "lcd2004": "lcd", "button": "btn",
                 "logic_probe": "probe", "xpt2046": "touch", "ft6206": "touch", "bme280": "bme", "bmp280": "bmp",
-                "mpu6050": "imu", "ds18b20": "temp", "hcsr04": "sonar"}.get(type_, type_)
+                "mpu6050": "imu", "ds18b20": "temp", "hcsr04": "sonar", "max7219": "matrix", "tm1637": "segs",
+                "rotary_encoder": "knob", "a4988": "stepper", "uln2003": "stepper"}.get(type_, type_)
         used = {p.get("id") for p in self.parts}
         n = 1
         while f"{base}{n}" in used:
@@ -264,6 +265,11 @@ class Project:
             return max(w, h) + 70, max(w, h) + 50     # rotation may swap the axes
         if part.get("type") in ("lcd1602", "lcd2004"):
             return 300, 160 if part.get("type") == "lcd2004" else 110
+        if part.get("type") == "max7219":
+            n = int(part.get("chain", 1) or 1)
+            return (n * 8 * 12 + 80, 160) if part.get("shape", "matrix") == "matrix" else (n * 8 * 26 + 80, 110)
+        if part.get("type") == "tm1637":
+            return int(part.get("digits", 4)) * 34 + 90, 110
         if part.get("type") == "ws2812":
             n = int(part.get("width") or 0) or int(part.get("count", 8))
             return max(160, n * 18 + 70), 70 + 18 * max(1, int(part.get("height") or 1))

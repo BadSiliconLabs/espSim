@@ -128,6 +128,7 @@ class MainWindow(QMainWindow):
         c.buttonChanged.connect(self._button)
         c.switchToggled.connect(self._switch)
         c.analogChanged.connect(lambda pid, v: self.ws.session and self.ws.session.running and self._safe(lambda: self.ws.set_voltage(pid, v)))
+        c.encoderTurned.connect(lambda pid, n: self.ws.session and self.ws.session.running and self._safe(lambda: self.ws.turn_encoder(pid, n)))
         c.touched.connect(lambda pid, x, y, d: self.ws.session and self.ws.session.running and self._safe(lambda: self.ws.touch(pid, x, y, d)))
         ins = self.inspector
         ins.pinChanged.connect(lambda pid, pin, g: self._safe(lambda: self.ws.update_part(pid, pins={pin: None if g < 0 else g})))

@@ -24,7 +24,7 @@
 //! frame per display (type 6), a `parts` JSON message with every part's state, and `edges`, the
 //! timestamped GPIO transitions the logic analyzer draws.
 use crate::board::{BoardEdge, BoardModel, SpiPins, VirtualCycle};
-use crate::devices::{Bme280, DcsPanel, Dht, Ds18b20, Ft5x06, Ft5x06Points, HcSr04, Hd44780, Mpu6050, Oled, OledI2c, OledKind, Pcf8574Lcd,
+use crate::devices::{Max7219Chain, StepDir, Tm1637, Uln2003, Bme280, DcsPanel, Dht, Ds18b20, Ft5x06, Ft5x06Points, HcSr04, Hd44780, Mpu6050, Oled, OledI2c, OledKind, Pcf8574Lcd,
                      RegI2c, SpiBitBang, Ws2812Chain, Xpt2046};
 use crate::json::{parse_json, Json};
 use esp_periph::i2c::I2cDevice;
@@ -112,6 +112,11 @@ enum Kind {
     OneWire { pin: u8, dev: Ds18b20 },
     Xpt { dev: Xpt2046, cs: u8, irq: Option<u8>, display: String },
     Ft { points: Ft5x06Points, addr: u8, pins: Option<(u8, u8)>, irq: Option<u8>, display: String, chip: u8 },
+    Max { chain: Max7219Chain, din: u8, clk: u8, cs: u8, last_clk: bool, last_cs: bool },
+    Tm { dev: Tm1637, clk: u8, dio: u8 },
+    Encoder { clk: u8, dt: u8, sw: Option<u8>, position: i64, pressed: bool, next_free: u64 },
+    Stepper { dev: StepDir, step: u8, dir: u8, en: Option<u8> },
+    Uln { dev: Uln2003, pins: [u8; 4] },
 }
 
 struct Part { id: String, kind: Kind }
@@ -249,6 +254,12 @@ impl CustomBoard {
                 Kind::Ft { points: Default::default(), addr: p.i64_or("addr", 0x38) as u8, pins: pin_of(p, "sda").zip(pin_of(p, "scl")),
                            irq: pin_of(p, "irq"), display: p.str_or("display", "").to_string(), chip }
             }
+            "max7219" => Kind::Max { chain: Max7219Chain::new(num("chain", 1).max(1)), din: need("din")?, clk: need("clk")?, cs: need("cs")?,
+                                     last_clk: false, last_cs: true },
+            "tm1637" => Kind::Tm { dev: Tm1637::new(), clk: need("clk")?, dio: need("dio")? },
+            "rotary_encoder" => Kind::Encoder { clk: need("clk")?, dt: need("dt")?, sw: pin_of(p, "sw"), position: 0, pressed: false, next_free: 0 },
+            "a4988" => Kind::Stepper { dev: StepDir::new((num("steps_per_rev", 200) * num("microsteps", 1).max(1)) as u32), step: need("step")?, dir: need("dir")?, en: pin_of(p, "en") },
+            "uln2003" => Kind::Uln { dev: Uln2003::new(), pins: [need("in1")?, need("in2")?, need("in3")?, need("in4")?] },
             "potentiometer" | "pot" | "ldr" | "analog" | "slide_pot" | "joystick" | "resistor" | "label" => return Ok(None),
             other => return Err(format!("unknown part type '{other}'")),
         }))
@@ -393,6 +404,27 @@ impl BoardModel for CustomBoard {
                         if Some(pin) == spi.rst && !level { panel.reset(); }
                         if let Some(bb) = bb { if let Some(byte) = bb.pin(pin, level) { panel.byte(byte); } }
                     }
+                    Kind::Max { chain, din, clk, cs, last_clk, last_cs } => {
+                        if pin == *cs {
+                            if !level && *last_cs { chain.load_low(); }
+                            if level && !*last_cs { chain.latch(); }
+                            *last_cs = level;
+                        } else if pin == *clk {
+                            if level && !*last_clk && !*last_cs { chain.bit((output >> *din) & 1 != 0); }
+                            *last_clk = level;
+                        }
+                    }
+                    Kind::Tm { dev, clk, dio } if pin == *clk || pin == *dio => {
+                        let line = |g: u8| !((enabled >> g) & 1 != 0 && (output >> g) & 1 == 0);
+                        dev.lines(line(*clk), line(*dio));
+                    }
+                    Kind::Stepper { dev, step, dir, en } if pin == *step => {
+                        dev.update(level, (output >> *dir) & 1 != 0, en.map_or(true, |e| (output >> e) & 1 == 0));
+                    }
+                    Kind::Uln { dev, pins } if pins.contains(&pin) => {
+                        let mask = pins.iter().enumerate().fold(0u8, |m, (i, &g)| m | (((output >> g) & 1) as u8) << i);
+                        dev.coils(mask);
+                    }
                     Kind::Oled { state, spi: Some((s, bb)), .. } => {
                         if Some(pin) == s.rst && !level { let mut o = state.lock().unwrap(); let (k, w, h) = (o.kind, o.width, o.height); *o = Oled::new(k, w, h); }
                         if let Some(bb) = bb { if let Some(byte) = bb.pin(pin, level) {
@@ -407,6 +439,12 @@ impl BoardModel for CustomBoard {
         self.out = output;
         self.now = self.now.max(cycle);
         self.clock.store(self.now, Ordering::Relaxed);
+        for p in &mut self.parts {
+            if let Kind::Tm { dev, clk, dio } = &mut p.kind {
+                let line = |g: u8| !((enabled >> g) & 1 != 0 && (output >> g) & 1 == 0);
+                dev.lines(line(*clk), line(*dio));
+            }
+        }
         // pulse-timed sensors watch how the MCU drives their line
         let cpu = self.cpu;
         let mut sched: Vec<(u8, Vec<(u64, bool)>)> = Vec::new();
@@ -440,6 +478,7 @@ impl BoardModel for CustomBoard {
     fn part_input(&mut self, cycle: VirtualCycle, id: &str, msg: &Json) {
         self.now = self.now.max(cycle);
         let f = |k: &str| msg.get(k).and_then(Json::as_f64);
+        let mut sched_enc: Vec<(u8, u64, bool)> = Vec::new();
         if let (Some(x), Some(y)) = (f("x"), f("y")) {
             let down = matches!(msg.get("down"), Some(Json::Bool(true)) | Some(Json::Int(1)));
             self.touch_at_display(cycle, id, x.max(0.0) as u16, y.max(0.0) as u16, down);
@@ -458,9 +497,31 @@ impl BoardModel for CustomBoard {
                 Kind::Dht { dev, .. } => { if let Some(v) = f("temperature") { dev.temperature = v; } if let Some(v) = f("humidity") { dev.humidity = v; } }
                 Kind::Sonar { dev, .. } => { if let Some(v) = f("distance") { dev.distance_cm = v.max(0.0); } }
                 Kind::OneWire { dev, .. } => { if let Some(v) = f("temperature") { dev.temperature = v; } }
+                Kind::Encoder { clk, dt, sw, position, pressed, next_free } => {
+                    if let Some(n) = f("turn") {
+                        // one detent = a full quadrature cycle, 2 ms per phase; CW: CLK leads
+                        let n = (n as i64).clamp(-200, 200);
+                        let phase = (self.cpu * 2000.0) as u64;
+                        let mut t = cycle.max(*next_free) + phase;
+                        let (a, b) = if n > 0 { (*clk, *dt) } else { (*dt, *clk) };
+                        let mut edges = Vec::new();
+                        for _ in 0..n.abs() {
+                            for (pin, lvl) in [(a, false), (b, false), (a, true), (b, true)] { edges.push((pin, t, lvl)); t += phase; }
+                            t += phase;
+                        }
+                        *next_free = t;
+                        *position += n;
+                        sched_enc.extend(edges);
+                    }
+                    if let (Some(pin), Some(Json::Bool(v))) = (sw, msg.get("pressed")) {
+                        *pressed = *v;
+                        sched_enc.push((*pin, cycle, !*v));
+                    }
+                }
                 _ => {}
             }
         }
+        for (pin, t, lvl) in sched_enc { self.schedule(pin, &[(t, lvl)]); }
     }
 
     fn rmt_frame(&mut self, pin: u8, bits: &[bool]) {
@@ -479,6 +540,11 @@ impl BoardModel for CustomBoard {
         let mut who: Option<(String, i32, char)> = None;
         for p in &mut self.parts {
             match &mut p.kind {
+                Kind::Max { chain, cs, .. } if (pins.cs >> *cs) & 1 != 0 => {
+                    for &b in tx { chain.byte(b); }
+                    if (out >> *cs) & 1 != 0 { chain.latch(); }        // a hardware CS: no GPIO edge will latch it
+                    who = Some((p.id.clone(), *cs as i32, 'd'));
+                }
                 Kind::Xpt { dev, cs, .. } if (pins.cs >> *cs) & 1 != 0 => {
                     rx = Some(dev.transfer(tx, rx_len));
                     who = Some((p.id.clone(), *cs as i32, 'x'));
@@ -549,6 +615,7 @@ impl BoardModel for CustomBoard {
             Kind::Sonar { echo, .. } => Some(vec![(*echo, false)]),
             Kind::Xpt { irq: Some(pin), dev, .. } => Some(vec![(*pin, !dev.down)]),
             Kind::Ft { irq: Some(pin), .. } => Some(vec![(*pin, true)]),
+            Kind::Encoder { clk, dt, sw, pressed, .. } => Some([(*clk, true), (*dt, true)].into_iter().chain(sw.map(|s| (s, !*pressed))).collect()),
             _ => None,
         }).flatten().collect()
     }
@@ -656,6 +723,18 @@ impl BoardModel for CustomBoard {
                     let p0 = points.lock().unwrap()[0];
                     match p0 { Some((x, y)) => { let _ = write!(s, "{{\"down\":true,\"x\":{x},\"y\":{y}}}"); } None => { let _ = write!(s, "{{\"down\":false}}"); } }
                 }
+                Kind::Max { chain, .. } => {
+                    let devs: Vec<String> = chain.devices.iter().map(|d| format!("{{\"digits\":[{}],\"decode\":{},\"intensity\":{},\"on\":{},\"test\":{},\"scan\":{}}}",
+                        d.digits.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(","), d.decode, d.intensity, !d.shutdown, d.test, d.scan_limit)).collect();
+                    let _ = write!(s, "{{\"devices\":[{}],\"updates\":{}}}", devs.join(","), chain.updates);
+                }
+                Kind::Tm { dev, .. } => {
+                    let _ = write!(s, "{{\"segments\":[{}],\"on\":{},\"brightness\":{},\"updates\":{}}}",
+                                   dev.segments.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(","), dev.on, dev.brightness, dev.updates);
+                }
+                Kind::Encoder { position, pressed, .. } => { let _ = write!(s, "{{\"position\":{position},\"pressed\":{pressed}}}"); }
+                Kind::Stepper { dev, .. } => { let _ = write!(s, "{{\"position\":{},\"angle\":{:.2},\"steps\":{}}}", dev.position, dev.angle(), dev.steps); }
+                Kind::Uln { dev, .. } => { let _ = write!(s, "{{\"position\":{},\"angle\":{:.2},\"steps\":{}}}", dev.position, dev.angle(), dev.steps); }
                 Kind::Lcd { state, .. } => {
                     let l = state.lock().unwrap();
                     let lines: Vec<String> = l.lines().iter().map(|r| r.iter().map(|&c| c.to_string()).collect::<Vec<_>>().join(",")).map(|r| format!("[{r}]")).collect();

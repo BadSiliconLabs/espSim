@@ -23,6 +23,33 @@ PIN_PITCH = 20
 TERM = 6
 
 
+# 7-segment: bits a..g, dp as TM1637 sends them (bit 0 = a); MAX7219 raw is DP,A..G from bit 7 down
+CODE_B = {0: 0x3f, 1: 0x06, 2: 0x5b, 3: 0x4f, 4: 0x66, 5: 0x6d, 6: 0x7d, 7: 0x07, 8: 0x7f, 9: 0x6f, 10: 0x40, 11: 0x79, 12: 0x76,
+          13: 0x38, 14: 0x73, 15: 0x00}
+
+
+def max_to_tm(v: int) -> int:
+    """MAX7219 no-decode bits (DP A B C D E F G, bit 7 first) to a..g,dp (bit 0 = a)."""
+    out = 0
+    for i, bit in enumerate((6, 5, 4, 3, 2, 1, 0)):      # a..g
+        if v >> bit & 1:
+            out |= 1 << i
+    return out | (0x80 if v & 0x80 else 0)
+
+
+def paint_seven(p: QPainter, x: float, y: float, w: float, h: float, segs: int, on: QColor, off: QColor) -> None:
+    t = max(2.0, w * 0.16)
+    hh = (h - t) / 2
+    rects = [QRectF(x + t, y, w - 2 * t, t), QRectF(x + w - t, y + t / 2, t, hh), QRectF(x + w - t, y + hh + t / 2, t, hh),
+             QRectF(x + t, y + h - t, w - 2 * t, t), QRectF(x, y + hh + t / 2, t, hh), QRectF(x, y + t / 2, t, hh),
+             QRectF(x + t, y + hh, w - 2 * t, t)]
+    for i, r in enumerate(rects):
+        p.fillRect(r, on if segs >> i & 1 else off)
+    p.setPen(Qt.NoPen)
+    p.setBrush(on if segs & 0x80 else off)
+    p.drawEllipse(QRectF(x + w + 1, y + h - t, t, t))
+
+
 def _qcolor(hexstr: str, fallback="#ff2020") -> QColor:
     c = QColor(hexstr or fallback)
     return c if c.isValid() else QColor(fallback)
@@ -133,6 +160,10 @@ class PartItem(QGraphicsObject):
         self.setFlags(QGraphicsItem.ItemIsMovable | QGraphicsItem.ItemIsSelectable | QGraphicsItem.ItemSendsGeometryChanges)
         self.setAcceptHoverEvents(True)
         self.setPos(part.get("x", 300), part.get("y", 40))
+        if part.get("type") == "rotary_encoder":
+            self.setToolTip("While running: mouse wheel or the < > halves turn it, click the knob to press")
+        elif self.spec and self.spec.desc:
+            self.setToolTip(self.spec.desc)
         self.slider: QGraphicsProxyWidget | None = None
         self._size = self._natural_size()
         if self.spec and self.spec.interactive == "analog":
@@ -173,6 +204,15 @@ class PartItem(QGraphicsObject):
             return max(110, w * s + 20), h * s + 44
         if self.spec and self.spec.interactive == "analog":
             return 150, 84
+        if ty == "max7219":
+            n = int(self.part.get("chain", 1) or 1)
+            return (n * 8 * 12 + 24, 8 * 12 + 40) if self.part.get("shape", "matrix") == "matrix" else (n * 8 * 26 + 24, 74)
+        if ty == "tm1637":
+            return int(self.part.get("digits", 4)) * 34 + 30, 76
+        if ty == "rotary_encoder":
+            return 120, 96
+        if ty in ("a4988", "uln2003"):
+            return 120, 110
         if self.spec and self.spec.controls:
             return 220, 34 + 12 * len(self.spec.controls) + 14
         sw, sh = self.spec.size if self.spec else (80, 50)
@@ -341,6 +381,67 @@ class PartItem(QGraphicsObject):
             p.drawText(QRectF(r.x() + 6, r.y() + 4, r.width() - 12, r.height() - 20), Qt.AlignCenter,
                        ("ON" if on else "OFF") if ty == "relay" else ("1" if on else ("0" if lvl == 0 else "-")))
             return
+        if ty == "max7219":
+            col = _qcolor(self.part.get("color"), "#ff2a2a")
+            off = QColor("#3a1010")
+            devs = st.get("devices") or []
+            n = int(self.part.get("chain", 1) or 1)
+            p.fillRect(r, QColor("#151515"))
+            for k in range(n):
+                d = devs[k] if k < len(devs) else {}
+                lit = d.get("on", False) or d.get("test", False)
+                digits = d.get("digits", [0] * 8)
+                if self.part.get("shape", "matrix") == "matrix":
+                    for row in range(8):
+                        v = 0xff if d.get("test") else digits[row]
+                        for c in range(8):
+                            on = lit and (v >> (7 - c)) & 1
+                            br = 0.45 + 0.55 * (d.get("intensity", 15) / 15)
+                            cc = QColor(col); cc.setAlphaF(br) if on else None
+                            p.setPen(Qt.NoPen); p.setBrush(cc if on else off)
+                            p.drawEllipse(QRectF(r.x() + 4 + k * 96 + c * 12, r.y() + 4 + row * 12, 9, 9))
+                else:
+                    for i in range(8):
+                        v = digits[7 - i]          # digit 0 is the rightmost on the usual modules
+                        segs = (CODE_B.get(v & 0x0f, 0) | (v & 0x80)) if d.get("decode", 0) >> (7 - i) & 1 else max_to_tm(v)
+                        paint_seven(p, r.x() + 6 + k * 208 + i * 26, r.y() + 6, 16, 30, segs if lit else 0, col, off)
+            return
+        if ty == "tm1637":
+            col = _qcolor(self.part.get("color"), "#ff2a2a")
+            p.fillRect(r, QColor("#151515"))
+            segs = st.get("segments") or [0] * 6
+            for i in range(int(self.part.get("digits", 4))):
+                on = st.get("on", False)
+                c = QColor(col)
+                if on:
+                    c.setAlphaF(0.4 + 0.6 * st.get("brightness", 7) / 7)
+                paint_seven(p, r.x() + 8 + i * 34, r.y() + 6, 22, 32, segs[i] if on else 0, c, QColor("#3a1010"))
+            return
+        if ty == "rotary_encoder":
+            cx, cy = r.center().x(), r.center().y() - 6
+            p.setPen(QPen(QColor("#333"), 1)); p.setBrush(QColor("#9a9a9a")); p.drawEllipse(QPointF(cx, cy), 22, 22)
+            pos = st.get("position", 0) if st else 0
+            a = math.radians(90 - pos * 18)
+            p.setPen(QPen(QColor("#222"), 3)); p.drawLine(QPointF(cx, cy), QPointF(cx + 18 * math.cos(a), cy - 18 * math.sin(a)))
+            p.setPen(QColor("#444")); p.setFont(QFont(MONO, 9, QFont.Bold))
+            p.drawText(QRectF(r.x(), cy - 10, 26, 20), Qt.AlignCenter, "<")
+            p.drawText(QRectF(r.right() - 26, cy - 10, 26, 20), Qt.AlignCenter, ">")
+            p.setFont(QFont(MONO, 7))
+            p.drawText(QRectF(r.x(), r.bottom() - 12, r.width(), 12), Qt.AlignCenter,
+                       f"pos {pos}" + ("  PRESSED" if st and st.get("pressed") else ""))
+            return
+        if ty in ("a4988", "uln2003"):
+            cx, cy = r.center().x(), r.center().y() - 6
+            p.setPen(QPen(QColor("#222"), 1)); p.setBrush(QColor("#3c3c3c")); p.drawRect(QRectF(cx - 28, cy - 28, 56, 56))
+            p.setBrush(QColor("#bdbdbd")); p.drawEllipse(QPointF(cx, cy), 18, 18)
+            ang = float(st.get("angle", 0.0)) if st else 0.0
+            a = math.radians(90 - ang)
+            p.setPen(QPen(QColor("#d05a1a"), 4, Qt.SolidLine, Qt.RoundCap))
+            p.drawLine(QPointF(cx, cy), QPointF(cx + 16 * math.cos(a), cy - 16 * math.sin(a)))
+            p.setPen(QColor("#333")); p.setFont(QFont(MONO, 7))
+            p.drawText(QRectF(r.x(), r.bottom() - 12, r.width(), 12), Qt.AlignCenter,
+                       f"{ang:6.1f} deg  pos {st.get('position', 0) if st else 0}")
+            return
         if self.spec and self.spec.controls:
             lines = []
             for c in self.spec.controls:
@@ -417,6 +518,17 @@ class PartItem(QGraphicsObject):
                 e.accept()
                 return
             ty = self.part.get("type")
+            if self.running and ty == "rotary_encoder" and self._body_hit(e.pos()):
+                w, _h = self._size
+                if e.pos().x() < 8 + 28:
+                    self.view.encoderTurned.emit(self.pid, -1)
+                elif e.pos().x() > w - 8 - 28:
+                    self.view.encoderTurned.emit(self.pid, 1)
+                else:
+                    self.pressed = True
+                    self.view.buttonChanged.emit(self.pid, True)
+                e.accept()
+                return
             if self.running and ty in ("button", "switch") and self._body_hit(e.pos()):
                 if ty == "button":
                     self.pressed = True
@@ -445,6 +557,13 @@ class PartItem(QGraphicsObject):
         super().mouseReleaseEvent(e)
         if self.pos() != QPointF(self.part.get("x", 0), self.part.get("y", 0)):
             self.moved.emit(self.pid, self.pos().x(), self.pos().y())
+
+    def wheelEvent(self, e) -> None:
+        if self.running and self.part.get("type") == "rotary_encoder":
+            self.view.encoderTurned.emit(self.pid, 1 if e.delta() > 0 else -1)
+            e.accept()
+            return
+        super().wheelEvent(e)
 
     def _body_hit(self, pos: QPointF) -> bool:
         w, h = self._size
@@ -483,6 +602,7 @@ class CircuitView(QGraphicsView):
     switchToggled = Signal(str)
     analogChanged = Signal(str, float)
     touched = Signal(str, int, int, bool)
+    encoderTurned = Signal(str, int)
 
     def __init__(self, parent=None):
         super().__init__(parent)

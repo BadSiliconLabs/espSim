@@ -1,0 +1,86 @@
+{
+  "espsim": 1,
+  "name": "motion",
+  "board": "esp32s3-devkitc-1",
+  "framework": "arduino",
+  "sketch": "sketch",
+  "fqbn": null,
+  "parts": [
+    {
+      "id": "matrix",
+      "type": "max7219",
+      "pins": {
+        "din": 11,
+        "clk": 12,
+        "cs": 10
+      },
+      "chain": 2,
+      "shape": "matrix",
+      "color": "#ff2a2a",
+      "x": 374,
+      "y": 30
+    },
+    {
+      "id": "segs",
+      "type": "tm1637",
+      "pins": {
+        "clk": 13,
+        "dio": 14
+      },
+      "digits": 4,
+      "color": "#ff2a2a",
+      "x": 704,
+      "y": 30
+    },
+    {
+      "id": "knob",
+      "type": "rotary_encoder",
+      "pins": {
+        "clk": 6,
+        "dt": 7,
+        "sw": 8
+      },
+      "x": 944,
+      "y": 180
+    },
+    {
+      "id": "nema",
+      "type": "a4988",
+      "pins": {
+        "step": 4,
+        "dir": 5
+      },
+      "steps_per_rev": 200,
+      "microsteps": 1,
+      "x": 974,
+      "y": 30
+    },
+    {
+      "id": "geared",
+      "type": "uln2003",
+      "pins": {
+        "in1": 15,
+        "in2": 16,
+        "in3": 17,
+        "in4": 18
+      },
+      "x": 704,
+      "y": 150
+    }
+  ],
+  "sim": {
+    "wifi": [],
+    "hostfwd": [],
+    "console": "both",
+    "flash_mb": null,
+    "psram_mb": null,
+    "extra_args": []
+  },
+  "analyzer": {
+    "channels": []
+  },
+  "flash": {
+    "port": null,
+    "baud": 921600
+  }
+}

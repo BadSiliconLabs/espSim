@@ -92,6 +92,11 @@ ESP-IDF `idf-hello`, `idf-blink`. An ESP-IDF project has `"framework": "esp-idf"
 | `servo` | pwm | Angle from the 50 Hz pulse width. |
 | `buzzer` | io | Tone from the PWM frequency. |
 | `relay`, `logic_probe` | in / io | Level display. |
+| `max7219` | din, clk, cs | LED matrix or 7-segment chain (`chain`, `shape`), bit-banged or hardware SPI (MD_MAX72XX). |
+| `tm1637` | clk, dio | 4/6-digit 7-segment display (TM1637 library). |
+| `rotary_encoder` | clk, dt, (sw) | KY-040: turn with the mouse wheel or the arrows on the canvas, or `turn_encoder` over MCP. Works with polling code and the PCNT (ESP32Encoder: `attachHalfQuad(DT, CLK)`). |
+| `a4988` | step, dir, (en) | Stepper driver; shaft angle from steps (`steps_per_rev`, `microsteps`). AccelStepper DRIVER. |
+| `uln2003` | in1..in4 | 28BYJ-48, 4096 half-steps per turn. AccelStepper HALF4WIRE (pins IN1, IN3, IN2, IN4). |
 | `bme280`, `bmp280` | sda, scl | Temperature, humidity, pressure. Real Bosch calibration: drivers compute exactly the values you set. |
 | `mpu6050` | sda, scl | Acceleration (g) and rotation (deg/s), honours the configured ranges. |
 | `dht22`, `dht11` | data | Single-wire timing protocol, negative temperatures (DHT22). |
@@ -125,7 +130,7 @@ Tools: `get_status`, `list_catalog`, `open_project`, `new_project`, `add_part`, 
 `arrange_parts`, `set_board`, `set_sim_config`, `validate_circuit`, `list_files`, `read_file`, `write_file`, `build`,
 `search_libraries`, `install_library`, `list_libraries`, `start_simulation`, `stop_simulation`,
 `rebuild_and_restart`, `pause_simulation`, `resume_simulation`, `reset_board`, `get_sim_state`, `run_for`,
-`press_button`, `release_button`, `set_switch`, `set_voltage`, `set_sensor`, `set_gpio_input`, `send_serial`, `touch`,
+`press_button`, `release_button`, `set_switch`, `turn_encoder`, `set_voltage`, `set_sensor`, `set_gpio_input`, `send_serial`, `touch`,
 `read_serial`, `wait_for_serial`, `screenshot` (returns the image), `start_recording`, `stop_recording`,
 `list_signals`, `measure_signal`, `decode_signal`, `bus_log`, `export_vcd`, `list_serial_ports`, `flash_firmware`,
 `get_activity_log`.
@@ -146,7 +151,8 @@ Tools: `get_status`, `list_catalog`, `open_project`, `new_project`, `add_part`, 
   `engine/ESP32SIM_UPSTREAM_COMMIT`. The espSim changes are one reviewable commit on top: a chip-neutral
   board wired from JSON (`esp-soc/src/custom_board.rs`, `--board custom:<file>`), SSD1306/SH1106 and
   HD44780/PCF8574 models, sensors (BME280, MPU6050, DHT, DS18B20, HC-SR04) and touch controllers (XPT2046, FT6206),
-  and protocol messages for several displays, part states, probe edges, analog input, part input, pause/resume.
+  MAX7219/TM1637/encoder/stepper models, the FPU enabled out of reset (float code in C++ global constructors
+  crashed before), and protocol messages for several displays, part states, probe edges, analog input, part input, pause/resume.
 - `espsim/` is the Qt-free core (project, catalog, builder, sim session, analyzer, renderer, flasher, workspace,
   RPC, MCP); `espsim/gui/` is the app.
 
@@ -167,6 +173,7 @@ Tools: `get_status`, `list_catalog`, `open_project`, `new_project`, `add_part`, 
   Peripherals the engine lacks are listed by `--log-periph`; see `engine/esp32sim/docs/peripherals.md`.
 - Arduino-ESP32 core 3.3.8 is the validated version. Some libraries have their own bugs: ESP32Servo 3.2.1 hangs on
   the S3 (it reads `timerCount[-1]` after taking an MCPWM timer); drive servos with `ledcAttach`/`ledcWrite`.
+- LedControl 1.0.6 does not compile for the ESP32 (it includes `avr/pgmspace.h`); use MD_MAX72XX for MAX7219.
 - XPT2046_Touchscreen and Adafruit_FT6206 both define `TS_Point`; a sketch can include only one of them.
 - Flashing is implemented with esptool and tested against its error paths; it has not yet been run against a
   physical board in this setup.

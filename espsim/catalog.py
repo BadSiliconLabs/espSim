@@ -166,6 +166,27 @@ _add(PartSpec("logic_probe", "Logic probe", "Basic I/O", "Shows a pin's level; a
               (PinSpec("io", "out"),), (), size=(40, 30)))
 
 
+_add(PartSpec("max7219", "MAX7219 8x8 LED matrix / 7-segment", "Displays",
+              "LED driver chain (MD_MAX72XX, or your own shiftOut code), bit-banged or hardware SPI. `chain` modules; `shape` matrix or digits.",
+              (PinSpec("din", "out"), PinSpec("clk", "out"), PinSpec("cs", "out", desc="LOAD")),
+              (PropSpec("chain", "int", 1, "modules in the chain"), PropSpec("shape", "choice", "matrix", "", ("matrix", "digits")),
+               PropSpec("color", "color", "#ff2a2a")), size=(120, 120), arduino_libs=("MD_MAX72XX",)))
+_add(PartSpec("tm1637", "TM1637 4-digit 7-segment", "Displays", "Two-wire LED display (TM1637Display / TM1637 library).",
+              (PinSpec("clk", "out"), PinSpec("dio", "bus", desc="data (open drain)")),
+              (PropSpec("digits", "int", 4, choices=(4, 6)), PropSpec("color", "color", "#ff2a2a")), size=(170, 60),
+              arduino_libs=("TM1637",)))
+_add(PartSpec("rotary_encoder", "Rotary encoder (KY-040)", "Basic I/O",
+              "Quadrature encoder with push switch. Turn it with the mouse wheel or the arrows on the canvas; click to press.",
+              (PinSpec("clk", "in", desc="A"), PinSpec("dt", "in", desc="B"), PinSpec("sw", "in", required=False)), (),
+              size=(80, 70), interactive="encoder"))
+_add(PartSpec("a4988", "Stepper motor on A4988 / DRV8825", "Motors", "STEP/DIR driver; the shaft angle follows the steps.",
+              (PinSpec("step", "out"), PinSpec("dir", "out"), PinSpec("en", "out", required=False, desc="active low")),
+              (PropSpec("steps_per_rev", "int", 200), PropSpec("microsteps", "int", 1, choices=(1, 2, 4, 8, 16, 32))),
+              size=(90, 80), arduino_libs=("AccelStepper",)))
+_add(PartSpec("uln2003", "28BYJ-48 stepper on ULN2003", "Motors", "Four-coil unipolar stepper, 4096 half-steps per turn.",
+              (PinSpec("in1", "out"), PinSpec("in2", "out"), PinSpec("in3", "out"), PinSpec("in4", "out")), (),
+              size=(90, 80), arduino_libs=("AccelStepper",)))
+
 # ---- sensors ------------------------------------------------------------------------------
 TEMP = ControlSpec("temperature", "Temperature", -40, 85, 22.0, "C", 0.1)
 _add(PartSpec("bme280", "BME280 temperature / humidity / pressure", "Sensors",

@@ -92,3 +92,18 @@ def test_other_chips_run_wired_parts(ws, tmp_path, board):
     ws.run_for(1.0)
     import numpy as np
     assert int((np.asarray(ws.display_image("oled"))[:, :, 0] > 128).sum()) > 100
+
+
+def test_motion_parts_with_real_libraries(ws):
+    """MAX7219 (MD_MAX72XX), TM1637, rotary encoder on the PCNT (ESP32Encoder), AccelStepper on A4988 and
+    ULN2003. AccelStepper as a global object also covers float code in C++ global constructors."""
+    ws.open_project(str(paths.ROOT / "examples" / "motion"))
+    ws.start_sim()
+    assert ws.wait_serial("motion ready", 30, since=0)["found"]
+    ws.run_for(2.5)
+    ws.turn_encoder("knob", 3)
+    assert ws.wait_serial(r"knob 3 ", 5, since=0)["found"]
+    st = ws.sim_state()["parts"]
+    assert st["nema"]["angle"] == 180.0 and st["geared"]["angle"] == 90.0
+    assert st["segs"]["on"] and st["segs"]["segments"][3] == 0x4f          # "3"
+    assert any(st["matrix"]["devices"][0]["digits"])

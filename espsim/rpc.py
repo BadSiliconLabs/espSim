@@ -27,7 +27,7 @@ METHODS = {
     "write_file": True, "build": True, "lib_search": False, "lib_install": True, "lib_list": False, "start_sim": True,
     "stop_sim": True, "restart_sim": True, "rebuild_and_restart": True, "sim_state": False, "pause": True, "resume": True,
     "reset": True, "press": True, "release": True, "set_switch": True, "set_input": True, "set_voltage": True,
-    "serial_send": True, "touch": True, "set_sensor": True, "serial_read": False, "wait_serial": False, "run_for": False, "screenshot": False,
+    "serial_send": True, "touch": True, "set_sensor": True, "turn_encoder": True, "serial_read": False, "wait_serial": False, "run_for": False, "screenshot": False,
     "start_recording": True, "stop_recording": True, "signals": False, "measure": False, "decode": False, "bus_log": False, "export_vcd": False,
     "list_ports": False, "flash": True, "recent_projects": False, "activity_log": False,
 }
