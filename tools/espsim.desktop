@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=espSim
+Comment=ESP32 development suite with simulation
+Exec=@ROOT@/espsim.sh %f
+Icon=@ROOT@/espsim/gui/icons/cpu.svg
+Terminal=false
+Categories=Development;Electronics;

@@ -21,6 +21,8 @@ def list_ports() -> list[dict]:
         return []
     out = []
     for p in lp.comports():
+        if p.vid is None and (p.device.startswith("/dev/ttyS") or p.description in ("n/a", "")):
+            continue                      # legacy on-board UARTs, never an ESP32 board
         likely = (p.vid in (0x303A, 0x10C4, 0x1A86, 0x0403)) if p.vid else False
         out.append({"device": p.device, "description": p.description, "vid": f"{p.vid:04x}" if p.vid else None,
                     "pid": f"{p.pid:04x}" if p.pid else None, "serial": p.serial_number, "likely_esp": likely})

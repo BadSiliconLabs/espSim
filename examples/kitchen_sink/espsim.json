@@ -1,0 +1,22 @@
+{
+  "espsim": 1,
+  "name": "kitchen_sink",
+  "board": "esp32s3-devkitc-1",
+  "framework": "arduino",
+  "sketch": "sketch",
+  "fqbn": null,
+  "parts": [
+    {"id": "tft", "type": "ili9341", "pins": {"sclk": 12, "mosi": 11, "miso": 13, "cs": 10, "dc": 9, "rst": 14},
+     "rotation": "auto", "x_offset": 0, "y_offset": 0, "bgr": true, "ips": false, "width": 240, "height": 320, "x": 330, "y": 20},
+    {"id": "oled", "type": "ssd1306", "pins": {"sda": 8, "scl": 7}, "addr": 60, "width": 128, "height": 64, "color": "#ffffff", "x": 740, "y": 20},
+    {"id": "lcd", "type": "lcd1602", "pins": {"sda": 8, "scl": 7}, "addr": 39, "x": 740, "y": 220},
+    {"id": "strip", "type": "ws2812", "pins": {"din": 48}, "count": 8, "width": 0, "height": 0, "serpentine": false, "x": 330, "y": 330},
+    {"id": "led1", "type": "led", "pins": {"a": 5}, "color": "#ff2020", "active": "high", "x": 740, "y": 360},
+    {"id": "btn1", "type": "button", "pins": {"io": 0}, "active": "low", "key": "b", "x": 870, "y": 360},
+    {"id": "servo", "type": "servo", "pins": {"pwm": 4}, "x": 330, "y": 430},
+    {"id": "pot", "type": "potentiometer", "pins": {"sig": 1}, "value": 1.65, "x": 520, "y": 430}
+  ],
+  "sim": {"wifi": [], "hostfwd": [], "console": "both", "flash_mb": null, "psram_mb": null, "extra_args": []},
+  "analyzer": {"channels": []},
+  "flash": {"port": null, "baud": 921600}
+}

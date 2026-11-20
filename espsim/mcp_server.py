@@ -14,6 +14,7 @@ import sys
 from typing import Any
 
 from mcp.server.mcpserver import Image, MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 
 from .rpc import RpcClient
 
@@ -65,6 +66,18 @@ class Backend:
         return self.local
 
     def call(self, method: str, **params) -> Any:
+        """Run a workspace method; failures reach the agent as a readable tool error."""
+        try:
+            return self._call(method, **params)
+        except ToolError:
+            raise
+        except Exception as e:
+            msg = str(e)
+            for prefix in ("WorkspaceError: ", "RuntimeError: "):
+                msg = msg.replace(prefix, "")
+            raise ToolError(msg or type(e).__name__) from None
+
+    def _call(self, method: str, **params) -> Any:
         params = {k: v for k, v in params.items() if v is not None}
         c = self._client()
         if c:
@@ -120,9 +133,10 @@ def new_project(path: str, template: str = "blink", board: str = "esp32s3-devkit
 
 
 @mcp.tool()
-def add_part(type: str, pins: dict[str, int], id: str | None = None, props: dict[str, Any] | None = None) -> str:
+def add_part(type: str, pins: dict[str, int] | None = None, id: str | None = None, props: dict[str, Any] | None = None) -> str:
     """Place a part and wire it. `pins` maps the part's pin names to GPIO numbers, e.g. type="ssd1306",
-    pins={"sda": 8, "scl": 9}, props={"addr": 60}. Returns the part and the circuit's validation issues."""
+    pins={"sda": 8, "scl": 9}, props={"addr": 60}. Omit `pins` to auto-assign free GPIOs (board I2C/SPI defaults
+    for bus lines, ADC pins for analog parts); the chosen pins are in the result. Returns the part and validation issues."""
     return _j(B.call("add_part", type=type, pins=pins, id=id, props=props))
 
 

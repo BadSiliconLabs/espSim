@@ -1,0 +1,679 @@
+"""The main window."""
+from __future__ import annotations
+
+import os
+import subprocess
+from pathlib import Path
+
+from PySide6.QtCore import QSettings, Qt, QTimer, QUrl
+from PySide6.QtGui import QAction, QDesktopServices, QIcon, QKeySequence
+from PySide6.QtWidgets import (QApplication, QDockWidget, QFileDialog, QLabel, QMainWindow, QMenu, QMessageBox,
+                               QTabWidget, QToolBar, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
+
+from .. import __version__, flasher
+from ..rpc import RpcServer
+from ..service import Workspace, WorkspaceError
+from .analyzer_view import AnalyzerView
+from .browser import BrowserView
+from .circuit import CircuitView
+from .common import Bridge, icon, run_async
+from .dialogs import AgentDialog, LibrariesDialog, NewProjectDialog, Palette, ask_float
+from .editor import EditorTabs
+from .hardware import HardwareView
+from .panels import Activity, BuildOutput, Console, Problems
+from .properties import Inspector
+
+QUICK_GUIDE = """<h3>espSim quick guide</h3>
+<ol>
+<li><b>Project</b>: File &gt; New project creates a folder with <code>espsim.json</code> (board, parts, wiring, simulation
+settings) and an Arduino sketch.</li>
+<li><b>Circuit</b>: drag parts from the Parts panel onto the canvas (or double-click them: pins are auto-assigned).
+Wire a pin by dragging from the part's small pin square onto a board pin, or pick GPIOs in the Properties panel.
+Problems (conflicts, strapping pins, non-ADC analog pins) show in Properties and in the Problems tab.</li>
+<li><b>Code</b>: edit the sketch in the Code tab. Ctrl+S saves, Ctrl+B builds; errors are underlined.</li>
+<li><b>Run</b>: F5 saves, builds when needed and starts the simulation. Click buttons on the canvas, drag pot sliders,
+type in the Console. F6 pauses, Ctrl+F5 restarts, Shift+F5 stops.</li>
+<li><b>Signals</b>: the Analyzer tab shows every GPIO edge with the part it drives; measure frequency and duty, place
+cursors, decode UART / I2C / SPI, export VCD.</li>
+<li><b>Web</b>: give the board a Wi-Fi access point and a port forward (Properties with nothing selected), then open the
+firmware's page in the Browser tab.</li>
+<li><b>Hardware</b>: the Hardware tab flashes the same build to a real board and opens its serial monitor.</li>
+<li><b>Agents</b>: Agent &gt; Connect an agent shows how to register the MCP server. Agent actions appear in Activity.</li>
+</ol>"""
+
+
+class MainWindow(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("espSim")
+        self.resize(1500, 950)
+        self.settings = QSettings("espsim", "espsim")
+        self.ws = Workspace()
+        self.bridge = Bridge()
+        self.ws.add_listener(self.bridge)
+        self.bridge.event.connect(self.on_event)
+        self.agent_calls = 0
+        self.rpc = RpcServer(self.ws, on_call=lambda m, p: self.bridge.event.emit("agent_call", m))
+        self.selected: str | None = None
+        self._serial_off = 0
+        self.device = None
+        self._build_widgets()
+        self._build_actions()
+        self._live = QTimer(self)
+        self._live.timeout.connect(self._tick)
+        self._live.start(33)
+        self._restore()
+        self.update_state()
+
+    # ------------------------------------------------------------------ layout
+    def _build_widgets(self) -> None:
+        self.tabs = QTabWidget()
+        self.tabs.setDocumentMode(True)
+        self.setCentralWidget(self.tabs)
+        cw = QWidget()
+        cl = QVBoxLayout(cw)
+        cl.setContentsMargins(0, 0, 0, 0)
+        self.circuit_bar = QToolBar()
+        cl.addWidget(self.circuit_bar)
+        self.circuit = CircuitView()
+        cl.addWidget(self.circuit)
+        self.tabs.addTab(cw, icon("circuit-resistor"), "Circuit")
+        self.editors = EditorTabs()
+        self.tabs.addTab(self.editors, icon("code"), "Code")
+        self.analyzer = AnalyzerView()
+        self.tabs.addTab(self.analyzer, icon("wave-square"), "Analyzer")
+        self.browser = BrowserView()
+        self.tabs.addTab(self.browser, icon("world"), "Browser")
+        self.hardware = HardwareView()
+        self.tabs.addTab(self.hardware, icon("usb"), "Hardware")
+
+        self.files = QTreeWidget()
+        self.files.setHeaderHidden(True)
+        self.files.itemDoubleClicked.connect(self._open_file_item)
+        self.palette = Palette(self._palette_add)
+        self.inspector = Inspector()
+        self.console = Console()
+        self.device_console = Console()
+        self.build_out = BuildOutput()
+        self.problems = Problems()
+        self.activity = Activity()
+        self.bottom = QTabWidget()
+        self.bottom.addTab(self.console, icon("terminal-2"), "Console")
+        self.bottom.addTab(self.device_console, icon("usb"), "Device")
+        self.bottom.addTab(self.build_out, icon("hammer"), "Build")
+        self.bottom.addTab(self.problems, icon("alert-triangle"), "Problems")
+        self.bottom.addTab(self.activity, icon("activity"), "Activity")
+
+        def dock(title, w, area, name):
+            d = QDockWidget(title, self)
+            d.setObjectName(name)
+            d.setWidget(w)
+            self.addDockWidget(area, d)
+            return d
+        self.d_files = dock("Project", self.files, Qt.LeftDockWidgetArea, "files")
+        self.d_parts = dock("Parts", self.palette, Qt.LeftDockWidgetArea, "parts")
+        self.d_props = dock("Properties", self.inspector, Qt.RightDockWidgetArea, "props")
+        self.d_bottom = dock("Output", self.bottom, Qt.BottomDockWidgetArea, "output")
+        self.resizeDocks([self.d_files, self.d_props], [260, 330], Qt.Horizontal)
+        self.resizeDocks([self.d_bottom], [260], Qt.Vertical)
+
+        # signals from the widgets
+        c = self.circuit
+        c.partSelected.connect(self.select_part)
+        c.partMoved.connect(lambda pid, x, y: self._safe(lambda: self.ws.update_part(pid, x=int(x), y=int(y), layout_only=True)))
+        c.wireRequested.connect(lambda pid, pin, g: self._safe(lambda: self.ws.update_part(pid, pins={pin: None if g < 0 else g})))
+        c.addRequested.connect(lambda t, x, y: self._add_part(t, int(x), int(y)))
+        c.deleteRequested.connect(self.delete_part)
+        c.duplicateRequested.connect(self.duplicate_part)
+        c.buttonChanged.connect(self._button)
+        c.switchToggled.connect(self._switch)
+        c.analogChanged.connect(lambda pid, v: self.ws.session and self.ws.session.running and self._safe(lambda: self.ws.set_voltage(pid, v)))
+        c.touched.connect(lambda pid, x, y, d: self.ws.session and self.ws.session.running and self.ws.touch(pid, x, y, d))
+        ins = self.inspector
+        ins.pinChanged.connect(lambda pid, pin, g: self._safe(lambda: self.ws.update_part(pid, pins={pin: None if g < 0 else g})))
+        ins.propChanged.connect(lambda pid, k, v: self._safe(lambda: self.ws.update_part(pid, props={k: v})))
+        ins.idChanged.connect(self._rename)
+        ins.deleteRequested.connect(self.delete_part)
+        ins.boardChanged.connect(lambda b: self._safe(lambda: self.ws.set_board(b)))
+        ins.simConfigChanged.connect(lambda cfg: self._safe(lambda: self.ws.set_sim_config(**cfg)))
+        self.console.send.connect(self._console_send)
+        self.device_console.send.connect(lambda t, end: self.device and self.device.write(t + end))
+        self.problems.jump.connect(lambda f, line, col: self.open_file(Path(f), line))
+        self.editors.saved.connect(lambda p: self.statusBar().showMessage(f"Saved {Path(p).name}", 3000))
+        self.analyzer.exportRequested.connect(self.export_vcd)
+        hw = self.hardware
+        hw.flashRequested.connect(self.flash)
+        hw.monitorRequested.connect(self.open_monitor)
+        hw.monitorStop.connect(self.close_monitor)
+        hw.eraseRequested.connect(lambda port: self._hw_task(lambda: flasher.erase_flash(port, self._chip(), lambda l: self.bridge.event.emit("flash_line", l))))
+        hw.infoRequested.connect(lambda port: self._hw_task(lambda: flasher.chip_info(port, lambda l: self.bridge.event.emit("flash_line", l))))
+
+        sb = self.statusBar()
+        self.st_project = QLabel()
+        self.st_sim = QLabel()
+        self.st_agent = QLabel()
+        for w in (self.st_project, self.st_sim, self.st_agent):
+            w.setContentsMargins(8, 0, 8, 0)
+            sb.addPermanentWidget(w)
+
+    def _act(self, text, icon_name=None, shortcut=None, slot=None, tip=None, checkable=False) -> QAction:
+        a = QAction(icon(icon_name) if icon_name else QIcon(), text, self)
+        if shortcut:
+            a.setShortcut(QKeySequence(shortcut))
+        if slot:
+            a.triggered.connect(slot)
+        if tip:
+            a.setToolTip(tip)
+            a.setStatusTip(tip)
+        a.setCheckable(checkable)
+        return a
+
+    def _build_actions(self) -> None:
+        A = self._act
+        self.a_new = A("New project...", "file-plus", "Ctrl+N", self.new_project)
+        self.a_open = A("Open project...", "folder-open", "Ctrl+O", self.open_project_dialog)
+        self.a_save = A("Save all", "device-floppy", "Ctrl+Shift+S", self.save_all)
+        self.a_close = A("Close project", None, None, self.close_project)
+        self.a_quit = A("Quit", None, "Ctrl+Q", self.close)
+        self.a_build = A("Build", "hammer", "Ctrl+B", lambda: self.build(False), "Compile the firmware")
+        self.a_clean = A("Clean build", None, None, lambda: self.build(True))
+        self.a_cancel = A("Cancel build", "x", None, self.ws.cancel_build)
+        self.a_libs = A("Libraries...", "books", "Ctrl+Shift+L", lambda: LibrariesDialog(self.ws, self).exec())
+        self.a_run = A("Run", "player-play", "F5", self.run, "Save, build if needed and start the simulation")
+        self.a_stop = A("Stop", "player-stop", "Shift+F5", lambda: self._safe(self.ws.stop_sim))
+        self.a_restart = A("Restart", "refresh", "Ctrl+F5", lambda: self.run(restart=True), "Restart the simulation")
+        self.a_pause = A("Pause", "player-pause", "F6", self.toggle_pause, checkable=True)
+        self.a_reset = A("Reset board (EN)", "power", "Ctrl+R", lambda: self._safe(self.ws.reset))
+        self.a_runfor = A("Run for...", "player-track-next", None, self.run_for)
+        self.a_shot = A("Screenshot", "camera", "F9", self.screenshot, "Save a picture of the board")
+        self.a_rec = A("Record video", "player-record", "F10", self.toggle_record, "Record the board to MP4", checkable=True)
+        self.a_auto_restart = A("Restart on circuit change", None, None, lambda on: setattr(self.ws, "auto_restart", on), checkable=True)
+        self.a_auto_rebuild = A("Rebuild on source change", None, None, lambda on: setattr(self.ws, "auto_rebuild", on), checkable=True)
+        self.a_auto_restart.setChecked(True)
+        self.a_auto_rebuild.setChecked(True)
+        self.a_flash = A("Flash to board", "bolt", "Ctrl+U", lambda: self.tabs.setCurrentWidget(self.hardware), "Open the Hardware tab")
+        self.a_agent = A("Connect an agent (MCP)...", "robot", None, lambda: AgentDialog(self.rpc.port, self).exec())
+        self.a_guide = A("Quick guide", "help", "F1", lambda: QMessageBox.information(self, "espSim", QUICK_GUIDE))
+        self.a_about = A("About", "info-circle", None, self.about)
+        self.a_folder = A("Open project folder", "folder-open", None, lambda: self.ws.project and QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.ws.project.root))))
+
+        m = self.menuBar()
+        f = m.addMenu("&File")
+        for a in (self.a_new, self.a_open):
+            f.addAction(a)
+        self.recent_menu = f.addMenu("Open recent")
+        self.recent_menu.aboutToShow.connect(self._fill_recent)
+        f.addSeparator()
+        for a in (self.a_save, self.a_folder, self.a_close):
+            f.addAction(a)
+        f.addSeparator()
+        f.addAction(self.a_quit)
+        b = m.addMenu("&Build")
+        for a in (self.a_build, self.a_clean, self.a_cancel):
+            b.addAction(a)
+        b.addSeparator()
+        b.addAction(self.a_libs)
+        s = m.addMenu("&Simulation")
+        for a in (self.a_run, self.a_pause, self.a_restart, self.a_stop, self.a_reset, self.a_runfor):
+            s.addAction(a)
+        s.addSeparator()
+        s.addAction(self.a_shot)
+        s.addAction(self.a_rec)
+        lu = s.addMenu("Live update")
+        lu.addAction(self.a_auto_restart)
+        lu.addAction(self.a_auto_rebuild)
+        h = m.addMenu("&Hardware")
+        h.addAction(self.a_flash)
+        v = m.addMenu("&View")
+        for d in (self.d_files, self.d_parts, self.d_props, self.d_bottom):
+            v.addAction(d.toggleViewAction())
+        ag = m.addMenu("&Agent")
+        ag.addAction(self.a_agent)
+        ag.addAction(A("Show activity", "activity", None, lambda: (self.d_bottom.show(), self.bottom.setCurrentWidget(self.activity))))
+        hm = m.addMenu("&Help")
+        hm.addAction(self.a_guide)
+        hm.addAction(self.a_about)
+
+        tb = QToolBar("Main")
+        tb.setObjectName("main-toolbar")
+        tb.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.addToolBar(tb)
+        for a in (self.a_new, self.a_open, self.a_save, None, self.a_build, self.a_run, self.a_pause, self.a_stop,
+                  self.a_restart, self.a_reset, None, self.a_shot, self.a_rec, None, self.a_flash, self.a_agent):
+            tb.addSeparator() if a is None else tb.addAction(a)
+        cb = self.circuit_bar
+        cb.addAction(A("Zoom in", "zoom-in", "Ctrl+=", lambda: self.circuit.zoom(1.2)))
+        cb.addAction(A("Zoom out", "zoom-out", "Ctrl+-", lambda: self.circuit.zoom(1 / 1.2)))
+        cb.addAction(A("Actual size", "zoom-reset", "Ctrl+0", self.circuit.zoom_reset))
+        cb.addAction(A("Fit", "arrows-maximize", None, self.circuit.fit))
+        cb.addSeparator()
+        cb.addAction(A("Board settings", "settings", None, lambda: self.select_part(None)))
+        hint = QLabel("  Drag parts from the Parts panel. Drag a pin square onto a board pin to wire it. Ctrl+wheel zooms.")
+        hint.setStyleSheet("color: #666")
+        cb.addWidget(hint)
+
+    # ------------------------------------------------------------------ state
+    def _restore(self) -> None:
+        g = self.settings.value("geometry")
+        if g:
+            self.restoreGeometry(g)
+        st = self.settings.value("state")
+        if st:
+            self.restoreState(st)
+
+    def update_state(self) -> None:
+        has = self.ws.project is not None
+        s = self.ws.session
+        running = bool(s and s.running)
+        for a in (self.a_save, self.a_close, self.a_build, self.a_clean, self.a_run, self.a_restart, self.a_folder, self.a_libs):
+            a.setEnabled(has)
+        for a in (self.a_stop, self.a_pause, self.a_reset, self.a_runfor, self.a_shot, self.a_rec):
+            a.setEnabled(running)
+        self.d_parts.setEnabled(has)
+        if has:
+            p = self.ws.project
+            self.setWindowTitle(f"{p.name} - espSim")
+            self.st_project.setText(f"{p.name}  |  {p.board.label}")
+        else:
+            self.setWindowTitle("espSim")
+            self.st_project.setText("no project")
+        if not running:
+            self.st_sim.setText("simulation stopped")
+        self.st_agent.setText(f"agent: {self.agent_calls} calls" if self.agent_calls else "agent: idle")
+
+    def _tick(self) -> None:
+        s = self.ws.session
+        if not s:
+            return
+        self.circuit.update_live(s)
+        text, off = s.serial_text(self._serial_off)
+        if text:
+            self.console.sim_time = s.sim_time
+            self.console.write(text, s.sim_time)
+        self._serial_off = off
+        if s.running:
+            st = s.stat
+            sp = st.get("speed")
+            self.st_sim.setText(f"{'PAUSED' if s.paused else 'running'}  t = {s.sim_time:8.2f} s" + (f"  x{sp:.2f}" if sp else ""))
+
+    # ------------------------------------------------------------------ events
+    def on_event(self, kind: str, payload) -> None:
+        if kind == "project":
+            reason = (payload or {}).get("reason")
+            if reason == "layout":
+                return
+            self.reload_project_views()
+            if reason == "external":
+                self.statusBar().showMessage("espsim.json changed on disk: reloaded", 4000)
+        elif kind == "activity":
+            self.activity.add(payload)
+            if payload["origin"] == "agent":
+                self.statusBar().showMessage(f"Agent: {payload['action']} {payload.get('detail', '')}"[:160], 5000)
+        elif kind == "agent_call":
+            self.agent_calls += 1
+            self.update_state()
+        elif kind == "build_start":
+            self.build_out.clear()
+            self.d_bottom.show()
+            self.bottom.setCurrentWidget(self.build_out)
+            self.statusBar().showMessage("Building...")
+        elif kind == "build_line":
+            self.build_out.add(payload)
+        elif kind == "build_done":
+            ok = payload["ok"]
+            self.editors.set_diagnostics(payload["diagnostics"])
+            self.problems.set_items(payload["diagnostics"], self.ws.validate() if self.ws.project else [])
+            size = payload.get("size", {})
+            self.statusBar().showMessage(("Build succeeded" if ok else "Build FAILED") + f" in {payload['seconds']:.1f} s"
+                                         + (f"  (flash {size['flash_pct']} %, RAM {size['ram_pct']} %)" if size else ""), 8000)
+            if not ok:
+                self.bottom.setCurrentWidget(self.problems)
+        elif kind == "sim_started":
+            s = self.ws.session
+            self._serial_off = 0
+            self.console.note(f"simulation started ({self.ws.project.board.label})")
+            self.circuit.clear_live()
+            self.circuit.set_running(True)
+            self.analyzer.set_session(s, s.pin_names)
+            self.browser.set_targets(self.ws.project.data["sim"].get("hostfwd", []), s.port)
+            self.a_pause.setChecked(False)
+            self.bottom.setCurrentWidget(self.console)
+            self.update_state()
+        elif kind == "sim_stopped":
+            self.circuit.set_running(False)
+            self.console.note("simulation stopped")
+            self.a_rec.setChecked(False)
+            self.update_state()
+        elif kind == "sim":
+            k, v = payload
+            if k == "paused":
+                self.a_pause.setChecked(bool(v))
+                self.a_pause.setText("Resume" if v else "Pause")
+            elif k == "exited":
+                self.circuit.set_running(False)
+                self.console.note(f"the engine exited (code {v})")
+                self.update_state()
+            elif k == "engine":
+                self.build_out.add(f"[engine] {v}")
+        elif kind in ("file_written", "source_changed"):
+            path = payload["path"] if isinstance(payload, dict) else payload
+            self.editors.file_changed_on_disk(path)
+            self.refresh_files()
+        elif kind == "error":
+            self.statusBar().showMessage(str(payload)[:200], 8000)
+            self.activity.add({"time": "", "origin": "app", "action": "error", "detail": str(payload)})
+        elif kind == "flash_line":
+            self.hardware.add_line(payload)
+        elif kind == "flash_done":
+            self.statusBar().showMessage("Flash done" if payload else "Flash FAILED", 8000)
+        elif kind == "recording":
+            self.a_rec.setChecked(bool(payload))
+        elif kind == "device_data":
+            self.device_console.write(payload)
+        elif kind == "device_closed":
+            self.device_console.note(f"port closed: {payload}")
+            self.hardware.mon_btn.setChecked(False)
+
+    # ------------------------------------------------------------------ project
+    def reload_project_views(self) -> None:
+        p = self.ws.project
+        if p is None:
+            self.circuit.scene().clear()
+            self.circuit.items_by_id.clear()
+            self.circuit.board = None
+            self.files.clear()
+            self.inspector.show_project(None, None)
+            self.update_state()
+            return
+        self.circuit.load(p)
+        if self.selected and self.selected not in self.circuit.items_by_id:
+            self.selected = None
+        self.circuit.select(self.selected)
+        self.inspector.show_project(p, self.selected)
+        self.refresh_files()
+        self.problems.set_items(self.ws.last_build.as_dict()["diagnostics"] if self.ws.last_build else [], self.ws.validate())
+        self.update_state()
+
+    def refresh_files(self) -> None:
+        if not self.ws.project:
+            return
+        self.files.clear()
+        root = QTreeWidgetItem([self.ws.project.name])
+        root.setIcon(0, icon("folder-open"))
+        self.files.addTopLevelItem(root)
+        nodes = {"": root}
+        for rel in self.ws.list_files():
+            parts = rel.split("/")
+            for i in range(1, len(parts)):
+                key = "/".join(parts[:i])
+                if key not in nodes:
+                    n = QTreeWidgetItem([parts[i - 1]])
+                    n.setIcon(0, icon("folder-open", "#7a6a2a"))
+                    nodes["/".join(parts[:i - 1])].addChild(n)
+                    nodes[key] = n
+            it = QTreeWidgetItem([parts[-1]])
+            it.setData(0, Qt.UserRole, rel)
+            it.setIcon(0, icon("file-code" if rel.endswith((".ino", ".cpp", ".h", ".c")) else "file-text", "#555"))
+            nodes["/".join(parts[:-1])].addChild(it)
+        self.files.expandAll()
+
+    def _open_file_item(self, it, _col) -> None:
+        rel = it.data(0, Qt.UserRole)
+        if rel:
+            self.open_file(self.ws.project.root / rel)
+
+    def open_file(self, path: Path, line: int | None = None) -> None:
+        self.editors.open(path, line)
+        self.tabs.setCurrentWidget(self.editors)
+
+    def open_project(self, path: str) -> None:
+        if not self._confirm_unsaved():
+            return
+        try:
+            self.editors.close_all()
+            self.selected = None
+            self.ws.open_project(path)
+            self.settings.setValue("last_project", path)
+            self.open_file(self.ws.project.sketch_main()) if self.ws.project.sketch_main().exists() else None
+            self.tabs.setCurrentIndex(0)
+            self.circuit.fit() if self.ws.project.parts else None
+        except Exception as e:
+            QMessageBox.warning(self, "Open project", str(e))
+
+    def open_project_dialog(self) -> None:
+        d = QFileDialog.getExistingDirectory(self, "Open an espSim project folder", str(Path.home()))
+        if d:
+            self.open_project(d)
+
+    def new_project(self) -> None:
+        dlg = NewProjectDialog(self)
+        if dlg.exec():
+            try:
+                self.editors.close_all()
+                self.selected = None
+                self.ws.new_project(dlg.path(), dlg.name.text().strip() or None, dlg.board.currentData(), dlg.template.currentData())
+                self.settings.setValue("last_project", dlg.path())
+                self.open_file(self.ws.project.sketch_main())
+                self.tabs.setCurrentIndex(0)
+            except Exception as e:
+                QMessageBox.warning(self, "New project", str(e))
+
+    def close_project(self) -> None:
+        if self._confirm_unsaved():
+            self.editors.close_all()
+            self.ws.close_project()
+
+    def _fill_recent(self) -> None:
+        self.recent_menu.clear()
+        for r in Workspace.recent_projects():
+            self.recent_menu.addAction(r).triggered.connect(lambda _=False, r=r: self.open_project(r))
+        if self.recent_menu.isEmpty():
+            self.recent_menu.addAction("(none)").setEnabled(False)
+
+    def save_all(self) -> None:
+        n = self.editors.save_all()
+        self.statusBar().showMessage(f"Saved {n} file(s)", 3000)
+
+    def _confirm_unsaved(self) -> bool:
+        un = self.editors.unsaved()
+        if not un:
+            return True
+        r = QMessageBox.question(self, "Unsaved changes", "Save changes to " + ", ".join(e.path.name for e in un) + "?",
+                                 QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel)
+        if r == QMessageBox.Cancel:
+            return False
+        if r == QMessageBox.Save:
+            self.editors.save_all()
+        return True
+
+    # ------------------------------------------------------------------ circuit edits
+    def _safe(self, fn):
+        try:
+            return fn()
+        except (WorkspaceError, ValueError, KeyError) as e:
+            self.statusBar().showMessage(str(e), 8000)
+        return None
+
+    def select_part(self, pid: str | None) -> None:
+        self.selected = pid
+        self.circuit.select(pid)
+        if self.ws.project:
+            self.inspector.show_project(self.ws.project, pid)
+        self.d_props.show()
+
+    def _palette_add(self, type_: str) -> None:
+        self._add_part(type_, None, None)
+
+    def _add_part(self, type_: str, x, y) -> None:
+        if not self.ws.project:
+            return
+        r = self._safe(lambda: self.ws.add_part(type_, x=x, y=y))
+        if r:
+            self.select_part(r["part"]["id"])
+            self.tabs.setCurrentIndex(0)
+
+    def delete_part(self, pid: str) -> None:
+        if QMessageBox.question(self, "Delete part", f"Delete {pid}?") == QMessageBox.Yes:
+            if self.selected == pid:
+                self.selected = None
+            self._safe(lambda: self.ws.remove_part(pid))
+
+    def duplicate_part(self, pid: str) -> None:
+        p = self.ws.project.part(pid)
+        props = {k: v for k, v in p.items() if k not in ("id", "type", "pins", "x", "y")}
+        r = self._safe(lambda: self.ws.add_part(p["type"], None, None, props, p.get("x", 0) + 30, p.get("y", 0) + 30))
+        if r:
+            self.select_part(r["part"]["id"])
+
+    def _rename(self, old: str, new: str) -> None:
+        r = self._safe(lambda: self.ws.update_part(old, new_id=new))
+        if r:
+            self.selected = new
+            self.reload_project_views()
+
+    def _button(self, pid: str, down: bool) -> None:
+        if not (self.ws.session and self.ws.session.running):
+            return
+        if down:
+            self._safe(lambda: self.ws.press(pid, ms=None))
+        else:
+            self._safe(lambda: self.ws.release(pid))
+
+    def _switch(self, pid: str) -> None:
+        if not (self.ws.session and self.ws.session.running):
+            return
+        st = self.ws.session.parts.get(pid, {})
+        self._safe(lambda: self.ws.set_switch(pid, not st.get("pressed", False)))
+
+    def _console_send(self, text: str, ending: str) -> None:
+        if self.ws.session and self.ws.session.running:
+            self.ws.serial_send(text + ending, newline=False)
+            self.console.write(f"> {text}\n")
+        else:
+            self.statusBar().showMessage("The simulation is not running", 4000)
+
+    # ------------------------------------------------------------------ build / run
+    def build(self, clean: bool = False) -> None:
+        if not self.ws.project:
+            return
+        self.editors.save_all()
+        run_async(lambda: self.ws.build(clean=clean), None, self._task_error)
+
+    def run(self, restart: bool = False) -> None:
+        if not self.ws.project:
+            return
+        self.editors.save_all()
+        self.st_sim.setText("starting...")
+        run_async(lambda: self.ws.start_sim(build_first=True), None, self._task_error)
+
+    def _task_error(self, msg: str) -> None:
+        self.statusBar().showMessage(msg.splitlines()[0][:200], 10000)
+        self.build_out.add(msg)
+        self.update_state()
+        if "build failed" in msg:
+            self.bottom.setCurrentWidget(self.problems)
+        elif "fix the circuit" in msg:
+            QMessageBox.warning(self, "Circuit problems", msg)
+
+    def toggle_pause(self, checked: bool) -> None:
+        s = self.ws.session
+        if not (s and s.running):
+            return
+        self._safe(self.ws.pause if checked else self.ws.resume)
+
+    def run_for(self) -> None:
+        v = ask_float(self, "Run for", "Emulated seconds to run, then pause:", 1.0, 0.001, 3600)
+        if v is None:
+            return
+        def job():
+            self.ws.resume()
+            self.ws.run_for(v)
+            self.ws.pause()
+        run_async(job, None, self._task_error)
+
+    def screenshot(self) -> None:
+        r = self._safe(lambda: self.ws.screenshot("board"))
+        if r:
+            self.statusBar().showMessage(f"Screenshot saved: {r['path']}", 8000)
+
+    def toggle_record(self, on: bool) -> None:
+        if on and not (self.ws.recorder):
+            r = self._safe(lambda: self.ws.start_recording())
+            if not r:
+                self.a_rec.setChecked(False)
+            else:
+                self.statusBar().showMessage(f"Recording to {r['path']}", 5000)
+        elif not on and self.ws.recorder:
+            def done(r):
+                self.statusBar().showMessage(f"Video saved: {r['path']} ({r['frames']} frames)", 10000)
+            run_async(self.ws.stop_recording, done, self._task_error)
+
+    def export_vcd(self) -> None:
+        if not self.ws.session:
+            return
+        default = str((self.ws.project.root / "captures" / "capture.vcd"))
+        Path(default).parent.mkdir(exist_ok=True)
+        path, _ = QFileDialog.getSaveFileName(self, "Export VCD", default, "VCD (*.vcd)")
+        if path:
+            r = self._safe(lambda: self.ws.export_vcd(path))
+            if r:
+                self.statusBar().showMessage(f"Exported {r['path']}", 6000)
+
+    # ------------------------------------------------------------------ hardware
+    def _chip(self) -> str:
+        return self.ws.project.board.chip if self.ws.project else "s3"
+
+    def flash(self, port: str, baud: int, erase: bool) -> None:
+        if not self.ws.project:
+            return
+        if not port or port.startswith("("):
+            QMessageBox.information(self, "Flash", "No serial port selected. Connect the board over USB and press Refresh.")
+            return
+        self.close_monitor()
+        self.hardware.log.clear()
+        self.hardware.progress.setValue(0)
+        self.editors.save_all()
+        run_async(lambda: self.ws.flash(port, baud, erase), lambda r: self.hardware.add_line("Done." if r["ok"] else "FAILED."),
+                  self._task_error)
+
+    def _hw_task(self, fn) -> None:
+        self.hardware.log.clear()
+        run_async(fn, lambda r: self.hardware.add_line("Done." if r[0] else "FAILED."), self._task_error)
+
+    def open_monitor(self, port: str, baud: int) -> None:
+        try:
+            self.device = flasher.SerialMonitor(port, baud, lambda t: self.bridge.event.emit("device_data", t),
+                                                lambda why: self.bridge.event.emit("device_closed", why))
+            self.device_console.note(f"connected to {port} at {baud}")
+            self.d_bottom.show()
+            self.bottom.setCurrentWidget(self.device_console)
+        except Exception as e:
+            QMessageBox.warning(self, "Serial monitor", str(e))
+            self.hardware.mon_btn.setChecked(False)
+
+    def close_monitor(self) -> None:
+        if self.device:
+            self.device.close()
+            self.device = None
+
+    # ------------------------------------------------------------------ misc
+    def about(self) -> None:
+        QMessageBox.about(self, "About espSim",
+                          f"<b>espSim {__version__}</b><br>ESP32 development suite with simulation.<br><br>"
+                          "Engine: esp32sim (MIT), extended with JSON-wired boards.<br>"
+                          "Icons: Tabler Icons (MIT).<br>UI: Qt for Python (LGPL).")
+
+    def closeEvent(self, e) -> None:
+        if not self._confirm_unsaved():
+            e.ignore()
+            return
+        self.settings.setValue("geometry", self.saveGeometry())
+        self.settings.setValue("state", self.saveState())
+        self.close_monitor()
+        try:
+            self.ws.stop_sim()
+        except Exception:
+            pass
+        self.rpc.close()
+        self.ws.watcher.stop()
+        e.accept()

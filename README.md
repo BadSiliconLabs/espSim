@@ -1,0 +1,155 @@
+# espSim
+
+A local desktop suite for developing ESP32 projects from start to finish against a simulation:
+wire the circuit, write the firmware, build, run it on an emulated chip with live displays and
+signals, inspect its web pages, analyze its pins, then flash the same build to the real board.
+Everything a user can do in the window, an LLM agent can do through MCP, while the user watches.
+
+ESP32-S3 and Arduino first; the groundwork for the other chips and frameworks is in place.
+
+## Install
+
+Linux (x86_64 or arm64). Needs `python3` (3.11+), `git`, `curl`, a C toolchain and optionally `ffmpeg`.
+
+```sh
+tools/setup.sh            # Python venv, Rust + engine build, ROMs, arduino-cli + ESP32 core 3.3.8, base libraries
+tools/setup.sh --desktop  # same, plus an application-menu entry
+./espsim.sh               # start the app (optionally: ./espsim.sh path/to/project)
+```
+
+Everything installs inside this folder (`.venv`, `tools/`, `engine/esp32sim/target`), except Rust (`~/.cargo`).
+
+## The app
+
+| Area | What it does |
+| --- | --- |
+| **Circuit** tab | The dev board with its headers and the parts. Drag parts from the **Parts** panel (or double-click: free pins are chosen for you). Wire a pin by dragging from the part's pin square onto a board pin, or choose GPIOs in **Properties**. Wires are colour-coded (blue output, green input, orange analog, purple bus). While the simulation runs the same canvas is live: displays draw, LEDs glow with PWM brightness, NeoPixels, LCD text, servo arms; click buttons (or press their key), toggle switches, drag pot sliders, click touch panels. |
+| **Properties** | The selected part's wiring (each GPIO annotated: used by, strapping, USB, PSRAM...) and properties; with nothing selected, the board, Wi-Fi access point, port forwards and the circuit check. |
+| **Code** tab | The sketch and its files: highlighting, line numbers, build errors underlined with tooltips, find (Ctrl+F). Files changed on disk (by an agent) reload. |
+| **Analyzer** tab | Logic analyzer over every GPIO edge, named after the parts on the pin; analog channels (pot voltages, servo angle, LED brightness, buzzer tone). Follow live or freeze, cursors (dt, 1/dt), measure frequency / duty / pulse width, decode UART / I2C / SPI, export VCD for GTKWave or PulseView. |
+| **Browser** tab | Chromium (Qt WebEngine) with DevTools. The firmware's web server is reachable through the port forwards (e.g. `8080:80`) and listed in the drop-down. |
+| **Hardware** tab | Serial ports (likely ESP32 boards first), build and flash with esptool (merged image), erase, chip info, serial monitor (Console > Device). |
+| **Output** panel | Console (simulated UART0 + USB-Serial/JTAG, input line, line endings, timestamps), Device (real board), Build log, Problems (compiler + circuit), Activity (every action by you, the agent or a file change). |
+
+Keys: F5 run (saves, builds when needed), Shift+F5 stop, Ctrl+F5 restart, F6 pause/resume, Ctrl+R reset (EN),
+Ctrl+B build, F9 screenshot, F10 record video (MP4), Ctrl+U hardware, Ctrl+wheel zoom, Del delete part, F1 guide.
+
+**Live update** (Simulation menu): when `espsim.json` changes (from the UI, an agent, or any editor) the
+project reloads and a running simulation restarts with the new wiring; when a source file changes, the firmware
+rebuilds and the simulation restarts.
+
+## Projects
+
+A project is a folder:
+
+```
+my_project/
+  espsim.json          board, parts and wiring, simulation and flash settings
+  sketch/sketch.ino    the Arduino sketch (folder and .ino names match, as Arduino wants)
+  build/               firmware images (bootloader, partitions, app, merged, elf)
+  recordings/ captures/ .espsim/   videos, VCD captures, screenshots, engine circuit, build cache
+```
+
+```json
+{
+  "espsim": 1,
+  "name": "kitchen_sink",
+  "board": "esp32s3-devkitc-1",
+  "framework": "arduino",
+  "sketch": "sketch",
+  "fqbn": null,
+  "parts": [
+    {"id": "tft",  "type": "ili9341", "pins": {"sclk": 12, "mosi": 11, "cs": 10, "dc": 9, "rst": 14}, "x": 330, "y": 20},
+    {"id": "oled", "type": "ssd1306", "pins": {"sda": 8, "scl": 7}, "addr": 60},
+    {"id": "btn1", "type": "button",  "pins": {"io": 0}, "active": "low", "key": "b"},
+    {"id": "pot",  "type": "potentiometer", "pins": {"sig": 1}, "value": 1.65}
+  ],
+  "sim": {"wifi": [{"ssid": "espsim", "psk": "espsim-pass"}], "hostfwd": ["8080:80"]},
+  "flash": {"port": null, "baud": 921600}
+}
+```
+
+`pins` maps the part's pin names to GPIO numbers; other keys are part properties; `x`, `y`, `scale` are layout.
+Templates (File > New project): `empty`, `blink`, `oled`, `tft`, `neopixel`, `webserver`.
+`examples/kitchen_sink` uses most parts at once.
+
+### Parts
+
+| Type | Pins | Notes |
+| --- | --- | --- |
+| `ili9341`, `st7789`, `st7735` | sclk, mosi, cs, dc, (miso, rst, bl) | SPI TFTs (hardware or bit-banged SPI). Rotation follows MADCTL or is fixed; visible window offsets, BGR, IPS. |
+| `ssd1306`, `sh1106` | sda, scl (or sclk, mosi, cs, dc, rst) | Monochrome OLEDs, I2C or SPI, 128x64 / 128x32, pixel colour. |
+| `lcd1602`, `lcd2004` | sda, scl | HD44780 behind a PCF8574 backpack (LiquidCrystal_I2C), custom characters. |
+| `led`, `rgb_led` | a / r, g, b | Level or PWM brightness, active high or low, common anode or cathode. |
+| `button`, `switch` | io | Active low (INPUT_PULLUP) or high; keyboard shortcut. |
+| `potentiometer`, `ldr` | sig | A voltage 0..3.3 V on an ADC pin. |
+| `ws2812` | din | Strip or matrix (serpentine). |
+| `servo` | pwm | Angle from the 50 Hz pulse width. |
+| `buzzer` | io | Tone from the PWM frequency. |
+| `relay`, `logic_probe` | in / io | Level display. |
+
+Boards: `esp32s3-devkitc-1` (N8), `esp32s3-devkitc-1-n16r8` (octal PSRAM), and, earlier stage,
+`esp32-devkitc` (classic ESP32) and `esp32c3-devkitm-1`.
+
+## Agents (MCP)
+
+```sh
+claude mcp add espsim -- /path/to/espSim/espsim-mcp.sh      # Claude Code, any directory
+```
+
+A Claude Code session started in this folder also finds it through `.mcp.json`. Other clients: run
+`espsim-mcp.sh` as a stdio server (Agent > Connect an agent shows the JSON).
+
+While the app is open the MCP tools drive it (RPC on 127.0.0.1 with a per-run token in `~/.espsim/app.json`):
+the user sees each change, and the Activity panel marks agent actions. With the app closed, the tools run a
+headless workspace with the same behaviour.
+
+Tools: `get_status`, `list_catalog`, `open_project`, `new_project`, `add_part`, `update_part`, `remove_part`,
+`set_board`, `set_sim_config`, `validate_circuit`, `list_files`, `read_file`, `write_file`, `build`,
+`search_libraries`, `install_library`, `list_libraries`, `start_simulation`, `stop_simulation`,
+`rebuild_and_restart`, `pause_simulation`, `resume_simulation`, `reset_board`, `get_sim_state`, `run_for`,
+`press_button`, `release_button`, `set_switch`, `set_voltage`, `set_gpio_input`, `send_serial`, `touch`,
+`read_serial`, `wait_for_serial`, `screenshot` (returns the image), `start_recording`, `stop_recording`,
+`list_signals`, `measure_signal`, `decode_signal`, `export_vcd`, `list_serial_ports`, `flash_firmware`,
+`get_activity_log`.
+
+## How it works
+
+```
+ GUI (PySide6) ──┐                        ┌── arduino-cli (build)
+ MCP server ─RPC─┼─> Workspace (espsim/) ─┼── esptool (flash, monitor)
+ file watcher ───┘        │               └── ffmpeg (video)
+                          │ WebSocket: display frames, part states, GPIO edges, serial, stats
+                          v
+          engine: esp32sim (Rust, vendored, MIT) + espSim custom board
+          (runs the unmodified firmware: mask ROM, bootloader, app; Wi-Fi with NAT)
+```
+
+- `engine/esp32sim` is [mikroverk/esp32sim](https://github.com/mikroverk/esp32sim) at the commit in
+  `engine/ESP32SIM_UPSTREAM_COMMIT`. The espSim changes are one reviewable commit on top: a chip-neutral
+  board wired from JSON (`esp-soc/src/custom_board.rs`, `--board custom:<file>`), SSD1306/SH1106 and
+  HD44780/PCF8574 models, and protocol messages for several displays, part states, probe edges, analog input,
+  pause/resume.
+- `espsim/` is the Qt-free core (project, catalog, builder, sim session, analyzer, renderer, flasher, workspace,
+  RPC, MCP); `espsim/gui/` is the app.
+
+## Tests
+
+```sh
+.venv/bin/python -m pytest tests          # core tests + build-and-simulate integration tests
+(cd engine/esp32sim && cargo test --release -p esp-soc --lib -- custom_board ssd1306 hd44780)
+```
+
+## Known limits
+
+- The analyzer sees GPIO-level activity (plain GPIO, PWM pins written by software, bit-banged buses). Traffic of
+  the hardware SPI/I2C controllers reaches the parts directly and is not on the GPIO traces.
+- Engine maturity: ESP32-S3 is mature; classic ESP32 early; C3/C6/P4 draft (the C3 has no custom board yet).
+  Peripherals the engine lacks are listed by `--log-periph`; see `engine/esp32sim/docs/peripherals.md`.
+- Arduino-ESP32 core 3.3.8 is the validated version. Some libraries have their own bugs: ESP32Servo 3.2.1 hangs on
+  the S3 (it reads `timerCount[-1]` after taking an MCPWM timer); drive servos with `ledcAttach`/`ledcWrite`.
+- Flashing is implemented with esptool and tested against its error paths; it has not yet been run against a
+  physical board in this setup.
+
+Third-party: esp32sim (MIT), Tabler Icons (MIT, `espsim/gui/icons/LICENSE.txt`), Qt for Python (LGPL),
+pyqtgraph (MIT), esptool (GPL-2.0, run as a separate program), Espressif mask ROMs (Apache-2.0, downloaded).

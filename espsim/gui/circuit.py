@@ -1,0 +1,705 @@
+"""The circuit canvas: the dev board with its headers, the parts, the wires between them.
+
+It is the builder (drag parts from the palette, drag a part's pin onto a header pin to wire it,
+move parts, delete) and, while a simulation runs, the live view (displays, LEDs, NeoPixels, LCD
+text, servo arms) and the input surface (click buttons, toggle switches, drag pot sliders).
+"""
+from __future__ import annotations
+
+import math
+
+import numpy as np
+from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtGui import (QAction, QBrush, QColor, QFont, QImage, QKeySequence, QPainter, QPainterPath, QPen,
+                           QTransform)
+from PySide6.QtWidgets import (QGraphicsItem, QGraphicsObject, QGraphicsPathItem, QGraphicsProxyWidget,
+                               QGraphicsScene, QGraphicsView, QMenu, QSlider, QToolTip)
+
+from .. import catalog
+from .common import MONO, ROLE_COLORS
+
+MIME_PART = "application/x-espsim-part"
+PIN_PITCH = 20
+TERM = 6
+
+
+def _qcolor(hexstr: str, fallback="#ff2020") -> QColor:
+    c = QColor(hexstr or fallback)
+    return c if c.isValid() else QColor(fallback)
+
+
+# ------------------------------------------------------------------------------ the board
+class BoardItem(QGraphicsObject):
+    def __init__(self, spec: catalog.BoardSpec):
+        super().__init__()
+        self.spec = spec
+        left, right = spec.header
+        if not left:
+            g = [str(x) for x in spec.gpios]
+            half = (len(g) + 1) // 2
+            left, right = tuple(["3V3"] + g[:half] + ["GND"]), tuple(["GND"] + g[half:] + ["5V"])
+        self.left, self.right = left, right
+        self.rows = max(len(left), len(right))
+        self.w, self.h = 190, self.rows * PIN_PITCH + 70
+        self.used: dict[int, QColor] = {}
+        self.hover_gpio: int | None = None
+        self.setZValue(-1)
+        self.setAcceptHoverEvents(True)
+
+    def boundingRect(self) -> QRectF:
+        return QRectF(-40, -10, self.w + 80, self.h + 20)
+
+    def pin_pos(self, gpio: int) -> QPointF | None:
+        s = str(gpio)
+        if s in self.left:
+            return self.mapToScene(QPointF(0, 50 + self.left.index(s) * PIN_PITCH))
+        if s in self.right:
+            return self.mapToScene(QPointF(self.w, 50 + self.right.index(s) * PIN_PITCH))
+        return None
+
+    def gpio_at(self, scene_pos: QPointF) -> int | None:
+        p = self.mapFromScene(scene_pos)
+        for side, x in ((self.left, 0), (self.right, self.w)):
+            for i, lab in enumerate(side):
+                if lab.isdigit() and abs(p.x() - x) < 14 and abs(p.y() - (50 + i * PIN_PITCH)) < PIN_PITCH / 2:
+                    return int(lab)
+        return None
+
+    def paint(self, p: QPainter, opt, widget=None) -> None:
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(QPen(QColor("#1d3d24"), 1.5))
+        p.setBrush(QColor("#2f6b3a"))
+        p.drawRoundedRect(QRectF(0, 0, self.w, self.h), 6, 6)
+        # the module can
+        p.setBrush(QColor("#c9c9c9"))
+        p.setPen(QPen(QColor("#7a7a7a"), 1))
+        p.drawRect(QRectF(self.w / 2 - 45, 12, 90, 70))
+        p.setPen(QColor("#303030"))
+        f = QFont(MONO, 7)
+        p.setFont(f)
+        p.drawText(QRectF(self.w / 2 - 45, 12, 90, 70), Qt.AlignCenter, f"ESP32-{self.spec.chip.upper()}\n{self.spec.flash_mb} MB flash")
+        p.setPen(QColor("#f0f0f0"))
+        p.setFont(QFont(MONO, 8, QFont.Bold))
+        p.drawText(QRectF(0, self.h - 22, self.w, 18), Qt.AlignCenter, self.spec.label.split(" [")[0][:28])
+        f = QFont(MONO, 8)
+        p.setFont(f)
+        for side, x, align in ((self.left, 0, Qt.AlignLeft), (self.right, self.w, Qt.AlignRight)):
+            for i, lab in enumerate(side):
+                y = 50 + i * PIN_PITCH
+                is_gpio = lab.isdigit()
+                g = int(lab) if is_gpio else None
+                col = self.used.get(g) if g is not None else None
+                p.setPen(QPen(QColor("#111"), 1))
+                p.setBrush(col if col else (QColor("#d8b45a") if is_gpio else QColor("#8c8c8c")))
+                r = 5 if g == self.hover_gpio else 4
+                p.drawEllipse(QPointF(x, y), r, r)
+                p.setPen(QColor("#ffffff") if not (g in self.spec.reserved) else QColor("#ffd27a"))
+                text = (f"GPIO{lab}" if is_gpio else lab)
+                rect = QRectF(x + 8, y - 8, 70, 16) if align == Qt.AlignLeft else QRectF(x - 78, y - 8, 70, 16)
+                p.drawText(rect, align | Qt.AlignVCenter, text)
+
+    def hoverMoveEvent(self, e) -> None:
+        g = self.gpio_at(e.scenePos())
+        if g != self.hover_gpio:
+            self.hover_gpio = g
+            self.update()
+        if g is not None:
+            tip = f"GPIO{g}"
+            if g in self.spec.adc:
+                tip += " (ADC)"
+            if g in self.spec.reserved:
+                tip += f"\n{self.spec.reserved[g]}"
+            QToolTip.showText(e.screenPos(), tip)
+
+    def hoverLeaveEvent(self, e) -> None:
+        self.hover_gpio = None
+        self.update()
+
+
+# ------------------------------------------------------------------------------ parts
+class PartItem(QGraphicsObject):
+    moved = Signal(str, float, float)
+    selected_part = Signal(str)
+
+    def __init__(self, part: dict, view: "CircuitView"):
+        super().__init__()
+        self.part = part
+        self.view = view
+        self.spec = catalog.PARTS.get(part.get("type"))
+        self.state: dict = {}
+        self.image: QImage | None = None
+        self.running = False
+        self.pressed = False
+        self.setFlags(QGraphicsItem.ItemIsMovable | QGraphicsItem.ItemIsSelectable | QGraphicsItem.ItemSendsGeometryChanges)
+        self.setAcceptHoverEvents(True)
+        self.setPos(part.get("x", 300), part.get("y", 40))
+        self.slider: QGraphicsProxyWidget | None = None
+        self._size = self._natural_size()
+        if self.spec and self.spec.interactive == "analog":
+            s = QSlider(Qt.Horizontal)
+            s.setRange(0, 330)
+            s.setValue(int(float(part.get("value", 1.65)) * 100))
+            s.setFixedWidth(int(self._size[0] - 16))
+            s.setToolTip("drag to set the voltage")
+            s.valueChanged.connect(lambda v: self.view.analogChanged.emit(self.pid, v / 100.0))
+            self.slider = QGraphicsProxyWidget(self)
+            self.slider.setWidget(s)
+            self.slider.setPos(8, self._size[1] - 26)
+
+    @property
+    def pid(self) -> str:
+        return self.part.get("id", "?")
+
+    @property
+    def scale_factor(self) -> int:
+        return int(self.part.get("scale", 0) or (2 if self.part.get("type") in ("ssd1306", "sh1106") else 1))
+
+    def _natural_size(self) -> tuple[float, float]:
+        ty = self.part.get("type")
+        if self.spec and self.spec.display:
+            k = self.scale_factor
+            if self.image is not None:
+                return self.image.width() * k + 24, self.image.height() * k + 42
+            w = int(self.part.get("width", 128)); h = int(self.part.get("height", 64))
+            return w * k + 24, h * k + 42
+        if ty in ("lcd1602", "lcd2004"):
+            cols, rows = (20, 4) if ty == "lcd2004" else (16, 2)
+            return cols * 13 + 28, rows * 22 + 48
+        if ty == "ws2812":
+            w, h = int(self.part.get("width") or 0), int(self.part.get("height") or 0)
+            if not (w and h):
+                w, h = int(self.part.get("count", 8)), 1
+            s = 18 if w * h <= 64 else 11
+            return max(110, w * s + 20), h * s + 44
+        if self.spec and self.spec.interactive == "analog":
+            return 150, 84
+        sw, sh = self.spec.size if self.spec else (80, 50)
+        return max(96, sw + 30), max(70, sh + 30)
+
+    def terminals(self) -> list[tuple[str, str, QPointF]]:
+        """(pin name, role, scene position) of every pin, on the item's left edge."""
+        out = []
+        if not self.spec:
+            return out
+        pins = [ps for ps in self.spec.pins if ps.required or ps.name in self.part.get("pins", {}) or ps.name in ("rst", "bl", "miso", "sda", "scl")]
+        if self.part.get("type") in ("ssd1306", "sh1106"):
+            spi = "dc" in self.part.get("pins", {})
+            pins = [ps for ps in self.spec.pins if (ps.name in ("sclk", "mosi", "cs", "dc", "rst")) == spi]
+        for i, ps in enumerate(pins):
+            out.append((ps.name, ps.role, self.mapToScene(QPointF(0, 24 + i * 14))))
+        return out
+
+    def boundingRect(self) -> QRectF:
+        w, h = self._size
+        n = len(self.terminals())
+        return QRectF(-44, -4, w + 48, max(h, 24 + n * 14) + 8)
+
+    def set_state(self, st: dict | None) -> None:
+        if st != self.state:
+            self.state = st or {}
+            self.update()
+
+    def set_image(self, img: QImage | None) -> None:
+        old = (self.image.width(), self.image.height()) if self.image is not None else None
+        self.image = img
+        new = (img.width(), img.height()) if img is not None else None
+        if old != new:
+            self.prepareGeometryChange()
+            self._size = self._natural_size()
+            self.view.reroute()
+        self.update()
+
+    def paint(self, p: QPainter, opt, widget=None) -> None:
+        p.setRenderHint(QPainter.Antialiasing)
+        w, h = self._size
+        sel = self.isSelected()
+        p.setPen(QPen(QColor("#2f6db5") if sel else QColor("#6a6a6a"), 2 if sel else 1))
+        p.setBrush(QColor("#fbfbf8"))
+        p.drawRect(QRectF(0, 0, w, h))
+        p.setPen(QColor("#202020"))
+        p.setFont(QFont(MONO, 8, QFont.Bold))
+        title = f"{self.pid}"
+        p.drawText(QRectF(6, 2, w - 12, 16), Qt.AlignLeft | Qt.AlignVCenter, title)
+        p.setFont(QFont(MONO, 7))
+        p.setPen(QColor("#707070"))
+        p.drawText(QRectF(6, 2, w - 12, 16), Qt.AlignRight | Qt.AlignVCenter, self.part.get("type", ""))
+        # terminals
+        wired = self.part.get("pins", {})
+        p.setFont(QFont(MONO, 7))
+        for name, role, sp in self.terminals():
+            lp = self.mapFromScene(sp)
+            col = ROLE_COLORS.get(role, QColor("#555"))
+            p.setPen(QPen(QColor("#222"), 1))
+            p.setBrush(col if name in wired else QColor("#ffffff"))
+            p.drawRect(QRectF(lp.x() - TERM / 2, lp.y() - TERM / 2, TERM, TERM))
+            p.setPen(QColor("#333"))
+            lab = name + (f" {wired[name]}" if name in wired else "")
+            p.drawText(QRectF(lp.x() - 44, lp.y() - 7, 40, 14), Qt.AlignRight | Qt.AlignVCenter, lab)
+        body = QRectF(8, 22, w - 16, h - 30)
+        self._paint_body(p, body)
+
+    def _paint_body(self, p: QPainter, r: QRectF) -> None:
+        ty = self.part.get("type")
+        st = self.state
+        if self.spec and self.spec.display:
+            k = self.scale_factor
+            p.fillRect(r, QColor("#1b1b1b"))          # the module's bezel
+            if self.image is not None:
+                target = QRectF(r.x() + 4, r.y() + 4, self.image.width() * k, self.image.height() * k)
+                p.setRenderHint(QPainter.SmoothPixmapTransform, False)
+                p.drawImage(target, self.image)
+                if st and st.get("backlight") is False:
+                    p.fillRect(target, QColor(0, 0, 0, 170))
+            else:
+                p.fillRect(r, QColor("#101010"))
+                p.setPen(QColor("#777"))
+                p.setFont(QFont(MONO, 8))
+                p.drawText(r, Qt.AlignCenter, "display\n(start the simulation)")
+            return
+        if ty in ("lcd1602", "lcd2004"):
+            self._paint_lcd(p, r)
+            return
+        if ty == "led":
+            on, br = st.get("on", False), float(st.get("brightness", 0))
+            c = _qcolor(self.part.get("color"))
+            cx, cy = r.center().x(), r.center().y()
+            if on and br > 0:
+                glow = QColor(c); glow.setAlpha(int(60 + 120 * br))
+                p.setPen(Qt.NoPen); p.setBrush(glow); p.drawEllipse(QPointF(cx, cy), 20, 20)
+                body = QColor(c).lighter(100 + int(40 * br))
+            else:
+                body = QColor(c).darker(260)
+            p.setPen(QPen(QColor("#222"), 1)); p.setBrush(body); p.drawEllipse(QPointF(cx, cy), 12, 12)
+            return
+        if ty == "rgb_led":
+            rgb = st.get("rgb", [0, 0, 0])
+            c = QColor(int(255 * float(rgb[0])), int(255 * float(rgb[1])), int(255 * float(rgb[2])))
+            p.setPen(QPen(QColor("#222"), 1)); p.setBrush(c); p.drawEllipse(r.center(), 14, 14)
+            return
+        if ty == "ws2812":
+            leds = st.get("leds") or []
+            w, h = int(self.part.get("width") or 0), int(self.part.get("height") or 0)
+            if not (w and h):
+                w, h = int(self.part.get("count", 8)), 1
+            s = 18 if w * h <= 64 else 11
+            p.fillRect(QRectF(r.x(), r.y(), w * s + 4, h * s + 4), QColor("#1a1a1a"))
+            for i in range(w * h):
+                row, col = divmod(i, w)
+                if self.part.get("serpentine") and row % 2:
+                    col = w - 1 - col
+                c = leds[i] if i < len(leds) else [0, 0, 0]
+                p.setPen(QPen(QColor("#555"), 1)); p.setBrush(QColor(*c))
+                p.drawEllipse(QRectF(r.x() + 2 + col * s + 2, r.y() + 2 + row * s + 2, s - 4, s - 4))
+            return
+        if ty in ("button", "switch"):
+            down = st.get("pressed", False) or self.pressed
+            cx, cy = r.center().x(), r.center().y() - 2
+            p.setPen(QPen(QColor("#333"), 1)); p.setBrush(QColor("#5a5a5a")); p.drawRect(QRectF(cx - 18, cy - 14, 36, 28))
+            if ty == "button":
+                p.setBrush(QColor("#c03030") if down else QColor("#e05050"))
+                p.drawEllipse(QPointF(cx, cy + (2 if down else 0)), 10 if down else 11, 10 if down else 11)
+            else:
+                p.setBrush(QColor("#e0e0e0"))
+                p.drawRect(QRectF(cx - 16 + (16 if down else 0), cy - 10, 16, 20))
+            p.setPen(QColor("#444")); p.setFont(QFont(MONO, 7))
+            hint = ("ON" if down else "OFF") if ty == "switch" else ("pressed" if down else "click to press")
+            if self.part.get("key"):
+                hint += f" [{self.part['key']}]"
+            p.drawText(QRectF(r.x(), r.bottom() - 12, r.width(), 12), Qt.AlignCenter, hint)
+            return
+        if ty == "servo":
+            cx, cy = r.center().x(), r.bottom() - 8
+            p.setPen(QPen(QColor("#999"), 1)); p.setBrush(Qt.NoBrush)
+            p.drawArc(QRectF(cx - 30, cy - 30, 60, 60), 0, 180 * 16)
+            ang = st.get("angle")
+            p.setBrush(QColor("#2a6fb0")); p.setPen(QPen(QColor("#222"), 1)); p.drawEllipse(QPointF(cx, cy), 5, 5)
+            if ang is not None:
+                a = math.radians(180 - float(ang))
+                p.setPen(QPen(QColor("#d05a1a"), 4, Qt.SolidLine, Qt.RoundCap))
+                p.drawLine(QPointF(cx, cy), QPointF(cx + 28 * math.cos(a), cy - 28 * math.sin(a)))
+            p.setPen(QColor("#333")); p.setFont(QFont(MONO, 7))
+            p.drawText(QRectF(r.x(), r.y(), r.width(), 12), Qt.AlignRight, f"{float(ang):.0f} deg" if ang is not None else "no pulse")
+            return
+        if ty == "buzzer":
+            hz = st.get("tone_hz")
+            p.setPen(QPen(QColor("#222"), 1)); p.setBrush(QColor("#222")); p.drawEllipse(r.center(), 14, 14)
+            if hz:
+                p.setPen(QPen(QColor("#d05a1a"), 2)); p.setBrush(Qt.NoBrush)
+                for k in (18, 23):
+                    p.drawArc(QRectF(r.center().x() - k, r.center().y() - k, 2 * k, 2 * k), -40 * 16, 80 * 16)
+            p.setPen(QColor("#333")); p.setFont(QFont(MONO, 7))
+            p.drawText(QRectF(r.x(), r.bottom() - 12, r.width(), 12), Qt.AlignCenter, f"{hz:.0f} Hz" if hz else "silent")
+            return
+        if ty in ("relay", "logic_probe"):
+            lvl = st.get("level")
+            on = lvl == 1
+            p.setPen(QPen(QColor("#222"), 1)); p.setBrush(QColor("#3070c0") if ty == "relay" else QColor("#eee"))
+            p.drawRect(QRectF(r.x() + 6, r.y() + 4, r.width() - 12, r.height() - 20))
+            p.setPen(QColor("#fff") if ty == "relay" else QColor("#222")); p.setFont(QFont(MONO, 9, QFont.Bold))
+            p.drawText(QRectF(r.x() + 6, r.y() + 4, r.width() - 12, r.height() - 20), Qt.AlignCenter,
+                       ("ON" if on else "OFF") if ty == "relay" else ("1" if on else ("0" if lvl == 0 else "-")))
+            return
+        if self.spec and self.spec.interactive == "analog":
+            pin = self.part.get("pins", {}).get("sig")
+            v = self.view.analog_values.get(pin, float(self.part.get("value", 1.65)))
+            p.setPen(QColor("#333")); p.setFont(QFont(MONO, 9))
+            p.drawText(QRectF(r.x(), r.y(), r.width(), 20), Qt.AlignCenter, f"{v:.2f} V")
+            return
+
+    def _paint_lcd(self, p: QPainter, r: QRectF) -> None:
+        ty = self.part.get("type")
+        cols, rows = (20, 4) if ty == "lcd2004" else (16, 2)
+        st = self.state
+        bl = st.get("backlight", True) if st else True
+        p.fillRect(r, QColor("#7fb03a") if bl else QColor("#4b6224"))
+        if not st or not st.get("display", False):
+            return
+        lines = st.get("lines") or []
+        cg = st.get("cgram") or [0] * 64
+        cw, chh = (r.width() - 8) / cols, (r.height() - 8) / rows
+        px = min(cw / 6, chh / 9)
+        ink = QColor("#1c2a0c")
+        p.setFont(QFont(MONO, max(6, int(chh * 0.6)), QFont.Bold))
+        for ri, line in enumerate(lines[:rows]):
+            for ci, code in enumerate(line[:cols]):
+                x0, y0 = r.x() + 4 + ci * cw, r.y() + 4 + ri * chh
+                p.fillRect(QRectF(x0 + 0.5, y0 + 0.5, cw - 1, chh - 1), QColor(0, 0, 0, 18))
+                if code < 8:      # custom glyph from CGRAM
+                    for yy in range(8):
+                        bits = cg[(code & 7) * 8 + yy]
+                        for xx in range(5):
+                            if bits & (0x10 >> xx):
+                                p.fillRect(QRectF(x0 + 1 + xx * px, y0 + 1 + yy * px, px - 0.4, px - 0.4), ink)
+                elif code != 32:
+                    p.setPen(ink)
+                    ch = chr(code) if 32 <= code < 127 else ("°" if code == 0xdf else "?")
+                    p.drawText(QRectF(x0, y0, cw, chh), Qt.AlignCenter, ch)
+        if st.get("cursor") or st.get("blink"):
+            a = st.get("addr", 0)
+            for ri in range(rows):
+                base = [0, 0x40, cols, 0x40 + cols][ri]
+                if base <= a < base + cols:
+                    x0, y0 = r.x() + 4 + (a - base) * cw, r.y() + 4 + ri * chh
+                    p.fillRect(QRectF(x0 + 1, y0 + chh - 3, cw - 2, 2), ink)
+
+    # ---- interaction
+    def term_at(self, scene_pos: QPointF) -> tuple[str, str] | None:
+        for name, role, sp in self.terminals():
+            if abs(sp.x() - scene_pos.x()) <= 7 and abs(sp.y() - scene_pos.y()) <= 7:
+                return name, role
+        return None
+
+    def mousePressEvent(self, e) -> None:
+        if e.button() == Qt.LeftButton:
+            t = self.term_at(e.scenePos())
+            if t:
+                self.view.begin_wire(self, t[0], e.scenePos())
+                e.accept()
+                return
+            ty = self.part.get("type")
+            if self.running and ty in ("button", "switch") and self._body_hit(e.pos()):
+                if ty == "button":
+                    self.pressed = True
+                    self.view.buttonChanged.emit(self.pid, True)
+                else:
+                    self.view.switchToggled.emit(self.pid)
+                self.update()
+                e.accept()
+                return
+            if self.running and self.spec and self.spec.display and self._body_hit(e.pos()) and self.image is not None:
+                x, y = self._display_xy(e.pos())
+                self.view.touched.emit(self.pid, x, y, True)
+        super().mousePressEvent(e)
+        self.selected_part.emit(self.pid)
+
+    def mouseReleaseEvent(self, e) -> None:
+        if self.pressed:
+            self.pressed = False
+            self.view.buttonChanged.emit(self.pid, False)
+            self.update()
+            e.accept()
+            return
+        if self.running and self.spec and self.spec.display and self.image is not None and self._body_hit(e.pos()):
+            x, y = self._display_xy(e.pos())
+            self.view.touched.emit(self.pid, x, y, False)
+        super().mouseReleaseEvent(e)
+        if self.pos() != QPointF(self.part.get("x", 0), self.part.get("y", 0)):
+            self.moved.emit(self.pid, self.pos().x(), self.pos().y())
+
+    def _body_hit(self, pos: QPointF) -> bool:
+        w, h = self._size
+        return QRectF(8, 22, w - 16, h - 30).contains(pos)
+
+    def _display_xy(self, pos: QPointF) -> tuple[int, int]:
+        k = self.scale_factor
+        return int((pos.x() - 12) / k), int((pos.y() - 26) / k)
+
+    def itemChange(self, change, value):
+        if change == QGraphicsItem.ItemPositionHasChanged:
+            self.view.reroute()
+        return super().itemChange(change, value)
+
+    def contextMenuEvent(self, e) -> None:
+        t = self.term_at(e.scenePos())
+        m = QMenu()
+        if t and t[0] in self.part.get("pins", {}):
+            a = m.addAction(f"Disconnect {t[0]}")
+            a.triggered.connect(lambda: self.view.wireRequested.emit(self.pid, t[0], -1))
+            m.addSeparator()
+        m.addAction("Properties").triggered.connect(lambda: self.selected_part.emit(self.pid))
+        m.addAction("Duplicate").triggered.connect(lambda: self.view.duplicateRequested.emit(self.pid))
+        m.addAction("Delete").triggered.connect(lambda: self.view.deleteRequested.emit(self.pid))
+        m.exec(e.screenPos())
+
+
+class CircuitView(QGraphicsView):
+    partSelected = Signal(str)
+    partMoved = Signal(str, float, float)
+    wireRequested = Signal(str, str, int)        # part, pin name, gpio (-1 = disconnect)
+    addRequested = Signal(str, float, float)
+    deleteRequested = Signal(str)
+    duplicateRequested = Signal(str)
+    buttonChanged = Signal(str, bool)
+    switchToggled = Signal(str)
+    analogChanged = Signal(str, float)
+    touched = Signal(str, int, int, bool)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setScene(QGraphicsScene(self))
+        self.scene().setBackgroundBrush(QColor("#ecece6"))
+        self.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+        self.setDragMode(QGraphicsView.RubberBandDrag)
+        self.setAcceptDrops(True)
+        self.setTransformationAnchor(QGraphicsView.AnchorUnderMouse)
+        self.board: BoardItem | None = None
+        self.items_by_id: dict[str, PartItem] = {}
+        self.wires: list[QGraphicsPathItem] = []
+        self.analog_values: dict[int, float] = {}
+        self.running = False
+        self._wire_from: tuple[PartItem, str] | None = None
+        self._rubber: QGraphicsPathItem | None = None
+        self._display_versions: dict[str, int] = {}
+        self._zoom = 1.0
+        self.key_buttons: dict[str, str] = {}
+
+    # ---- model
+    def load(self, project) -> None:
+        sel = [i.pid for i in self.items_by_id.values() if i.isSelected()]
+        images = {pid: it.image for pid, it in self.items_by_id.items()}
+        states = {pid: it.state for pid, it in self.items_by_id.items()}
+        self.scene().clear()
+        self.items_by_id.clear()
+        self.wires.clear()
+        self._rubber = None
+        self.board = BoardItem(project.board)
+        self.board.setPos(20, 20)
+        self.scene().addItem(self.board)
+        self.key_buttons = {}
+        for part in project.parts:
+            it = PartItem(part, self)
+            it.moved.connect(self.partMoved)
+            it.selected_part.connect(self.partSelected)
+            it.running = self.running
+            self.scene().addItem(it)
+            self.items_by_id[part["id"]] = it
+            if part["id"] in images and images[part["id"]] is not None:
+                it.set_image(images[part["id"]])
+            if part["id"] in states:
+                it.state = states[part["id"]]
+            if part["id"] in sel:
+                it.setSelected(True)
+            if part.get("key"):
+                self.key_buttons[str(part["key"]).lower()] = part["id"]
+        self.reroute()
+        r = self.scene().itemsBoundingRect().adjusted(-200, -200, 600, 400)
+        self.setSceneRect(r)
+
+    def reroute(self) -> None:
+        """Orthogonal wires in separate lanes: right-header pins run out to the right; left-header
+        pins run up and over the board, so no wire crosses the board itself."""
+        if not self.board:
+            return
+        for w in self.wires:
+            self.scene().removeItem(w)
+        self.wires.clear()
+        self.board.used = {}
+        b = self.board
+        top = b.mapToScene(QPointF(0, 0)).y()
+        left_x = b.mapToScene(QPointF(0, 0)).x()
+        right_x = b.mapToScene(QPointF(b.w, 0)).x()
+        lane_r = lane_l = 0
+        conns = []
+        for it in self.items_by_id.values():
+            wired = it.part.get("pins", {})
+            for name, role, sp in it.terminals():
+                g = wired.get(name)
+                if g is None:
+                    continue
+                col = ROLE_COLORS.get(role, QColor("#555"))
+                b.used[g] = col
+                bp = b.pin_pos(g)
+                if bp is not None:
+                    conns.append((bp, sp, col, f"{it.pid}.{name} -> GPIO{g}", g))
+        # lanes ordered by pin height keep the verticals from crossing each other; left-header
+        # wires come down in the lanes after the right-header ones, in the gap next to the board
+        n_right = sum(1 for c in conns if c[0].x() > (left_x + right_x) / 2)
+        pitch = 5 if len(conns) <= 18 else 4
+        for bp, sp, col, tip, g in sorted(conns, key=lambda c: (c[0].x(), c[0].y())):
+            path = QPainterPath(bp)
+            if bp.x() > (left_x + right_x) / 2:
+                x_lane = right_x + 14 + lane_r * pitch
+                lane_r += 1
+                if sp.x() < x_lane + 6:          # a part left of the lane: come back in from its left side
+                    path.lineTo(x_lane, bp.y())
+                    path.lineTo(x_lane, sp.y())
+                else:
+                    path.lineTo(x_lane, bp.y())
+                    path.lineTo(x_lane, sp.y())
+                path.lineTo(sp)
+            else:
+                x_out = left_x - 14 - lane_l * pitch
+                y_top = top - 14 - lane_l * pitch
+                x_in = right_x + 14 + (n_right + lane_l) * pitch
+                lane_l += 1
+                path.lineTo(x_out, bp.y())
+                path.lineTo(x_out, y_top)
+                path.lineTo(x_in, y_top)
+                path.lineTo(x_in, sp.y())
+                path.lineTo(sp)
+            w = QGraphicsPathItem(path)
+            w.setPen(QPen(col, 1.5))
+            w.setZValue(-0.5)
+            w.setToolTip(tip)
+            self.scene().addItem(w)
+            self.wires.append(w)
+        b.update()
+
+    def set_running(self, running: bool) -> None:
+        self.running = running
+        for it in self.items_by_id.values():
+            it.running = running
+            it.update()
+
+    def update_live(self, session) -> None:
+        """Called by a timer while a simulation runs."""
+        if not session:
+            return
+        parts = session.parts
+        for pid, it in self.items_by_id.items():
+            it.set_state(parts.get(pid))
+            if it.spec and it.spec.display:
+                idx = session.display_index(pid)
+                if idx is None:
+                    continue
+                d = session.displays.get(idx)
+                if not d:
+                    continue
+                w, h, raw, ver = d
+                if self._display_versions.get(pid) == ver:
+                    continue
+                self._display_versions[pid] = ver
+                img = QImage(raw, w, h, w * 2, QImage.Format_RGB16).copy()
+                it.set_image(img)
+        self.analog_values = dict(session.analog_in)
+
+    def clear_live(self) -> None:
+        self._display_versions.clear()
+        for it in self.items_by_id.values():
+            it.state = {}
+            it.update()
+
+    def select(self, pid: str | None) -> None:
+        for k, it in self.items_by_id.items():
+            it.setSelected(k == pid)
+
+    # ---- wiring by drag
+    def begin_wire(self, item: PartItem, pin: str, pos: QPointF) -> None:
+        self._wire_from = (item, pin)
+        self._rubber = QGraphicsPathItem()
+        self._rubber.setPen(QPen(QColor("#2f6db5"), 1.5, Qt.DashLine))
+        self.scene().addItem(self._rubber)
+
+    def mouseMoveEvent(self, e) -> None:
+        if self._wire_from and self._rubber:
+            item, pin = self._wire_from
+            start = next((sp for n, r, sp in item.terminals() if n == pin), None)
+            if start is not None:
+                path = QPainterPath(start)
+                path.lineTo(self.mapToScene(e.position().toPoint()))
+                self._rubber.setPath(path)
+            g = self.board.gpio_at(self.mapToScene(e.position().toPoint())) if self.board else None
+            if self.board and g != self.board.hover_gpio:
+                self.board.hover_gpio = g
+                self.board.update()
+            return
+        super().mouseMoveEvent(e)
+
+    def mouseReleaseEvent(self, e) -> None:
+        if self._wire_from:
+            item, pin = self._wire_from
+            g = self.board.gpio_at(self.mapToScene(e.position().toPoint())) if self.board else None
+            if self._rubber:
+                self.scene().removeItem(self._rubber)
+            self._rubber = None
+            self._wire_from = None
+            if g is not None:
+                self.wireRequested.emit(item.pid, pin, g)
+            return
+        super().mouseReleaseEvent(e)
+
+    # ---- palette drops, zoom, keys
+    def dragEnterEvent(self, e) -> None:
+        if e.mimeData().hasFormat(MIME_PART):
+            e.acceptProposedAction()
+
+    def dragMoveEvent(self, e) -> None:
+        if e.mimeData().hasFormat(MIME_PART):
+            e.acceptProposedAction()
+
+    def dropEvent(self, e) -> None:
+        if e.mimeData().hasFormat(MIME_PART):
+            t = bytes(e.mimeData().data(MIME_PART)).decode()
+            p = self.mapToScene(e.position().toPoint())
+            self.addRequested.emit(t, p.x(), p.y())
+            e.acceptProposedAction()
+
+    def wheelEvent(self, e) -> None:
+        if e.modifiers() & Qt.ControlModifier:
+            self.zoom(1.15 if e.angleDelta().y() > 0 else 1 / 1.15)
+        else:
+            super().wheelEvent(e)
+
+    def zoom(self, k: float) -> None:
+        self._zoom = max(0.25, min(5.0, self._zoom * k))
+        self.setTransform(QTransform.fromScale(self._zoom, self._zoom))
+
+    def zoom_reset(self) -> None:
+        self._zoom = 1.0
+        self.setTransform(QTransform())
+
+    def fit(self) -> None:
+        r = self.scene().itemsBoundingRect().adjusted(-20, -20, 20, 20)
+        self.fitInView(r, Qt.KeepAspectRatio)
+        self._zoom = self.transform().m11()
+
+    def keyPressEvent(self, e) -> None:
+        if e.key() in (Qt.Key_Delete, Qt.Key_Backspace):
+            for it in list(self.items_by_id.values()):
+                if it.isSelected():
+                    self.deleteRequested.emit(it.pid)
+            return
+        if self.running and not e.isAutoRepeat():
+            pid = self.key_buttons.get(e.text().lower())
+            if pid:
+                self.buttonChanged.emit(pid, True)
+                return
+        super().keyPressEvent(e)
+
+    def keyReleaseEvent(self, e) -> None:
+        if self.running and not e.isAutoRepeat():
+            pid = self.key_buttons.get(e.text().lower())
+            if pid:
+                self.buttonChanged.emit(pid, False)
+                return
+        super().keyReleaseEvent(e)

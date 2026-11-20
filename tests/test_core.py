@@ -1,0 +1,117 @@
+"""Fast tests of the core: no engine, no compiler."""
+import json
+
+import pytest
+
+from espsim import catalog
+from espsim.analyzer import SignalStore, decode_i2c, decode_spi, decode_uart
+from espsim.project import FILE_NAME, Project
+
+
+@pytest.fixture
+def proj(tmp_path):
+    return Project.create(tmp_path / "p", template="empty")
+
+
+def test_create_writes_project_and_sketch(proj):
+    assert (proj.root / FILE_NAME).exists()
+    assert proj.sketch_main().exists()
+    data = json.loads((proj.root / FILE_NAME).read_text())
+    assert data["board"] == "esp32s3-devkitc-1" and data["parts"] == []
+
+
+def test_auto_pins_are_free_and_valid(proj):
+    for t in ("ssd1306", "lcd1602", "ili9341", "st7789", "led", "button", "potentiometer", "ws2812", "servo"):
+        proj.add_part(t)
+    errors = [i for i in proj.validate() if i.level == "error"]
+    assert errors == [], errors
+    tft = next(p for p in proj.parts if p["type"] == "ili9341")
+    assert tft["pins"]["sclk"] == 12 and tft["pins"]["mosi"] == 11
+    pot = next(p for p in proj.parts if p["type"] == "potentiometer")
+    assert pot["pins"]["sig"] in proj.board.adc
+    assert next(p for p in proj.parts if p["type"] == "ssd1306")["id"] == "oled1"
+
+
+def test_validation_catches_conflicts(proj):
+    proj.add_part("led", {"a": 5}, "a")
+    proj.add_part("led", {"a": 5}, "b")
+    proj.add_part("potentiometer", {"sig": 40}, "pot")
+    proj.add_part("ssd1306", {"sda": 8, "scl": 9}, "o1")
+    proj.add_part("ssd1306", {"sda": 8, "scl": 9}, "o2")
+    msgs = " | ".join(str(i) for i in proj.validate())
+    assert "GPIO5 is wired to a.a, b.a" in msgs
+    assert "not an ADC input" in msgs
+    assert "I2C address 0x3c already used" in msgs
+
+
+def test_parts_never_overlap(proj):
+    for _ in range(8):
+        proj.add_part("led")
+    rects = [(p["x"], p["y"], *Project.footprint(p)) for p in proj.parts]
+    for i, a in enumerate(rects):
+        for b in rects[i + 1:]:
+            assert a[0] + a[2] <= b[0] or b[0] + b[2] <= a[0] or a[1] + a[3] <= b[1] or b[1] + b[3] <= a[1]
+
+
+def test_engine_circuit_drops_layout_and_types_numbers(proj):
+    proj.add_part("ili9341", props={"rotation": "90"}, x=10, y=20)
+    c = proj.engine_circuit()["parts"][0]
+    assert "x" not in c and c["rotation"] == 90
+
+
+def test_catalog_is_consistent():
+    d = catalog.describe_catalog()
+    assert set(d["parts"]) == set(catalog.PARTS)
+    for b in catalog.BOARDS.values():
+        assert set(b.adc) <= set(b.gpios) or b.chip != "s3"
+
+
+def _uart_edges(text: str, baud: int, pin: int, t0: float = 0.001):
+    bit = 1 / baud
+    edges, t, level = [], t0, 1
+    for ch in text.encode():
+        bits = [0] + [(ch >> i) & 1 for i in range(8)] + [1]
+        for b in bits:
+            if b != level:
+                edges.append((t, pin, b)); level = b
+            t += bit
+    return edges
+
+
+def test_uart_decoder():
+    st = SignalStore()
+    st.add_edges(_uart_edges("Hi!", 9600, 17))
+    st.advance(0.01)
+    assert "".join(f.text for f in decode_uart(st, 17, 9600)) == "Hi!"
+
+
+def test_i2c_and_spi_decoders():
+    st = SignalStore()
+    sda, scl, t, e = 1, 2, 0.0, []
+    def put(pin, v):
+        nonlocal t
+        t += 1e-6; e.append((t, pin, v))
+    put(sda, 1); put(scl, 1); put(sda, 0)                     # START
+    for byte in (0x3C << 1, 0xAF):
+        for i in range(8):
+            put(scl, 0); put(sda, (byte >> (7 - i)) & 1); put(scl, 1)
+        put(scl, 0); put(sda, 0); put(scl, 1)                 # ACK
+    put(scl, 0); put(sda, 0); put(scl, 1); put(sda, 1)        # STOP
+    st.add_edges(e)
+    texts = [f.text for f in decode_i2c(st, sda, scl)]
+    assert texts[:3] == ["S", "addr 0x3c W", "ACK"] and "0xaf" in texts and texts[-1] == "P"
+    st2 = SignalStore()
+    e, t = [], 0.0
+    for i in range(8):
+        t += 1e-6; e.append((t, 11, (0xA5 >> (7 - i)) & 1)); t += 1e-6; e.append((t, 12, 1)); t += 1e-6; e.append((t, 12, 0))
+    st2.add_edges([(0.0, 10, 0)] + e)
+    assert [f.text for f in decode_spi(st2, 12, 11, 10)] == ["0xa5"]
+
+
+def test_measure_and_vcd(tmp_path):
+    st = SignalStore()
+    st.add_edges([(i * 0.0005, 4, 1 - (i % 2)) for i in range(40)])   # 1 kHz, 50 %
+    m = st.measure(4)
+    assert abs(m["freq_hz"] - 1000) < 1 and abs(m["duty"] - 0.5) < 0.05
+    out = st.to_vcd(tmp_path / "c.vcd", {4: "pwm"})
+    assert "$var wire 1" in out.read_text() and "pwm" in out.read_text()

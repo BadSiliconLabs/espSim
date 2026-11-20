@@ -8,6 +8,7 @@ onto its own thread.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -106,6 +107,7 @@ class SimSession:
         self.inputs: dict[int, int] = {}          # pin -> level the host drives
         self.analog_in: dict[int, float] = {}
         self._recorders: list = []
+        self._ws_stack = contextlib.ExitStack()
 
     # ------------------------------------------------------------------ lifecycle
     def command_line(self) -> list[str]:
@@ -154,7 +156,8 @@ class SimSession:
             if self.proc.poll() is not None:
                 raise RuntimeError("engine exited at start:\n" + "\n".join(list(self.engine_log)[-20:]))
             try:
-                self.ws = ws_connect(f"ws://127.0.0.1:{self.port}/", max_size=None, open_timeout=2, compression=None)
+                self.ws = self._ws_stack.enter_context(
+                    ws_connect(f"ws://127.0.0.1:{self.port}/", max_size=None, open_timeout=2, compression=None))
                 break
             except OSError as e:
                 last_err = e
@@ -175,8 +178,7 @@ class SimSession:
         for r in list(self._recorders):
             r.stop()
         try:
-            if self.ws:
-                self.ws.close()
+            self._ws_stack.close()
         except Exception:
             pass
         if self.proc and self.proc.poll() is None:

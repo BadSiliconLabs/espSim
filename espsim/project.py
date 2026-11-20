@@ -38,7 +38,7 @@ SCHEMA_VERSION = 1
 
 DEFAULT_SIM = {"wifi": [], "hostfwd": [], "console": "both", "flash_mb": None, "psram_mb": None, "extra_args": []}
 ID_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_\-]{0,31}$")
-LAYOUT_KEYS = {"x", "y"}
+LAYOUT_KEYS = {"x", "y", "scale"}
 
 
 @dataclass
@@ -152,7 +152,9 @@ class Project:
         raise KeyError(f"no part '{pid}'")
 
     def new_part_id(self, type_: str) -> str:
-        base = {"potentiometer": "pot", "ws2812": "pixels", "rgb_led": "rgb"}.get(type_, type_)
+        base = {"potentiometer": "pot", "ws2812": "pixels", "rgb_led": "rgb", "ssd1306": "oled", "sh1106": "oled",
+                "ili9341": "tft", "st7789": "tft", "st7735": "tft", "lcd1602": "lcd", "lcd2004": "lcd", "button": "btn",
+                "logic_probe": "probe"}.get(type_, type_)
         used = {p.get("id") for p in self.parts}
         n = 1
         while f"{base}{n}" in used:
@@ -160,9 +162,65 @@ class Project:
         return f"{base}{n}"
 
     # ------------------------------------------------------------------ edits
+    SHARED_BUS = ("sda", "scl", "sclk", "mosi", "miso")
+
+    def used_gpios(self, exclude: str | None = None) -> set[int]:
+        """GPIOs owned by a part (shared bus lines excluded: several parts may sit on one bus)."""
+        used = set()
+        for p in self.parts:
+            if p.get("id") == exclude:
+                continue
+            for name, g in p.get("pins", {}).items():
+                if isinstance(g, int) and name not in self.SHARED_BUS:
+                    used.add(g)
+        return used
+
+    def suggest_pins(self, type_: str) -> dict:
+        """Free, sensible GPIOs for a new part: the board's I2C/SPI defaults for bus lines, ADC pins for
+        analog inputs, then free non-reserved GPIOs."""
+        spec = catalog.part_spec(type_)
+        b = self.board
+        used = self.used_gpios()
+        bus_used = {g for p in self.parts for n, g in p.get("pins", {}).items() if n in self.SHARED_BUS}
+        out: dict[str, int] = {}
+
+        def take(pool) -> int | None:
+            for g in pool:
+                if g not in used and g not in bus_used and g not in out.values():
+                    used.add(g)
+                    return g
+            return None
+        free = [g for g in b.gpios if g not in b.reserved] + [g for g in b.gpios if g in b.reserved and g not in (19, 20, 43, 44)]
+        has_i2c = any(ps.name == "sda" for ps in spec.pins)
+        for ps in spec.pins:
+            spi_display = spec.display and any(x.name == "dc" and x.required for x in spec.pins)
+            want = ps.required or (ps.name == "rst" and spi_display) or (has_i2c and ps.name in ("sda", "scl"))
+            if not want:
+                continue
+            if ps.name == "sda":
+                out["sda"] = b.i2c_default[0]
+            elif ps.name == "scl":
+                out["scl"] = b.i2c_default[1]
+            elif ps.name in ("sclk", "mosi", "miso") and ps.name in b.spi_default:
+                out[ps.name] = b.spi_default[ps.name]
+            elif ps.name == "cs" and b.spi_default.get("cs") not in used:
+                out["cs"] = b.spi_default["cs"]
+                used.add(out["cs"])
+            elif ps.role == "analog":
+                g = take(b.adc)
+                if g is not None:
+                    out[ps.name] = g
+            else:
+                g = take(free)
+                if g is not None:
+                    out[ps.name] = g
+        return out
+
     def add_part(self, type_: str, pins: dict | None = None, pid: str | None = None, props: dict | None = None,
                  x: int | None = None, y: int | None = None) -> dict:
         spec = catalog.part_spec(type_)
+        if pins is None:
+            pins = self.suggest_pins(type_)
         pid = pid or self.new_part_id(type_)
         if any(p.get("id") == pid for p in self.parts):
             raise ValueError(f"part id '{pid}' already used")
@@ -173,11 +231,36 @@ class Project:
         for k, v in (props or {}).items():
             part[k] = v
         if x is None or y is None:
-            n = len(self.parts)
-            x, y = 380 + (n % 3) * 230, 30 + (n // 3) * 190
+            x, y = self.free_spot(part)
         part["x"], part["y"] = int(x), int(y)
         self.parts.append(part)
         return part
+
+    @staticmethod
+    def footprint(part: dict) -> tuple[int, int]:
+        """Approximate size of a part on the canvas (with its pin labels), for placement."""
+        spec = catalog.PARTS.get(part.get("type"))
+        if spec and spec.display:
+            k = int(part.get("scale", 0) or (2 if part.get("type") in ("ssd1306", "sh1106") else 1))
+            w, h = int(part.get("width", 128)) * k, int(part.get("height", 64)) * k
+            return max(w, h) + 70, max(w, h) + 50     # rotation may swap the axes
+        if part.get("type") in ("lcd1602", "lcd2004"):
+            return 300, 160 if part.get("type") == "lcd2004" else 110
+        if part.get("type") == "ws2812":
+            n = int(part.get("width") or 0) or int(part.get("count", 8))
+            return max(160, n * 18 + 70), 70 + 18 * max(1, int(part.get("height") or 1))
+        w, h = spec.size if spec else (80, 50)
+        return max(140, w + 80), max(100, h + 50)
+
+    def free_spot(self, new: dict) -> tuple[int, int]:
+        """The first free place right of the board, scanning rows, so parts never overlap."""
+        w, h = self.footprint(new)
+        rects = [(p.get("x", 0), p.get("y", 0), *self.footprint(p)) for p in self.parts if p is not new]
+        for y in range(30, 3000, 30):
+            for x in range(330, 1500, 30):
+                if all(x + w <= rx or rx + rw <= x or y + h <= ry or ry + rh <= y for rx, ry, rw, rh in rects):
+                    return x + 44, y      # the pin labels sit left of the part's frame
+        return 330, 30 + 200 * len(self.parts)
 
     def update_part(self, pid: str, pins: dict | None = None, props: dict | None = None,
                     x: int | None = None, y: int | None = None, new_id: str | None = None) -> dict:

@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "espsim": {
+      "type": "stdio",
+      "command": "./espsim-mcp.sh",
+      "args": []
+    }
+  }
+}

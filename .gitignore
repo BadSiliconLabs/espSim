@@ -10,3 +10,6 @@ engine/esp32sim/target/
 build/
 *.egg-info/
 .espsim/
+tools/arduino-cli.yaml
+recordings/
+captures/
