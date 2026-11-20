@@ -381,6 +381,14 @@ def decode_signal(protocol: str, pins: dict[str, int], t0: float = 0.0, t1: floa
 
 
 @mcp.tool()
+def bus_log(t0: float = 0.0, t1: float | None = None, device: str | None = None, bus: str | None = None, limit: int = 200) -> str:
+    """Hardware I2C and SPI transactions between the firmware and the parts, one decoded line each
+    (I2C register reads/writes, TFT commands like CASET/RAMWR, touch controller exchanges), plus a count per device.
+    Filter by device (part id) or bus ("i2c", "spi") and emulated time window."""
+    return _j(B.call("bus_log", t0=t0, t1=t1, device=device, bus=bus, limit=limit))
+
+
+@mcp.tool()
 def export_vcd(path: str | None = None) -> str:
     """Write the captured GPIO edges to a VCD file (GTKWave, PulseView)."""
     return _j(B.call("export_vcd", path=path))

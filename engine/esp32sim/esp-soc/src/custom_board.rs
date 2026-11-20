@@ -29,10 +29,62 @@ use crate::devices::{Bme280, DcsPanel, Dht, Ds18b20, Ft5x06, Ft5x06Points, HcSr0
 use crate::json::{parse_json, Json};
 use esp_periph::i2c::I2cDevice;
 use std::fmt::Write as _;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// Most edges kept between two host pushes; the rest are counted as dropped.
 const EDGE_CAP: usize = 200_000;
+/// Bus transactions kept between two pushes, and the bytes kept of each.
+const BUS_CAP: usize = 20_000;
+const BUS_DATA: usize = 32;
+
+/// One transaction of a hardware I2C or SPI controller with a part.
+#[derive(Clone, Debug)]
+pub struct BusEvent {
+    pub cycle: u64,
+    pub bus: &'static str,
+    pub dev: String,
+    /// I2C address, or the SPI chip-select GPIO (-1 when unknown)
+    pub addr: i32,
+    /// 'w' I2C write, 'r' I2C read, 'c' SPI command bytes (D/C low), 'd' SPI data, 'x' SPI full duplex
+    pub dir: char,
+    pub data: Vec<u8>,
+    pub rx: Vec<u8>,
+    pub len: usize,
+}
+type BusLog = Arc<Mutex<(Vec<BusEvent>, u64)>>;
+
+fn log_bus(log: &BusLog, e: BusEvent) {
+    let mut l = log.lock().unwrap();
+    if l.0.len() < BUS_CAP { l.0.push(e) } else { l.1 += 1 }
+}
+
+/// Records the transactions of an I2C device it wraps: START with the address the device
+/// acknowledged, the bytes either way, STOP or a repeated START ends it.
+struct Tap { inner: Box<dyn I2cDevice>, id: String, log: BusLog, clock: Arc<AtomicU64>, cur: Option<BusEvent> }
+impl Tap {
+    fn flush(&mut self) { if let Some(e) = self.cur.take() { log_bus(&self.log, e); } }
+    fn note(&mut self, b: u8) {
+        if let Some(e) = &mut self.cur { e.len += 1; if e.data.len() < BUS_DATA { e.data.push(b); } }
+    }
+}
+impl I2cDevice for Tap {
+    fn address(&self, configured: u8) -> u8 { self.inner.address(configured) }
+    fn start_address(&mut self, configured: u8, address: u8, read: bool) -> bool {
+        self.flush();
+        let ack = self.inner.start_address(configured, address, read);
+        if ack {
+            self.cur = Some(BusEvent { cycle: self.clock.load(Ordering::Relaxed), bus: "i2c", dev: self.id.clone(), addr: address as i32,
+                                       dir: if read { 'r' } else { 'w' }, data: Vec::new(), rx: Vec::new(), len: 0 });
+        }
+        ack
+    }
+    fn pins(&self) -> Option<(u8, u8)> { self.inner.pins() }
+    fn start(&mut self, read: bool) -> bool { self.inner.start(read) }
+    fn write(&mut self, b: u8) -> bool { let r = self.inner.write(b); self.note(b); r }
+    fn read(&mut self) -> u8 { let v = self.inner.read(); self.note(v); v }
+    fn stop(&mut self) { self.inner.stop(); self.flush(); }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Active { High, Low }
@@ -80,6 +132,9 @@ pub struct CustomBoard {
     /// input edges the parts scheduled, in cycle order, and the bus time they were last advanced to
     pending: Vec<BoardEdge>,
     now: u64,
+    /// hardware bus transactions for the analyzer, and the bus time the I2C taps read
+    bus_log: BusLog,
+    clock: Arc<AtomicU64>,
 }
 
 fn pin_of(p: &Json, k: &str) -> Option<u8> { p.get("pins").and_then(|m| m.get(k)).and_then(Json::as_i64).and_then(|v| u8::try_from(v).ok()) }
@@ -102,7 +157,8 @@ impl CustomBoard {
         let root = parse_json(text).map_err(|e| format!("circuit JSON: {e:?}"))?;
         let mut b = CustomBoard { parts: Vec::new(), out: 0, oe: 0, inputs: 0, inputs_known: 0, edges: Vec::new(), edges_dropped: 0,
                                   probe_mask: u64::MAX, gpio_events: 0, spi_bytes: 0, errors: Vec::new(),
-                                  cpu: root.get("cpu_hz").and_then(Json::as_f64).unwrap_or(240e6) / 1e6, pending: Vec::new(), now: 0 };
+                                  cpu: root.get("cpu_hz").and_then(Json::as_f64).unwrap_or(240e6) / 1e6, pending: Vec::new(), now: 0,
+                                  bus_log: Default::default(), clock: Default::default() };
         for p in root.get("parts").and_then(Json::as_arr).unwrap_or(&[]) {
             let id = p.str_or("id", "?").to_string();
             let ty = p.str_or("type", "");
@@ -350,6 +406,7 @@ impl BoardModel for CustomBoard {
         }
         self.out = output;
         self.now = self.now.max(cycle);
+        self.clock.store(self.now, Ordering::Relaxed);
         // pulse-timed sensors watch how the MCU drives their line
         let cpu = self.cpu;
         let mut sched: Vec<(u8, Vec<(u64, bool)>)> = Vec::new();
@@ -367,7 +424,7 @@ impl BoardModel for CustomBoard {
     }
 
     fn next_deadline(&self) -> Option<VirtualCycle> { self.pending.first().map(|e| e.cycle) }
-    fn advance_to(&mut self, cycle: VirtualCycle) { self.now = self.now.max(cycle); }
+    fn advance_to(&mut self, cycle: VirtualCycle) { self.now = self.now.max(cycle); self.clock.store(self.now, Ordering::Relaxed); }
     fn take_edges(&mut self) -> Vec<BoardEdge> {
         let n = self.pending.partition_point(|e| e.cycle <= self.now);
         let due: Vec<BoardEdge> = self.pending.drain(..n).collect();
@@ -419,61 +476,56 @@ impl BoardModel for CustomBoard {
         };
         let mut hit = false;
         let mut rx = None;
+        let mut who: Option<(String, i32, char)> = None;
         for p in &mut self.parts {
             match &mut p.kind {
-                Kind::Xpt { dev, cs, .. } if (pins.cs >> *cs) & 1 != 0 => { rx = Some(dev.transfer(tx, rx_len)); }
+                Kind::Xpt { dev, cs, .. } if (pins.cs >> *cs) & 1 != 0 => {
+                    rx = Some(dev.transfer(tx, rx_len));
+                    who = Some((p.id.clone(), *cs as i32, 'x'));
+                }
                 Kind::Tft { panel, spi, .. } if selected(spi) => {
                     hit = true;
                     if let Some(dc) = spi.dc { panel.dc = (out >> dc) & 1 != 0; }
                     for &b in tx { panel.byte(b); }
+                    who = Some((p.id.clone(), spi.cs.map_or(-1, i32::from), if panel.dc { 'd' } else { 'c' }));
                 }
                 Kind::Oled { state, spi: Some((s, _)), .. } if selected(s) => {
                     hit = true;
                     let dc = s.dc.is_some_and(|d| (out >> d) & 1 != 0);
                     let mut o = state.lock().unwrap();
                     for &b in tx { if dc { o.data(b) } else { o.command(b) } }
+                    who = Some((p.id.clone(), s.cs.map_or(-1, i32::from), if dc { 'd' } else { 'c' }));
                 }
                 _ => {}
             }
+        }
+        let (dev, cs, dir) = who.unwrap_or_else(|| {
+            let cs = if pins.cs == 0 { -1 } else { pins.cs.trailing_zeros() as i32 };
+            (String::new(), cs, 'x')
+        });
+        if !tx.is_empty() || rx_len > 0 {
+            log_bus(&self.bus_log, BusEvent { cycle: self.now, bus: "spi", dev, addr: cs, dir, data: tx[..tx.len().min(BUS_DATA)].to_vec(),
+                                             rx: rx.as_ref().map(|r: &Vec<u8>| r[..r.len().min(BUS_DATA)].to_vec()).unwrap_or_default(), len: tx.len().max(rx_len) });
         }
         if hit { self.spi_bytes += tx.len() as u64; }
         match rx { Some(mut r) => { r.resize(rx_len, 0); r } None => vec![0xff; rx_len] }
     }
 
     fn i2c_devices(&mut self) -> Vec<(u8, u8, Box<dyn I2cDevice>)> {
-        let mut v: Vec<(u8, u8, Box<dyn I2cDevice>)> = Vec::new();
-        for p in &self.parts {
-            match &p.kind {
-                // with pins, attach to both controllers: the one the firmware routes to those pins answers
-                Kind::Oled { state, i2c: Some((addr, pins)), .. } => {
-                    let buses: &[u8] = if pins.is_some() { &[0, 1] } else { &[0] };
-                    for &bus in buses { v.push((bus, *addr, Box::new(OledI2c::new(state.clone(), *pins)))); }
-                }
-                Kind::Bme { state, addr, pins } => {
-                    let buses: &[u8] = if pins.is_some() { &[0, 1] } else { &[0] };
-                    for &bus in buses { v.push((bus, *addr, Box::new(RegI2c::new(state.clone(), *pins)))); }
-                }
-                Kind::Mpu { state, addr, pins } => {
-                    let buses: &[u8] = if pins.is_some() { &[0, 1] } else { &[0] };
-                    for &bus in buses { v.push((bus, *addr, Box::new(RegI2c::new(state.clone(), *pins)))); }
-                }
-                Kind::Ft { points, addr, pins, chip, .. } => {
-                    let buses: &[u8] = if pins.is_some() { &[0, 1] } else { &[0] };
-                    for &bus in buses {
-                        let mut d = Ft5x06::new(points.clone());
-                        d.start(false); d.write(0xa3); d.write(*chip);      // FT62x6 chip id
-                        d.start(false); d.write(0xa8); d.write(0x11);       // FocalTech
-                        v.push((bus, *addr, Box::new(PinnedFt { inner: d, pins: *pins })));
-                    }
-                }
-                Kind::Lcd { state, addr, pins } => {
-                    let buses: &[u8] = if pins.is_some() { &[0, 1] } else { &[0] };
-                    for &bus in buses { v.push((bus, *addr, Box::new(Pcf8574Lcd::new(state.clone(), *pins)))); }
-                }
-                _ => {}
-            }
-        }
-        v
+        // every device behind a tap that records its transactions for the analyzer
+        let (log, clock) = (self.bus_log.clone(), self.clock.clone());
+        self.i2c_parts().into_iter().map(|(bus, addr, id, dev)| {
+            (bus, addr, Box::new(Tap { inner: dev, id, log: log.clone(), clock: clock.clone(), cur: None }) as Box<dyn I2cDevice>)
+        }).collect()
+    }
+
+    fn take_bus_json(&mut self) -> Option<String> {
+        let (events, dropped) = { let mut l = self.bus_log.lock().unwrap(); (std::mem::take(&mut l.0), std::mem::take(&mut l.1)) };
+        if events.is_empty() && dropped == 0 { return None; }
+        let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
+        let ev: Vec<String> = events.iter().map(|e| format!("[{},\"{}\",\"{}\",{},\"{}\",\"{}\",{},\"{}\"]",
+            e.cycle, e.bus, Self::json_str(&e.dev), e.addr, e.dir, hex(&e.data), e.len, hex(&e.rx))).collect();
+        Some(format!("{{\"t\":\"bus\",\"dropped\":{dropped},\"ev\":[{}]}}", ev.join(",")))
     }
 
     fn display(&self) -> Option<(u32, u32, Vec<u16>, u64)> {
@@ -672,6 +724,45 @@ pub fn make(name: &str) -> Option<crate::board::Board> {
     match CustomBoard::from_file(path) {
         Ok(b) => Some(Box::new(b)),
         Err(e) => { eprintln!("[custom] {e}"); None }
+    }
+}
+
+impl CustomBoard {
+    /// The I2C devices of the parts, with the id of the part each belongs to.
+    fn i2c_parts(&self) -> Vec<(u8, u8, String, Box<dyn I2cDevice>)> {
+        let mut v: Vec<(u8, u8, String, Box<dyn I2cDevice>)> = Vec::new();
+        for p in &self.parts {
+            match &p.kind {
+                // with pins, attach to both controllers: the one the firmware routes to those pins answers
+                Kind::Oled { state, i2c: Some((addr, pins)), .. } => {
+                    let buses: &[u8] = if pins.is_some() { &[0, 1] } else { &[0] };
+                    for &bus in buses { v.push((bus, *addr, p.id.clone(), Box::new(OledI2c::new(state.clone(), *pins)))); }
+                }
+                Kind::Bme { state, addr, pins } => {
+                    let buses: &[u8] = if pins.is_some() { &[0, 1] } else { &[0] };
+                    for &bus in buses { v.push((bus, *addr, p.id.clone(), Box::new(RegI2c::new(state.clone(), *pins)))); }
+                }
+                Kind::Mpu { state, addr, pins } => {
+                    let buses: &[u8] = if pins.is_some() { &[0, 1] } else { &[0] };
+                    for &bus in buses { v.push((bus, *addr, p.id.clone(), Box::new(RegI2c::new(state.clone(), *pins)))); }
+                }
+                Kind::Ft { points, addr, pins, chip, .. } => {
+                    let buses: &[u8] = if pins.is_some() { &[0, 1] } else { &[0] };
+                    for &bus in buses {
+                        let mut d = Ft5x06::new(points.clone());
+                        d.start(false); d.write(0xa3); d.write(*chip);      // FT62x6 chip id
+                        d.start(false); d.write(0xa8); d.write(0x11);       // FocalTech
+                        v.push((bus, *addr, p.id.clone(), Box::new(PinnedFt { inner: d, pins: *pins })));
+                    }
+                }
+                Kind::Lcd { state, addr, pins } => {
+                    let buses: &[u8] = if pins.is_some() { &[0, 1] } else { &[0] };
+                    for &bus in buses { v.push((bus, *addr, p.id.clone(), Box::new(Pcf8574Lcd::new(state.clone(), *pins)))); }
+                }
+                _ => {}
+            }
+        }
+        v
     }
 }
 

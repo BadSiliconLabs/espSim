@@ -28,7 +28,7 @@ Everything installs inside this folder (`.venv`, `tools/`, `engine/esp32sim/targ
 | **Circuit** tab | The dev board with its headers and the parts. Drag parts from the **Parts** panel (or double-click: free pins are chosen for you). Wire a pin by dragging from the part's pin square onto a board pin, or choose GPIOs in **Properties**. Wires are colour-coded (blue output, green input, orange analog, purple bus). While the simulation runs the same canvas is live: displays draw, LEDs glow with PWM brightness, NeoPixels, LCD text, servo arms; click buttons (or press their key), toggle switches, drag pot sliders, click touch panels. |
 | **Properties** | The selected part's wiring (each GPIO annotated: used by, strapping, USB, PSRAM...) and properties; with nothing selected, the board, Wi-Fi access point, port forwards and the circuit check. |
 | **Code** tab | The sketch and its files: highlighting, line numbers, build errors underlined with tooltips, find (Ctrl+F). Files changed on disk (by an agent) reload. |
-| **Analyzer** tab | Logic analyzer over every GPIO edge, named after the parts on the pin; analog channels (pot voltages, servo angle, LED brightness, buzzer tone). Follow live or freeze, cursors (dt, 1/dt), measure frequency / duty / pulse width, decode UART / I2C / SPI, export VCD for GTKWave or PulseView. |
+| **Analyzer** tab | Logic analyzer over every GPIO edge, named after the parts on the pin; hardware I2C/SPI transactions per device, decoded (register reads/writes, TFT commands by name) in lanes and a table; analog channels (pot voltages, servo angle, LED brightness, buzzer tone). Follow live or freeze, cursors (dt, 1/dt), measure frequency / duty / pulse width, decode UART / I2C / SPI, export VCD for GTKWave or PulseView. |
 | **Browser** tab | Chromium (Qt WebEngine) with DevTools. The firmware's web server is reachable through the port forwards (e.g. `8080:80`) and listed in the drop-down. |
 | **Hardware** tab | Serial ports (likely ESP32 boards first), build and flash with esptool (merged image), erase, chip info, serial monitor (Console > Device). |
 | **Output** panel | Console (simulated UART0 + USB-Serial/JTAG, input line, line endings, timestamps), Device (real board), Build log, Problems (compiler + circuit), Activity (every action by you, the agent or a file change). |
@@ -124,7 +124,7 @@ Tools: `get_status`, `list_catalog`, `open_project`, `new_project`, `add_part`, 
 `rebuild_and_restart`, `pause_simulation`, `resume_simulation`, `reset_board`, `get_sim_state`, `run_for`,
 `press_button`, `release_button`, `set_switch`, `set_voltage`, `set_sensor`, `set_gpio_input`, `send_serial`, `touch`,
 `read_serial`, `wait_for_serial`, `screenshot` (returns the image), `start_recording`, `stop_recording`,
-`list_signals`, `measure_signal`, `decode_signal`, `export_vcd`, `list_serial_ports`, `flash_firmware`,
+`list_signals`, `measure_signal`, `decode_signal`, `bus_log`, `export_vcd`, `list_serial_ports`, `flash_firmware`,
 `get_activity_log`.
 
 ## How it works
@@ -156,8 +156,9 @@ Tools: `get_status`, `list_catalog`, `open_project`, `new_project`, `add_part`, 
 
 ## Known limits
 
-- The analyzer sees GPIO-level activity (plain GPIO, PWM pins written by software, bit-banged buses). Traffic of
-  the hardware SPI/I2C controllers reaches the parts directly and is not on the GPIO traces.
+- Hardware SPI/I2C traffic is shown as decoded transactions (bus lanes, transaction table, `bus_log`), not as
+  bit-level waveforms; the GPIO traces show software-driven pins and bit-banged buses. I2C transactions to addresses
+  no part answers are not recorded.
 - Engine maturity: ESP32-S3 is mature; classic ESP32 early; C3/C6/P4 draft (the C3 has no custom board yet).
   Peripherals the engine lacks are listed by `--log-periph`; see `engine/esp32sim/docs/peripherals.md`.
 - Arduino-ESP32 core 3.3.8 is the validated version. Some libraries have their own bugs: ESP32Servo 3.2.1 hangs on

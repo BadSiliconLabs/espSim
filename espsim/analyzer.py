@@ -24,13 +24,15 @@ class SignalStore:
         self.initial: dict[int, int] = {}
         self.analog: dict[str, tuple[list[float], list[float]]] = {}
         self.markers: list[tuple[float, str]] = []
+        self.bus: list[dict] = []                 # hardware I2C/SPI transactions, in time order
+        self.bus_dropped = 0
         self.dropped = 0
         self.end_time = 0.0
         self.version = 0
 
     def clear(self) -> None:
         with self._lock:
-            self.t.clear(); self.v.clear(); self.initial.clear(); self.analog.clear(); self.markers.clear()
+            self.t.clear(); self.v.clear(); self.initial.clear(); self.analog.clear(); self.markers.clear(); self.bus.clear()
             self.dropped = 0; self.end_time = 0.0; self.version += 1
 
     def add_edges(self, edges: list[tuple[float, int, int]], dropped: int = 0) -> None:
@@ -62,6 +64,34 @@ class SignalStore:
                 del ts[: len(ts) // 4]; del vs[: len(vs) // 4]
             self.end_time = max(self.end_time, t)
             self.version += 1
+
+    def add_bus(self, events: list[dict], dropped: int = 0, max_events: int = 150_000) -> None:
+        with self._lock:
+            self.bus.extend(events)
+            self.bus_dropped += dropped
+            if len(self.bus) > max_events:
+                del self.bus[: len(self.bus) - max_events * 3 // 4]
+            if events:
+                self.end_time = max(self.end_time, events[-1]["t"])
+            self.version += 1
+
+    def bus_query(self, t0: float = 0.0, t1: float | None = None, device: str | None = None, bus: str | None = None,
+                  limit: int = 500) -> list[dict]:
+        with self._lock:
+            ts = [e["t"] for e in self.bus]
+            i0 = bisect.bisect_left(ts, t0)
+            i1 = len(ts) if t1 is None else bisect.bisect_right(ts, t1)
+            out = [e for e in self.bus[i0:i1] if (device is None or e["dev"] == device) and (bus is None or e["bus"] == bus)]
+        return out[:limit]
+
+    def bus_devices(self) -> list[tuple[str, str, int]]:
+        """(bus, device, transactions) seen so far."""
+        with self._lock:
+            seen: dict[tuple[str, str], int] = {}
+            for e in self.bus:
+                k = (e["bus"], e["dev"] or f"cs{e['addr']}")
+                seen[k] = seen.get(k, 0) + 1
+        return [(b, d, n) for (b, d), n in sorted(seen.items())]
 
     def mark(self, t: float, text: str) -> None:
         with self._lock:
@@ -159,6 +189,55 @@ class SignalStore:
         path = Path(path)
         path.write_text("\n".join(lines) + "\n")
         return path
+
+
+# ---------------------------------------------------------------------- bus transactions
+DCS_COMMANDS = {0x01: "SWRESET", 0x04: "RDDID", 0x09: "RDDST", 0x10: "SLPIN", 0x11: "SLPOUT", 0x13: "NORON", 0x20: "INVOFF",
+                0x21: "INVON", 0x26: "GAMSET", 0x28: "DISPOFF", 0x29: "DISPON", 0x2A: "CASET", 0x2B: "RASET", 0x2C: "RAMWR",
+                0x2E: "RAMRD", 0x33: "VSCRDEF", 0x36: "MADCTL", 0x37: "VSCRSADD", 0x3A: "COLMOD", 0xB0: "RAMCTRL",
+                0xB1: "FRMCTR1", 0xB6: "DFUNCTR", 0xC0: "PWCTR1", 0xC1: "PWCTR2", 0xC5: "VMCTR1", 0xC7: "VMCTR2",
+                0xE0: "GMCTRP1", 0xE1: "GMCTRN1"}
+
+
+def merge_register_reads(events: list[dict]) -> list[dict]:
+    """An I2C pointer write followed by a read of the same device becomes one 'read reg' line."""
+    out: list[dict] = []
+    for e in events:
+        prev = out[-1] if out else None
+        if (prev and e["bus"] == "i2c" and e["dir"] == "r" and prev["bus"] == "i2c" and prev["dir"] == "w"
+                and prev["dev"] == e["dev"] and prev["len"] == 1 and not prev.get("merged")):
+            out[-1] = {**e, "t": prev["t"], "reg": prev["data"][:2], "merged": True}
+            continue
+        out.append(e)
+    return out
+
+
+def describe_bus(e: dict, part_type: str | None = None) -> str:
+    """One line for a transaction, e.g. 'write reg 0xF4 = 27' or 'CASET 00 00 01 3F'."""
+    data = bytes.fromhex(e["data"])
+    more = f" (+{e['len'] - len(data)} bytes)" if e["len"] > len(data) else ""
+    hx = lambda b: " ".join(f"{x:02X}" for x in b)
+    if e["bus"] == "i2c":
+        if e["dir"] == "r":
+            if e.get("reg"):
+                return f"read reg 0x{e['reg'].upper()} -> {hx(data)}{more}"
+            return f"read {e['len']}: {hx(data)}{more}"
+        if part_type in ("lcd1602", "lcd2004"):
+            return f"expander out {hx(data)}{more}"
+        if part_type in ("ssd1306", "sh1106") and data:
+            kind = "data" if data[0] & 0x40 else "cmd"
+            return f"{kind} {hx(data[1:])}{more}"
+        if len(data) == 1:
+            return f"set reg 0x{data[0]:02X}"
+        if data:
+            return f"write reg 0x{data[0]:02X} = {hx(data[1:])}{more}"
+        return "probe (address only)"
+    if e["dir"] == "c" and data:
+        names = [DCS_COMMANDS.get(b, f"cmd {b:02X}") if part_type in ("ili9341", "st7789", "st7735", "ili9488") else f"{b:02X}" for b in data]
+        return " ".join(names) + more
+    if e["dir"] == "x" and e.get("rx"):
+        return f"tx {hx(data)} / rx {hx(bytes.fromhex(e['rx']))}{more}"
+    return f"{'data' if e['dir'] == 'd' else 'tx'} {e['len']} bytes: {hx(data[:12])}{' ...' if e['len'] > 12 else ''}"
 
 
 # ---------------------------------------------------------------------- decoders

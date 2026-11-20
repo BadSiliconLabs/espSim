@@ -285,6 +285,11 @@ class SimSession:
                 self.hz = int(j.get("hz", self.hz))
                 self.display_ids = list(j.get("displays", []))
             self._emit("board", j)
+        elif t == "bus":
+            hz = float(self.hz)
+            evs = [{"t": c / hz, "bus": b, "dev": d, "addr": a, "dir": di, "data": data, "len": n, "rx": rx}
+                   for c, b, d, a, di, data, n, rx in j.get("ev", [])]
+            self.signals.add_bus(evs, int(j.get("dropped", 0)))
         elif t == "paused":
             with self._cond:
                 self.paused = bool(j.get("v"))

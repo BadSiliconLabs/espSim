@@ -59,3 +59,7 @@ def test_sensors_with_real_libraries(ws):
     assert "T=31.50 H=70.0 P=990.0" in line and "az=-1.00" in line and "DS T=41.25" in line and "SR04 37.0 cm" in line
     ws.touch("tft", 160, 120, True)
     assert ws.wait_serial(r"XPT touch \d+ \d+", 5)["found"]
+    log = ws.bus_log(device="bme", limit=50)
+    assert any(t["what"] == "read reg 0xD0 -> 60" for t in log["transactions"]), "BME280 chip-id read on the bus"
+    tft = ws.bus_log(device="tft", limit=400)["transactions"]
+    assert any("SLPOUT" in t["what"] for t in tft) and any("CASET" in t["what"] for t in tft)

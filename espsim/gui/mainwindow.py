@@ -336,6 +336,7 @@ class MainWindow(QMainWindow):
             self.console.note(f"simulation started ({self.ws.project.board.label})")
             self.circuit.clear_live()
             self.circuit.set_running(True)
+            self.analyzer.part_types = {q["id"]: q["type"] for q in self.ws.project.parts}
             self.analyzer.set_session(s, s.pin_names)
             self.browser.set_targets(self.ws.project.data["sim"].get("hostfwd", []), s.port)
             self.a_pause.setChecked(False)

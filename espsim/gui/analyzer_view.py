@@ -6,11 +6,11 @@ import numpy as np
 import pyqtgraph as pg
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QPushButton,
-                               QSpinBox, QSplitter, QTableWidget, QTableWidgetItem, QToolBar, QTreeWidget,
-                               QTreeWidgetItem, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel,
+                               QPushButton, QSpinBox, QSplitter, QTableWidget, QTableWidgetItem, QTabWidget, QToolBar,
+                               QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
-from ..analyzer import DECODERS
+from ..analyzer import DECODERS, describe_bus, merge_register_reads
 from .common import MONO, icon
 
 pg.setConfigOptions(antialias=False, background="w", foreground="#333")
@@ -80,7 +80,9 @@ class AnalyzerView(QWidget):
         self.channels.setColumnWidth(0, 210)
         self.dig_root = QTreeWidgetItem(["Digital (GPIO)", ""])
         self.ana_root = QTreeWidgetItem(["Analog", ""])
-        self.channels.addTopLevelItems([self.dig_root, self.ana_root])
+        self.bus_root = QTreeWidgetItem(["Bus (hardware I2C / SPI)", ""])
+        self.channels.addTopLevelItems([self.dig_root, self.bus_root, self.ana_root])
+        self.bus_root.setExpanded(True)
         self.dig_root.setExpanded(True)
         self.ana_root.setExpanded(True)
         self.channels.itemChanged.connect(lambda *_: self.redraw(force=True))
@@ -138,7 +140,20 @@ class AnalyzerView(QWidget):
         self.frames.setHorizontalHeaderLabels(["Time", "Data", "Kind"])
         self.frames.verticalHeader().setVisible(False)
         self.frames.cellDoubleClicked.connect(self._goto_frame)
-        sv.addWidget(self.frames, 1)
+        self.bus_table = QTableWidget(0, 3)
+        self.bus_table.setHorizontalHeaderLabels(["Time", "Device", "Transaction"])
+        self.bus_table.verticalHeader().setVisible(False)
+        self.bus_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
+        self.bus_table.setWordWrap(False)
+        self.bus_table.setColumnWidth(0, 86)
+        self.bus_table.setColumnWidth(1, 56)
+        self.bus_table.verticalHeader().setDefaultSectionSize(20)
+        self.bus_table.cellDoubleClicked.connect(lambda r, c: self._goto_frame(r, c, self.bus_table))
+        self.side_tabs = QTabWidget()
+        self.side_tabs.addTab(self.bus_table, "Bus transactions")
+        self.side_tabs.addTab(self.frames, "Decoded frames")
+        sv.addWidget(self.side_tabs, 1)
+        self.part_types: dict[str, str] = {}
         split.addWidget(side)
         split.setSizes([280, 860, 300])
         v.addWidget(split)
@@ -179,6 +194,15 @@ class AnalyzerView(QWidget):
                 self.dig_root.addChild(it)
                 self._refresh_pin_boxes()
             it.setText(1, str(len(st.t.get(pin, []))))
+        have_bus = {self.bus_root.child(i).data(0, Qt.UserRole): self.bus_root.child(i) for i in range(self.bus_root.childCount())}
+        for b, dev, n in st.bus_devices():
+            it = have_bus.get(dev)
+            if it is None:
+                it = QTreeWidgetItem([f"{dev}  ({b})", "0"])
+                it.setData(0, Qt.UserRole, dev)
+                it.setCheckState(0, Qt.Checked)
+                self.bus_root.addChild(it)
+            it.setText(1, str(n))
         names = {self.ana_root.child(i).text(0) for i in range(self.ana_root.childCount())}
         for name in sorted(st.analog):
             if name not in names:
@@ -216,10 +240,37 @@ class AnalyzerView(QWidget):
             off = -i * 1.6
             self.dplot.plot(x, y.astype(float) + off, pen=pg.mkPen(COLORS[i % len(COLORS)], width=1.4))
             ticks.append((off + 0.5, f"GPIO{pin} {self.pin_names.get(pin, '')}"[:26]))
+        lanes = [self.bus_root.child(i).data(0, Qt.UserRole) for i in range(self.bus_root.childCount())
+                 if self.bus_root.child(i).checkState(0) == Qt.Checked]
+        in_view = merge_register_reads(st.bus_query(x0, x1, limit=20000))
+        n_dig = len(pins)
+        for j, dev in enumerate(lanes):
+            off = -(n_dig + j) * 1.6
+            evs = [e for e in in_view if (e["dev"] or f"cs{e['addr']}") == dev]
+            ticks.append((off + 0.5, f"bus {dev}"[:26]))
+            self.dplot.plot([x0, x1], [off + 0.5, off + 0.5], pen=pg.mkPen("#d0d0d0", width=1))
+            if not evs:
+                continue
+            xs = [e["t"] for e in evs]
+            brushes = [pg.mkBrush({"r": "#16a085", "w": "#1f5fbf", "c": "#c0392b", "d": "#7f8c8d", "x": "#8e44ad"}.get(e["dir"], "#555")) for e in evs]
+            self.dplot.addItem(pg.ScatterPlotItem(xs, [off + 0.5] * len(xs), symbol="s", size=7, pen=None, brush=brushes))
+            if len(evs) <= 60:
+                gap = (x1 - x0) / 7          # label a transaction only where its text has room
+                last = -1e9
+                for e in evs:
+                    if e["t"] - last < gap:
+                        continue
+                    last = e["t"]
+                    t = pg.TextItem(describe_bus(e, self.part_types.get(e["dev"]))[:34], color="#333", anchor=(0, 1))
+                    t.setFont(QFont(MONO, 7))
+                    t.setPos(e["t"], off + 0.75)
+                    self.dplot.addItem(t)
+        self._fill_bus_table(in_view)
         self.dplot.getAxis("left").setTicks([ticks])
         self.dplot.getAxis("left").setWidth(170)
-        if pins:
-            self.dplot.setYRange(-(len(pins) - 1) * 1.6 - 0.3, 1.3, padding=0)
+        rows = len(pins) + len(lanes)
+        if rows:
+            self.dplot.setYRange(-(rows - 1) * 1.6 - 0.3, 1.3, padding=0)
         for a in self._annotations:
             self.dplot.addItem(a)
         if self.cursors.isChecked():
@@ -243,6 +294,31 @@ class AnalyzerView(QWidget):
         if self.live.isChecked():
             self.dplot.setXRange(x0, x1, padding=0)
             self.update_measure()
+
+    def _fill_bus_table(self, events: list[dict]) -> None:
+        if not self.isVisible() or self.side_tabs.currentWidget() is not self.bus_table:
+            return
+        import time as _t
+        key = (len(events), events[-1]["t"] if events else 0)
+        if key == getattr(self, "_bus_key", None) or (self.live.isChecked() and _t.time() - getattr(self, "_bus_at", 0) < 0.5):
+            return
+        self._bus_key, self._bus_at = key, _t.time()
+        shown = events[-1500:]
+        self.bus_table.setUpdatesEnabled(False)
+        self.bus_table.setRowCount(len(shown))
+        for r, e in enumerate(shown):
+            it = QTableWidgetItem(fmt_t(e["t"]))
+            it.setData(Qt.UserRole, e["t"])
+            self.bus_table.setItem(r, 0, it)
+            dev = QTableWidgetItem(e["dev"] or f"cs{e['addr']}")
+            dev.setToolTip(f"{e['bus'].upper()} " + (f"address 0x{e['addr']:02X}" if e["bus"] == "i2c" else f"CS GPIO{e['addr']}"))
+            self.bus_table.setItem(r, 1, dev)
+            what = QTableWidgetItem(describe_bus(e, self.part_types.get(e["dev"])))
+            what.setToolTip(what.text())
+            self.bus_table.setItem(r, 2, what)
+        self.bus_table.setUpdatesEnabled(True)
+        if self.live.isChecked():
+            self.bus_table.scrollToBottom()
 
     def fit_all(self) -> None:
         self.live.setChecked(False)
@@ -337,8 +413,8 @@ class AnalyzerView(QWidget):
         self.live.setChecked(False)
         self.redraw(force=True)
 
-    def _goto_frame(self, row: int, _col: int) -> None:
-        it = self.frames.item(row, 0)
+    def _goto_frame(self, row: int, _col: int, table=None) -> None:
+        it = (table or self.frames).item(row, 0)
         if it:
             t = it.data(Qt.UserRole)
             x0, x1 = self.dplot.getViewBox().viewRange()[0]

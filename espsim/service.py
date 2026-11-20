@@ -591,6 +591,20 @@ class Workspace:
         frames = fn(self.session.signals, **args, t0=t0, t1=t1, **(options or {}))
         return {"frames": [f.as_dict() for f in frames[:limit]], "count": len(frames)}
 
+    def bus_log(self, t0: float = 0.0, t1: float | None = None, device: str | None = None, bus: str | None = None,
+                limit: int = 200) -> dict:
+        """Hardware I2C/SPI transactions with the parts, decoded to one line each."""
+        if not self.session:
+            raise WorkspaceError("no simulation has run")
+        from .analyzer import describe_bus, merge_register_reads
+        types = {q["id"]: q["type"] for q in self._need_project().parts}
+        st = self.session.signals
+        evs = merge_register_reads(st.bus_query(t0, t1, device, bus, limit * 2))[:limit]
+        return {"devices": [{"bus": b, "device": d, "transactions": n} for b, d, n in st.bus_devices()],
+                "transactions": [{"t": round(e["t"], 6), "bus": e["bus"], "device": e["dev"] or f"cs{e['addr']}",
+                                  "addr": e["addr"], "dir": e["dir"], "bytes": e["len"], "what": describe_bus(e, types.get(e["dev"]))}
+                                 for e in evs], "dropped": st.bus_dropped}
+
     def export_vcd(self, path: str | None = None) -> dict:
         if not self.session:
             raise WorkspaceError("no simulation has run")

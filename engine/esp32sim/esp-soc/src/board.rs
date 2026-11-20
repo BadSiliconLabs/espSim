@@ -172,6 +172,8 @@ pub trait BoardModel {
     /// Host input addressed to a part by id: sensor values (`temperature`, `distance`, ...) or a
     /// touch (`x`, `y`, `down`) on a display or touch controller.
     fn part_input(&mut self, _cycle: VirtualCycle, _id: &str, _msg: &crate::json::Json) {}
+    /// Hardware bus transactions recorded since the last call, as a `{"t":"bus",...}` message.
+    fn take_bus_json(&mut self) -> Option<String> { None }
 }
 
 pub type Board = Box<dyn BoardModel>;
