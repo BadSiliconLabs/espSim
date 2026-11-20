@@ -108,7 +108,7 @@ ESP-IDF `idf-hello`, `idf-blink`. An ESP-IDF project has `"framework": "esp-idf"
 Sensor values are live controls: sliders in Properties (or `set_sensor` over MCP) change what the firmware reads
 while it runs; when stopped they set the start values. Each sensor tile shows how often the firmware read it.
 Clicking a display that has a touch controller touches it. `examples/sensors` uses all sensors with their usual
-Arduino libraries.
+Arduino libraries. `examples/motion` uses the LED drivers, the encoder and both steppers.
 
 Boards: `esp32s3-devkitc-1` (N8), `esp32s3-devkitc-1-n16r8` (octal PSRAM), `esp32-devkitc` (classic ESP32, beta)
 and `esp32c3-devkitm-1` (beta). All parts and sensors run on the three chips; the S3 is the most complete in the engine.
