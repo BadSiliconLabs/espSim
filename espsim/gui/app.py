@@ -6,6 +6,30 @@ import sys
 from pathlib import Path
 
 
+def _WheelGuard(parent):
+    """The mouse wheel changes a combo box, spin box or slider only when it has keyboard focus (was
+    clicked); otherwise the event goes to the scroll area around it. Scrolling the Properties panel
+    must not rewire a part or change a value on the way."""
+    from PySide6.QtCore import QEvent, QObject, Qt
+    from PySide6.QtWidgets import QAbstractScrollArea, QAbstractSpinBox, QComboBox, QSlider
+
+    class WheelGuard(QObject):
+        def eventFilter(self, obj, ev):
+            if ev.type() == QEvent.Wheel and isinstance(obj, (QComboBox, QAbstractSpinBox, QSlider)):
+                if obj.focusPolicy() == Qt.WheelFocus:
+                    obj.setFocusPolicy(Qt.StrongFocus)
+                if not obj.hasFocus():
+                    w = obj.parentWidget()                    # let the scroll area around it scroll
+                    while w is not None and not isinstance(w, QAbstractScrollArea):
+                        w = w.parentWidget()
+                    if w is not None:
+                        bar = w.verticalScrollBar()
+                        bar.setValue(bar.value() - ev.angleDelta().y() // 120 * bar.singleStep() * 3)
+                    return True
+            return False
+    return WheelGuard(parent)
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv if argv is None else argv)
     os.environ.setdefault("QTWEBENGINE_CHROMIUM_FLAGS", "--disable-gpu-compositing")
@@ -27,6 +51,7 @@ def main(argv: list[str] | None = None) -> int:
     pal.setColor(QPalette.Disabled, QPalette.WindowText, QColor("#9a9a9a"))
     pal.setColor(QPalette.Disabled, QPalette.ButtonText, QColor("#9a9a9a"))
     app.setPalette(pal)
+    app.installEventFilter(_WheelGuard(app))
 
     from .common import icon
     from .mainwindow import MainWindow

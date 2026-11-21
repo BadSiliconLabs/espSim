@@ -368,6 +368,8 @@ class Project:
                 rows = max(1, (nkeys + 3) // 4)
                 if int(p.get("row0", 0)) + rows > 8 or int(p.get("col0", 0)) + 4 > 10:
                     issues.append(Issue("error", pid, "does not fit the controller's 8x10 matrix at row0/col0"))
+                if pins:
+                    issues.append(Issue("warning", pid, f"wired through {p['ctrl']}: its GPIO pins ({', '.join(f'{k}={v}' for k, v in pins.items())}) are ignored"))
             for ps in spec.pins:
                 if ps.required and ps.name not in pins and not via_ctrl:
                     issues.append(Issue("error", pid, f"pin '{ps.name}' is not connected ({ps.desc or ps.role})"))
@@ -415,6 +417,8 @@ class Project:
                     q[k] = int(v)
             if q.get("type") == "sd_card":
                 q["image"] = str(self.ensure_sd_image(p))
+            if q.get("type") == "keypad" and q.get("ctrl"):
+                q["pins"] = {}                              # scanned by its controller, not by GPIOs
             parts.append(q)
         return {"parts": parts, "probe_mask": "ffffffffffffffff", "cpu_hz": self.board.cpu_hz}
 

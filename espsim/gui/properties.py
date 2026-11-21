@@ -116,7 +116,13 @@ class Inspector(QScrollArea):
         if spec:
             wiring = QGroupBox("Wiring")
             wf = QFormLayout(wiring)
-            for ps in spec.pins:
+            via = part.get("ctrl") if part.get("type") == "keypad" else None
+            if via:
+                note = QLabel(f"Scanned by the keypad controller <b>{via}</b> (rows from {part.get('row0', 0)}, "
+                              f"columns from {part.get('col0', 0)}); no GPIO pins. Clear <i>ctrl</i> below to wire it to GPIOs.")
+                note.setWordWrap(True)
+                wf.addRow(note)
+            for ps in ([] if via else spec.pins):
                 lab = QLabel(f"{ps.name}{'' if ps.required else ' (opt)'}")
                 lab.setToolTip(ps.desc or ps.role)
                 wf.addRow(lab, self._gpio_combo(part, ps))

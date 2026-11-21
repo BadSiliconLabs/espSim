@@ -270,6 +270,9 @@ impl CustomBoard {
                 // wired to GPIOs, or to a keypad controller's matrix lines ("ctrl", "row0", "col0")
                 let ctrl = p.get("ctrl").and_then(Json::as_str).filter(|c| !c.is_empty())
                     .map(|c| (c.to_string(), p.i64_or("row0", 0) as u8, p.i64_or("col0", 0) as u8));
+                // behind a controller the keypad's own row/column pins are not used (a stray GPIO would
+                // otherwise change the key layout)
+                let (rows, cols) = if ctrl.is_some() { (Vec::new(), Vec::new()) } else { (rows, cols) };
                 if ctrl.is_none() && (rows.is_empty() || cols.is_empty()) { return Err("needs row pins r1.. and column pins c1.., or a 'ctrl'".into()); }
                 let ncols = if cols.is_empty() { num("cols", 4).max(1) } else { cols.len() };
                 // labels: a JSON array, words separated by spaces, or one character per key
