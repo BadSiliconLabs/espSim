@@ -128,6 +128,7 @@ class MainWindow(QMainWindow):
         c.buttonChanged.connect(self._button)
         c.switchToggled.connect(self._switch)
         c.analogChanged.connect(lambda pid, v: self.ws.session and self.ws.session.running and self._safe(lambda: self.ws.set_voltage(pid, v)))
+        c.keyChanged.connect(lambda pid, k, d: self.ws.session and self.ws.session.running and self._safe(lambda: self.ws.press_key(pid, k, down=d)))
         c.encoderTurned.connect(lambda pid, n: self.ws.session and self.ws.session.running and self._safe(lambda: self.ws.turn_encoder(pid, n)))
         c.touched.connect(lambda pid, x, y, d: self.ws.session and self.ws.session.running and self._safe(lambda: self.ws.touch(pid, x, y, d)))
         ins = self.inspector
@@ -189,6 +190,8 @@ class MainWindow(QMainWindow):
         self.a_pause = A("Pause", "player-pause", "F6", self.toggle_pause, checkable=True)
         self.a_reset = A("Reset board (EN)", "power", "Ctrl+R", lambda: self._safe(self.ws.reset))
         self.a_runfor = A("Run for...", "player-track-next", None, self.run_for)
+        self.a_erase = A("Erase simulated flash", "eraser", None, self._erase_flash,
+                         "Forget the board's flash (saved settings, LittleFS files); SD images are kept")
         self.a_shot = A("Screenshot", "camera", "F9", self.screenshot, "Save a picture of the board")
         self.a_rec = A("Record video", "player-record", "F10", self.toggle_record, "Record the board to MP4", checkable=True)
         self.a_auto_restart = A("Restart on circuit change", None, None, lambda on: setattr(self.ws, "auto_restart", on), checkable=True)
@@ -219,7 +222,7 @@ class MainWindow(QMainWindow):
         b.addAction(self.a_libs)
         b.addAction(self.a_menuconfig)
         s = m.addMenu("&Simulation")
-        for a in (self.a_run, self.a_pause, self.a_restart, self.a_stop, self.a_reset, self.a_runfor):
+        for a in (self.a_run, self.a_pause, self.a_restart, self.a_stop, self.a_reset, self.a_runfor, self.a_erase):
             s.addAction(a)
         s.addSeparator()
         s.addAction(self.a_shot)
@@ -271,7 +274,7 @@ class MainWindow(QMainWindow):
         has = self.ws.project is not None
         s = self.ws.session
         running = bool(s and s.running)
-        for a in (self.a_save, self.a_close, self.a_build, self.a_clean, self.a_run, self.a_restart, self.a_folder, self.a_libs):
+        for a in (self.a_erase, self.a_save, self.a_close, self.a_build, self.a_clean, self.a_run, self.a_restart, self.a_folder, self.a_libs):
             a.setEnabled(has)
         for a in (self.a_stop, self.a_pause, self.a_reset, self.a_runfor, self.a_shot, self.a_rec):
             a.setEnabled(running)
@@ -603,6 +606,11 @@ class MainWindow(QMainWindow):
                 self.statusBar().showMessage("menuconfig opened in a terminal; save there, then build", 8000)
                 return
         QMessageBox.information(self, "menuconfig", "No terminal emulator found. Run this in a terminal:\n\n" + line)
+
+    def _erase_flash(self) -> None:
+        if QMessageBox.question(self, "Erase simulated flash", "Erase the simulated board's flash? Saved settings and "
+                                "LittleFS/SPIFFS files are lost; SD card images are kept.") == QMessageBox.Yes:
+            run_async(self.ws.erase_sim_flash, lambda r: self.statusBar().showMessage("Simulated flash erased", 5000), self._task_error)
 
     def toggle_pause(self, checked: bool) -> None:
         s = self.ws.session

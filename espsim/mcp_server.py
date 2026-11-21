@@ -236,6 +236,13 @@ def stop_simulation() -> str:
 
 
 @mcp.tool()
+def erase_sim_flash() -> str:
+    """Erase the simulated board's flash (saved Wi-Fi, LittleFS/SPIFFS files, NVS). The flash otherwise persists
+    between runs like a real board's; SD card images persist separately."""
+    return _j(B.call("erase_sim_flash"))
+
+
+@mcp.tool()
 def rebuild_and_restart() -> str:
     """Build, then restart the simulation with the new firmware."""
     return _j(B.call("rebuild_and_restart"))
@@ -314,6 +321,18 @@ def touch(x: int, y: int, down: bool = True, display: str | None = None) -> str:
     """Touch a display at pixel (x, y) of the picture screenshot shows; down=false releases. Needs a touch
     controller part (xpt2046 or ft6206) whose `display` is that display. `display` defaults to the first one."""
     return _j(B.call("touch", part=display, x=x, y=y, down=down))
+
+
+@mcp.tool()
+def press_key(part: str, key: str, ms: int = 120) -> str:
+    """Press one key of a keypad part (by its label, e.g. "5", "#", "A") for `ms` emulated milliseconds."""
+    return _j(B.call("press_key", part=part, key=key, ms=ms))
+
+
+@mcp.tool()
+def type_keys(part: str, keys: str, ms: int = 120, gap_ms: int = 120) -> str:
+    """Type a sequence of keypad keys, e.g. "1234#", each held `ms` with `gap_ms` between presses."""
+    return _j(B.call("type_keys", part=part, keys=keys, ms=ms, gap_ms=gap_ms))
 
 
 @mcp.tool()

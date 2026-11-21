@@ -200,6 +200,19 @@ impl<S: Soc> Machine<S> {
                     self.bus.board().part_input(c, &id, &message);
                     *self.bus.irq_dirty() = true;
                 }
+                // espSim: write the flash to a host file (the app keeps a board's flash between runs)
+                "save_flash" => {
+                    let path = field("path").unwrap_or_default();
+                    let result = match self.bus.flash_contents() {
+                        Some(data) if !path.is_empty() => std::fs::write(&path, data).map_err(|e| e.to_string()),
+                        Some(_) => Err("no path".into()),
+                        None => Err("this chip has no flash access".into()),
+                    };
+                    match result {
+                        Ok(()) => w.send_text(&format!("{{\"t\":\"flash_saved\",\"ok\":true,\"path\":\"{}\"}}", json_escape(&path))),
+                        Err(e) => w.send_text(&format!("{{\"t\":\"flash_saved\",\"ok\":false,\"error\":\"{}\"}}", json_escape(&e))),
+                    }
+                }
                 "pause" => { self.ws.paused = true; w.send_text(&format!("{{\"t\":\"paused\",\"v\":true,\"time\":{:.6}}}", self.seconds())); }
                 "resume" => { if self.ws.paused { self.ws.paused = false; self.rt_resync(); w.send_text("{\"t\":\"paused\",\"v\":false}"); } }
                 "knobpress" => { let v = field("v").unwrap_or_default() == "1"; if let Some(sw) = self.bus.board_ref().named_pin("sw") { self.bus.gpio_set_input(sw, !v); *self.bus.irq_dirty() = true; } }

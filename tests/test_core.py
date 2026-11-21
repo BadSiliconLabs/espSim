@@ -143,3 +143,17 @@ def test_motion_parts_validate(proj):
         proj.add_part(t)
     assert [i for i in proj.validate() if i.level == "error"] == []
     assert {p["id"] for p in proj.parts} >= {"matrix1", "segs1", "knob1", "stepper1", "stepper2"}
+
+
+def test_sd_image_is_created_and_formatted(proj):
+    proj.add_part("sd_card")
+    img = proj.ensure_sd_image(proj.part("sd1"))
+    data = img.read_bytes()
+    assert len(data) == 64 << 20 and data[510:512] == b"\x55\xaa"     # a FAT boot sector
+    assert proj.engine_circuit()["parts"][0]["image"] == str(img)
+
+
+def test_keypad_validates(proj):
+    proj.add_part("keypad")
+    assert [i for i in proj.validate() if i.level == "error"] == []
+    assert len(proj.part("keypad1")["pins"]) == 8

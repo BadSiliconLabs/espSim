@@ -187,6 +187,19 @@ _add(PartSpec("uln2003", "28BYJ-48 stepper on ULN2003", "Motors", "Four-coil uni
               (PinSpec("in1", "out"), PinSpec("in2", "out"), PinSpec("in3", "out"), PinSpec("in4", "out")), (),
               size=(90, 80), arduino_libs=("AccelStepper",)))
 
+_add(PartSpec("keypad", "Keypad (button matrix, 4x4)", "Basic I/O",
+              "Matrix keypad: a pressed key connects its row and column (Keypad library, or your own scan). Click keys on "
+              "the canvas, or press_key / type_keys over MCP. `keys` lists the labels row by row.",
+              tuple(PinSpec(f"r{i}", "bus", desc=f"row {i}") for i in range(1, 5)) + tuple(PinSpec(f"c{i}", "bus", desc=f"column {i}") for i in range(1, 5)),
+              (PropSpec("keys", "str", "123A456B789C*0#D", "labels, row by row"),), size=(130, 130), interactive="keypad",
+              arduino_libs=("Keypad",)))
+_add(PartSpec("sd_card", "microSD card (SPI)", "Storage",
+              "SD card in SPI mode (SD library) backed by a FAT image file in the project, created on first run. Files persist "
+              "between runs; the image can be mounted on the host.",
+              (PinSpec("sclk", "out"), PinSpec("mosi", "out"), PinSpec("miso", "in"), PinSpec("cs", "out")),
+              (PropSpec("image", "str", "sd/sd.img", "image file, relative to the project"),
+               PropSpec("size_mb", "int", 64, "size when the image is created")), size=(90, 60), arduino_libs=("SD",)))
+
 # ---- sensors ------------------------------------------------------------------------------
 TEMP = ControlSpec("temperature", "Temperature", -40, 85, 22.0, "C", 0.1)
 _add(PartSpec("bme280", "BME280 temperature / humidity / pressure", "Sensors",

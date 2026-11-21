@@ -168,7 +168,7 @@ class Project:
                 "ili9341": "tft", "st7789": "tft", "st7735": "tft", "lcd1602": "lcd", "lcd2004": "lcd", "button": "btn",
                 "logic_probe": "probe", "xpt2046": "touch", "ft6206": "touch", "bme280": "bme", "bmp280": "bmp",
                 "mpu6050": "imu", "ds18b20": "temp", "hcsr04": "sonar", "max7219": "matrix", "tm1637": "segs",
-                "rotary_encoder": "knob", "a4988": "stepper", "uln2003": "stepper"}.get(type_, type_)
+                "rotary_encoder": "knob", "a4988": "stepper", "uln2003": "stepper", "sd_card": "sd", "keypad": "keypad"}.get(type_, type_)
         used = {p.get("id") for p in self.parts}
         n = 1
         while f"{base}{n}" in used:
@@ -268,6 +268,8 @@ class Project:
         if part.get("type") == "max7219":
             n = int(part.get("chain", 1) or 1)
             return (n * 8 * 12 + 80, 160) if part.get("shape", "matrix") == "matrix" else (n * 8 * 26 + 80, 110)
+        if part.get("type") == "keypad":
+            return 230, 230
         if part.get("type") == "tm1637":
             return int(part.get("digits", 4)) * 34 + 90, 110
         if part.get("type") == "ws2812":
@@ -401,8 +403,27 @@ class Project:
             for k, v in list(q.items()):
                 if isinstance(v, str) and re.fullmatch(r"-?\d+", v) and k not in ("id", "type"):
                     q[k] = int(v)
+            if q.get("type") == "sd_card":
+                q["image"] = str(self.ensure_sd_image(p))
             parts.append(q)
         return {"parts": parts, "probe_mask": "ffffffffffffffff", "cpu_hz": self.board.cpu_hz}
+
+    def ensure_sd_image(self, part: dict) -> Path:
+        """The SD card's image file, created and FAT-formatted on first use."""
+        img = Path(part.get("image") or "sd/sd.img")
+        if not img.is_absolute():
+            img = self.root / img
+        if not img.exists():
+            import shutil
+            import subprocess
+            img.parent.mkdir(parents=True, exist_ok=True)
+            size = max(32, int(part.get("size_mb", 64))) << 20
+            with open(img, "wb") as f:
+                f.truncate(size)
+            mkfs = shutil.which("mkfs.fat") or shutil.which("mkfs.vfat") or "/sbin/mkfs.fat"
+            subprocess.run([mkfs, "-F", "32" if size >= (256 << 20) else "16", "-n", "ESPSIM", str(img)],
+                           check=True, capture_output=True)
+        return img
 
     def write_engine_circuit(self) -> Path:
         out = self.root / ".espsim" / "circuit.json"

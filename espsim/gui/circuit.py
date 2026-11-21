@@ -157,6 +157,7 @@ class PartItem(QGraphicsObject):
         self.image: QImage | None = None
         self.running = False
         self.pressed = False
+        self._key_down: str | None = None
         self.setFlags(QGraphicsItem.ItemIsMovable | QGraphicsItem.ItemIsSelectable | QGraphicsItem.ItemSendsGeometryChanges)
         self.setAcceptHoverEvents(True)
         self.setPos(part.get("x", 300), part.get("y", 40))
@@ -211,6 +212,10 @@ class PartItem(QGraphicsObject):
             return int(self.part.get("digits", 4)) * 34 + 30, 76
         if ty == "rotary_encoder":
             return 120, 96
+        if ty == "keypad":
+            return 4 * 40 + 24, 4 * 40 + 36
+        if ty == "sd_card":
+            return 120, 80
         if ty in ("a4988", "uln2003"):
             return 120, 110
         if self.spec and self.spec.controls:
@@ -417,6 +422,30 @@ class PartItem(QGraphicsObject):
                     c.setAlphaF(0.4 + 0.6 * st.get("brightness", 7) / 7)
                 paint_seven(p, r.x() + 8 + i * 34, r.y() + 6, 22, 32, segs[i] if on else 0, c, QColor("#3a1010"))
             return
+        if ty == "keypad":
+            labels = list(self.part.get("keys", "123A456B789C*0#D"))
+            down = set(st.get("pressed", [])) if st else set()
+            p.fillRect(r, QColor("#202020"))
+            p.setFont(QFont(MONO, 11, QFont.Bold))
+            for i, lab in enumerate(labels[:16]):
+                rr, cc = divmod(i, 4)
+                kr = QRectF(r.x() + 4 + cc * 40, r.y() + 4 + rr * 40, 34, 34)
+                pressed = lab in down or self._key_down == lab
+                p.setPen(QPen(QColor("#111"), 1))
+                p.setBrush(QColor("#d8d8d8") if not pressed else QColor("#8fb3e0"))
+                p.drawRoundedRect(kr, 4, 4)
+                p.setPen(QColor("#222"))
+                p.drawText(kr, Qt.AlignCenter, lab)
+            return
+        if ty == "sd_card":
+            p.setPen(QPen(QColor("#222"), 1)); p.setBrush(QColor("#2c4a7a"))
+            card = QRectF(r.center().x() - 22, r.y() + 2, 44, 34)
+            p.drawRect(card)
+            p.setPen(QColor("#fff")); p.setFont(QFont(MONO, 7, QFont.Bold)); p.drawText(card, Qt.AlignCenter, "microSD")
+            p.setPen(QColor("#333")); p.setFont(QFont(MONO, 7))
+            info = (f"r {st.get('reads', 0)}  w {st.get('writes', 0)}" if st.get("present") else (st.get("error") or "no image")) if st else self.part.get("image", "")
+            p.drawText(QRectF(r.x(), r.bottom() - 14, r.width(), 14), Qt.AlignCenter, str(info)[:24])
+            return
         if ty == "rotary_encoder":
             cx, cy = r.center().x(), r.center().y() - 6
             p.setPen(QPen(QColor("#333"), 1)); p.setBrush(QColor("#9a9a9a")); p.drawEllipse(QPointF(cx, cy), 22, 22)
@@ -518,6 +547,14 @@ class PartItem(QGraphicsObject):
                 e.accept()
                 return
             ty = self.part.get("type")
+            if self.running and ty == "keypad" and self._body_hit(e.pos()):
+                k = self._key_at(e.pos())
+                if k:
+                    self._key_down = k
+                    self.view.keyChanged.emit(self.pid, k, True)
+                    self.update()
+                e.accept()
+                return
             if self.running and ty == "rotary_encoder" and self._body_hit(e.pos()):
                 w, _h = self._size
                 if e.pos().x() < 8 + 28:
@@ -544,7 +581,19 @@ class PartItem(QGraphicsObject):
         super().mousePressEvent(e)
         self.selected_part.emit(self.pid)
 
+    def _key_at(self, pos: QPointF) -> str | None:
+        labels = list(self.part.get("keys", "123A456B789C*0#D"))
+        c, r = int((pos.x() - 12) // 40), int((pos.y() - 26) // 40)
+        i = r * 4 + c
+        return labels[i] if 0 <= c < 4 and 0 <= r < 4 and i < len(labels) else None
+
     def mouseReleaseEvent(self, e) -> None:
+        if self._key_down:
+            self.view.keyChanged.emit(self.pid, self._key_down, False)
+            self._key_down = None
+            self.update()
+            e.accept()
+            return
         if self.pressed:
             self.pressed = False
             self.view.buttonChanged.emit(self.pid, False)
@@ -603,6 +652,7 @@ class CircuitView(QGraphicsView):
     analogChanged = Signal(str, float)
     touched = Signal(str, int, int, bool)
     encoderTurned = Signal(str, int)
+    keyChanged = Signal(str, str, bool)
 
     def __init__(self, parent=None):
         super().__init__(parent)

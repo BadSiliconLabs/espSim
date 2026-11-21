@@ -388,7 +388,9 @@ impl Nat {
                 let Some(i) = self.tcp.iter().position(|c| matches!(c.state, FlowState::TimeWait | FlowState::Closed)) else { return Vec::new() };
                 Some(i)
             } else { None };
-            let Some(id) = self.transport.tcp_connect(SocketAddrV4::new(ip(dip), dport)) else { return Vec::new() };
+            // espSim: the gateway stands for the host itself (QEMU user networking does the same)
+            let target = if *dip == GATEWAY_IP { std::net::Ipv4Addr::LOCALHOST } else { ip(dip) };
+            let Some(id) = self.transport.tcp_connect(SocketAddrV4::new(target, dport)) else { return Vec::new() };
             if let Some(i) = evict { self.tcp.remove(i); }
             self.isn = self.isn.wrapping_add(0x10000);
             self.tcp.push(Tcp { guest_mac: *gmac, guest_ip: *gip, guest_port: sport, dst_ip: *dip, dst_port: dport,

@@ -356,7 +356,9 @@ class Workspace:
         self.stop_sim(origin=origin)
         circuit = p.write_engine_circuit()
         s = p.data["sim"]
-        opt = SimOptions(chip=p.board.chip, flash_mb=s.get("flash_mb") or p.board.flash_mb, psram_mb=s.get("psram_mb") if s.get("psram_mb") is not None else p.board.psram_mb,
+        flash_mb = s.get("flash_mb") or p.board.flash_mb
+        flash_image = self._compose_flash(fw, flash_mb)
+        opt = SimOptions(chip=p.board.chip, flash_mb=flash_mb, flash_image=flash_image, psram_mb=s.get("psram_mb") if s.get("psram_mb") is not None else p.board.psram_mb,
                          console=s.get("console", "both"), wifi=s.get("wifi", []), hostfwd=s.get("hostfwd", []), extra_args=s.get("extra_args", []))
         names = {g: ", ".join(v) for g, v in p.pin_map().items()}
         sess = SimSession(fw, circuit, opt, names)
@@ -381,6 +383,49 @@ class Workspace:
         self.emit("sim_started", {"port": sess.port})
         return self.sim_state()
 
+    def flash_path(self) -> Path:
+        return self._need_project().root / ".espsim" / "flash.bin"
+
+    def _compose_flash(self, fw, flash_mb: int) -> Path | None:
+        """The board's flash for this run: the image saved by the previous run (data partitions such as
+        LittleFS, NVS: saved Wi-Fi, counters), with this build's bootloader, partition table and app."""
+        import struct
+        path = self.flash_path()
+        size = int(flash_mb) << 20
+        try:
+            data = bytearray(path.read_bytes()) if path.exists() else bytearray()
+            if len(data) != size:
+                data = bytearray(b"\xff" * size)
+            boot_off = 0x1000 if self._need_project().board.chip == "esp32" else 0x0
+            boot, ptable, app = Path(fw.bootloader).read_bytes(), Path(fw.partitions).read_bytes(), Path(fw.app).read_bytes()
+            app_off = 0x10000
+            for i in range(0, len(ptable) - 32, 32):                  # the first app partition
+                magic, ptype, subtype, off, _sz = struct.unpack_from("<HBBII", ptable, i)
+                if magic != 0x50AA:
+                    break
+                if ptype == 0:
+                    app_off = off
+                    break
+            for off, blob in ((boot_off, boot), (0x8000, ptable), (app_off, app)):
+                data[off:off + len(blob)] = blob
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(bytes(data))
+            return path
+        except Exception as e:
+            self.log("app", "flash image not used", str(e))
+            return None
+
+    def erase_sim_flash(self, origin: str = "user") -> dict:
+        """Forget the simulated board's flash (like esptool erase-flash): the next run starts blank."""
+        running = bool(self.session and self.session.running)
+        if running:
+            self.stop_sim(origin=origin, save=False)
+        self.flash_path().unlink(missing_ok=True)
+        self.log(origin, "erase simulated flash", "")
+        if running:
+            self.start_sim(build_first=False, origin=origin)
+        return {"erased": True, "restarted": running}
+
     def _sources_newer(self, fw) -> bool:
         p = self._need_project()
         try:
@@ -390,8 +435,11 @@ class Workspace:
         return any(f.stat().st_mtime > t for f in p.sketch_dir.rglob("*")
                    if f.is_file() and is_source(f) and "build" not in f.relative_to(p.sketch_dir).parts[:1])
 
-    def stop_sim(self, origin: str = "user") -> dict:
+    def stop_sim(self, origin: str = "user", save: bool = True) -> dict:
         s = self.session
+        if s and save and s.running and self.project:
+            if not s.save_flash(self.flash_path()):
+                self.log("app", "flash not saved", str(s.flash_save_result.get("error", "timeout")))
         if s:
             if self.recorder:
                 self.stop_recording()
@@ -500,6 +548,35 @@ class Workspace:
         if origin == "agent":
             self.log(origin, "touch", f"{part} ({x}, {y}) {'down' if down else 'up'}")
         return {"part": part, "x": x, "y": y, "down": down}
+
+    def press_key(self, part: str, key: str, down: bool | None = None, ms: int = 120, origin: str = "user") -> dict:
+        """Press a keypad key: down=True/False holds or releases it; otherwise a press of `ms` emulated ms."""
+        p = self._need_project()
+        q = p.part(part)
+        if q["type"] != "keypad":
+            raise WorkspaceError(f"{part} is not a keypad")
+        labels = list(q.get("keys", "123A456B789C*0#D"))
+        if key not in labels:
+            raise WorkspaceError(f"{part} has no key '{key}' (keys: {''.join(labels)})")
+        s = self._sess()
+        if down is not None:
+            s.send({"t": "part", "id": part, "key": key, "down": bool(down)})
+            return {"part": part, "key": key, "down": down}
+        s.send({"t": "part", "id": part, "key": key, "down": True})
+        s.run_for(ms / 1000.0)
+        s.send({"t": "part", "id": part, "key": key, "down": False})
+        s.run_for(0.05)
+        if origin == "agent":
+            self.log(origin, "press key", f"{part} {key}")
+        return {"part": part, "key": key}
+
+    def type_keys(self, part: str, keys: str, ms: int = 120, gap_ms: int = 120, origin: str = "user") -> dict:
+        """Press keys one after the other (each `ms` down, `gap_ms` up), like a person typing."""
+        for k in keys:
+            self.press_key(part, k, ms=ms, origin="silent")
+            self._sess().run_for(gap_ms / 1000.0)
+        self.log(origin, "type keys", f"{part} '{keys}'")
+        return {"part": part, "keys": keys}
 
     def turn_encoder(self, part: str, detents: int, origin: str = "user") -> dict:
         """Turn a rotary encoder: positive = clockwise. Each detent is a full quadrature cycle (2 ms per phase)."""

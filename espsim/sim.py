@@ -68,6 +68,7 @@ class SimOptions:
     realtime: bool = True
     max_seconds: float | None = None
     extra_args: list = field(default_factory=list)
+    flash_image: Path | None = None        # a whole-flash image to boot (persisted between runs)
 
 
 class SimSession:
@@ -108,6 +109,8 @@ class SimSession:
         self.analog_in: dict[int, float] = {}
         self.part_values: dict[str, dict] = {}    # live sensor values, re-applied after a restart
         self._recorders: list = []
+        self._flash_saved = threading.Event()
+        self.flash_save_result: dict = {}
         self._ws_stack = contextlib.ExitStack()
 
     # ------------------------------------------------------------------ lifecycle
@@ -115,8 +118,11 @@ class SimSession:
         o = self.opt
         rom_chip = {"s3": "esp32s3_rev0_rom.elf", "esp32": "esp32_rev300_rom.elf", "c3": "esp32c3_rev3_rom.elf",
                     "c6": "esp32c6_rev0_rom.elf", "p4": "esp32p4_rev300_rom.elf"}.get(o.chip)
-        cmd = [str(paths.engine_binary()), "--chip", o.chip, "--boot", "rom", "--console", o.console,
-               "--bootloader", str(self.fw.bootloader), "--ptable", str(self.fw.partitions), "--app", str(self.fw.app), "--no-dump"]
+        cmd = [str(paths.engine_binary()), "--chip", o.chip, "--boot", "rom", "--console", o.console, "--no-dump"]
+        if o.flash_image:
+            cmd += ["--flash-image", str(o.flash_image)]
+        else:
+            cmd += ["--bootloader", str(self.fw.bootloader), "--ptable", str(self.fw.partitions), "--app", str(self.fw.app)]
         cmd += ["--board", f"custom:{self.circuit_path}"]
         if rom_chip and (paths.rom_dir() / rom_chip).exists():
             cmd += ["--rom", str(paths.rom_dir() / rom_chip)]
@@ -174,6 +180,14 @@ class SimSession:
         for pid, vals in self.part_values.items():
             self.send({"t": "part", "id": pid, **vals})
         self._emit("started", {"port": self.port, "cmd": cmd})
+
+    def save_flash(self, path: Path, timeout: float = 5.0) -> bool:
+        """Ask the running engine to write its flash to `path`."""
+        if not self.running:
+            return False
+        self._flash_saved.clear()
+        self.send({"t": "save_flash", "path": str(path)})
+        return self._flash_saved.wait(timeout) and bool(self.flash_save_result.get("ok"))
 
     def stop(self) -> None:
         self._stop.set()
@@ -289,6 +303,9 @@ class SimSession:
             evs = [{"t": c / hz, "bus": b, "dev": d, "addr": a, "dir": di, "data": data, "len": n, "rx": rx}
                    for c, b, d, a, di, data, n, rx in j.get("ev", [])]
             self.signals.add_bus(evs, int(j.get("dropped", 0)))
+        elif t == "flash_saved":
+            self.flash_save_result = j
+            self._flash_saved.set()
         elif t == "paused":
             with self._cond:
                 self.paused = bool(j.get("v"))

@@ -107,3 +107,30 @@ def test_motion_parts_with_real_libraries(ws):
     assert st["nema"]["angle"] == 180.0 and st["geared"]["angle"] == 90.0
     assert st["segs"]["on"] and st["segs"]["segments"][3] == 0x4f          # "3"
     assert any(st["matrix"]["devices"][0]["digits"])
+
+
+def test_espos_sd_keypad_wifi_and_persistent_flash(ws, tmp_path):
+    """espOS: SD card (SD library), keypad (Keypad library), Wi-Fi scan/connect, flash kept between runs."""
+    import shutil
+    proj = tmp_path / "espos"
+    shutil.copytree(paths.ROOT / "examples" / "espos", proj, ignore=shutil.ignore_patterns("build", ".espsim", "sd"))
+    ws.open_project(str(proj))
+    ws.start_sim()
+    assert ws.wait_serial("espOS ready", 60, since=0)["found"]
+    assert ws.wait_serial(r"sd: SDHC, 64 MB", 1, since=0)["found"]
+    ws.serial_send("write /sd/t.txt hello sd")
+    assert ws.wait_serial("wrote", 10)["found"]
+    off = ws.sim_state()["serial_offset"]
+    ws.press_key("keypad", "A")                          # A = ls /sd
+    assert ws.wait_serial(r"t\.txt\s+9", 10, since=off)["found"]
+    ws.serial_send("wifi scan")
+    assert ws.wait_serial(r" 3 Neighbour-5G", 40)["found"]
+    ws.serial_send("wifi save espsim-home espsim-pass")
+    assert ws.wait_serial("credentials saved", 40)["found"]
+    ws.stop_sim()
+    ws.start_sim(build_first=False)                      # a new run: the flash and the SD image are kept
+    assert ws.wait_serial(r"boot #2", 60, since=0)["found"]
+    assert ws.wait_serial(r"connected, IP 10\.0\.2\.15", 30, since=0)["found"]
+    ws.serial_send("cat /sd/t.txt")
+    assert ws.wait_serial("hello sd", 10)["found"]
+    assert ws.sim_state()["parts"]["sd"]["writes"] > 0

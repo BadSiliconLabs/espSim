@@ -92,6 +92,8 @@ ESP-IDF `idf-hello`, `idf-blink`. An ESP-IDF project has `"framework": "esp-idf"
 | `servo` | pwm | Angle from the 50 Hz pulse width. |
 | `buzzer` | io | Tone from the PWM frequency. |
 | `relay`, `logic_probe` | in / io | Level display. |
+| `keypad` | r1..r4, c1..c4 | Button matrix: a pressed key connects its row and column, so any scan direction works (Keypad library). Click keys on the canvas, or `press_key` / `type_keys`. |
+| `sd_card` | sclk, mosi, miso, cs | microSD in SPI mode (SD library), backed by `sd/sd.img` in the project: created and FAT-formatted on first run, kept between runs, mountable on the host (`mount -o loop`). |
 | `max7219` | din, clk, cs | LED matrix or 7-segment chain (`chain`, `shape`), bit-banged or hardware SPI (MD_MAX72XX). |
 | `tm1637` | clk, dio | 4/6-digit 7-segment display (TM1637 library). |
 | `rotary_encoder` | clk, dt, (sw) | KY-040: turn with the mouse wheel or the arrows on the canvas, or `turn_encoder` over MCP. Works with polling code and the PCNT (ESP32Encoder: `attachHalfQuad(DT, CLK)`). |
@@ -109,6 +111,15 @@ Sensor values are live controls: sliders in Properties (or `set_sensor` over MCP
 while it runs; when stopped they set the start values. Each sensor tile shows how often the firmware read it.
 Clicking a display that has a touch controller touches it. `examples/sensors` uses all sensors with their usual
 Arduino libraries. `examples/motion` uses the LED drivers, the encoder and both steppers.
+
+`examples/espos` is a small operating environment: a shell on the serial console and the keypad, files on the SD card
+(`/sd`) and in the internal flash (`/flash`, LittleFS), a Wi-Fi manager (scan, connect, saved credentials, HTTP
+download into a file) and a TFT with status bar and console.
+
+The simulated board keeps its flash between runs like a real one (`.espsim/flash.bin`: NVS, LittleFS, saved Wi-Fi);
+each run writes the new bootloader, partition table and app over it. Simulation > Erase simulated flash (or
+`erase_sim_flash`) starts blank. On the virtual network, 10.0.2.2 is the host itself (as in QEMU), so firmware can
+reach servers on the development machine, e.g. `http://10.0.2.2:8000/`.
 
 Boards: `esp32s3-devkitc-1` (N8), `esp32s3-devkitc-1-n16r8` (octal PSRAM), `esp32-devkitc` (classic ESP32, beta)
 and `esp32c3-devkitm-1` (beta). All parts and sensors run on the three chips; the S3 is the most complete in the engine.
@@ -128,9 +139,9 @@ headless workspace with the same behaviour.
 
 Tools: `get_status`, `list_catalog`, `open_project`, `new_project`, `add_part`, `update_part`, `remove_part`,
 `arrange_parts`, `set_board`, `set_sim_config`, `validate_circuit`, `list_files`, `read_file`, `write_file`, `build`,
-`search_libraries`, `install_library`, `list_libraries`, `start_simulation`, `stop_simulation`,
+`search_libraries`, `install_library`, `list_libraries`, `start_simulation`, `stop_simulation`, `erase_sim_flash`,
 `rebuild_and_restart`, `pause_simulation`, `resume_simulation`, `reset_board`, `get_sim_state`, `run_for`,
-`press_button`, `release_button`, `set_switch`, `turn_encoder`, `set_voltage`, `set_sensor`, `set_gpio_input`, `send_serial`, `touch`,
+`press_button`, `release_button`, `set_switch`, `press_key`, `type_keys`, `turn_encoder`, `set_voltage`, `set_sensor`, `set_gpio_input`, `send_serial`, `touch`,
 `read_serial`, `wait_for_serial`, `screenshot` (returns the image), `start_recording`, `stop_recording`,
 `list_signals`, `measure_signal`, `decode_signal`, `bus_log`, `export_vcd`, `list_serial_ports`, `flash_firmware`,
 `get_activity_log`.
@@ -151,7 +162,8 @@ Tools: `get_status`, `list_catalog`, `open_project`, `new_project`, `add_part`, 
   `engine/ESP32SIM_UPSTREAM_COMMIT`. The espSim changes are one reviewable commit on top: a chip-neutral
   board wired from JSON (`esp-soc/src/custom_board.rs`, `--board custom:<file>`), SSD1306/SH1106 and
   HD44780/PCF8574 models, sensors (BME280, MPU6050, DHT, DS18B20, HC-SR04) and touch controllers (XPT2046, FT6206),
-  MAX7219/TM1637/encoder/stepper models, the FPU enabled out of reset (float code in C++ global constructors
+  MAX7219/TM1637/encoder/stepper models, SD card (SPI mode, image file), keypad matrix, flash saving, the gateway as
+  the host on the NAT, the FPU enabled out of reset (float code in C++ global constructors
   crashed before), and protocol messages for several displays, part states, probe edges, analog input, part input, pause/resume.
 - `espsim/` is the Qt-free core (project, catalog, builder, sim session, analyzer, renderer, flasher, workspace,
   RPC, MCP); `espsim/gui/` is the app.

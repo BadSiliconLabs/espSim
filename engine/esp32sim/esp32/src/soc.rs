@@ -238,6 +238,7 @@ impl esp_soc::SocBus for SocBus {
     fn analog_set(&mut self, pin: u8, src: esp_periph::AnalogSource) { self.periph.adc.analog.set(pin, src); }
     fn set_touch_input(&mut self, pin: u8, touched: bool) { self.periph.adc.set_touch_input(pin, touched); }
     fn has_touch_pad(&self, pin: u8) -> bool { crate::adc::touch_pin(pin) }
+    fn flash_contents(&self) -> Option<&[u8]> { Some(&self.flash) }
     fn pwm_output(&self, pin: u8) -> Option<(f64, u32)> {
         self.periph.pwm_output(pin as u32)
     }
