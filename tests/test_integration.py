@@ -193,7 +193,7 @@ def test_espos_app_suite_on_the_keyboard(ws, tmp_path):
 
 
 def test_espos_scroll_wheel_and_power_button(ws, tmp_path):
-    """Side controls: the encoder scrolls (one tile in the launcher) and clicks; the power button
+    """Side controls: the encoder scrolls the launcher list and clicks; the power button
     blanks the screen on a short press and powers off into deep sleep on a long one (ext0 wake)."""
     import shutil
     proj = tmp_path / "espos"
@@ -202,7 +202,7 @@ def test_espos_scroll_wheel_and_power_button(ws, tmp_path):
     ws.start_sim()
     assert ws.wait_serial("espOS ready", 90, since=0)["found"]
     bl = lambda: ws.sim_state()["parts"]["tft"]["backlight"]
-    ws.type_text("{ESC}"); ws.run_for(1.5)                  # launcher, first tile (calc)
+    ws.type_text("{ESC}"); ws.run_for(1.5)                  # launcher, first app (calc)
     for _ in range(3):
         ws.turn_encoder("wheel", 1); ws.run_for(0.15)
     off = ws.sim_state()["serial_offset"]
