@@ -202,8 +202,8 @@ def test_espos_scroll_wheel_and_power_button(ws, tmp_path):
     ws.start_sim()
     assert ws.wait_serial("espOS ready", 90, since=0)["found"]
     bl = lambda: ws.sim_state()["parts"]["tft"]["backlight"]
-    ws.type_text("{ESC}"); ws.run_for(1.5)                  # launcher, first app (calc)
-    for _ in range(3):
+    ws.type_text("{ESC}"); ws.run_for(1.5)                  # launcher, first app: battery, calc, clock, edit, files
+    for _ in range(4):
         ws.turn_encoder("wheel", 1); ws.run_for(0.15)
     off = ws.sim_state()["serial_offset"]
     ws.press("wheel", 150); ws.run_for(1.5)
@@ -223,6 +223,30 @@ def test_espos_scroll_wheel_and_power_button(ws, tmp_path):
     ws.press("power", 200)
     assert ws.wait_serial(r"woke from power off", 60, since=off)["found"]
     assert ws.wait_serial("espOS ready", 60, since=off)["found"]
+
+
+def test_espos_battery(ws, tmp_path):
+    """The battery part: MAX17048 over I2C, CHRG/STDBY pins, warnings, power-off when empty."""
+    import shutil
+    proj = tmp_path / "espos"
+    shutil.copytree(paths.ROOT / "examples" / "espos", proj, ignore=shutil.ignore_patterns("build", ".espsim", "sd"))
+    ws.open_project(str(proj))
+    ws.start_sim()
+    assert ws.wait_serial(r"battery: MAX17048, 8\d%", 90, since=0)["found"]
+    assert ws.wait_serial("espOS ready", 60, since=0)["found"]
+    off = ws.sim_state()["serial_offset"]
+    ws.set_sensor("battery", {"usb": 1})
+    assert ws.wait_serial("battery: USB power, charging", 8, since=off)["found"]
+    ws.type_text("battery\n"); ws.run_for(1.2)
+    assert ws.wait_serial(r"power\s+USB, charging", 5, since=off)["found"]
+    ws.set_sensor("battery", {"usb": 0, "soc": 22, "load_ma": 1500, "speed": 600})
+    for warn in ("20% left", "10% left", "5% left", "empty, powering off"):
+        assert ws.wait_serial("battery: " + warn, 40, since=off)["found"], warn
+    ws.run_for(1.5)
+    assert not ws.sim_state()["parts"]["tft"]["on"]
+    ws.set_sensor("battery", {"usb": 1}); ws.run_for(0.5)
+    ws.press("power", 200)
+    assert ws.wait_serial("woke from power off", 60, since=off)["found"]
 
 
 def test_espos_shell_pipes_man_and_nano(ws, tmp_path):

@@ -24,7 +24,7 @@
 //! frame per display (type 6), a `parts` JSON message with every part's state, and `edges`, the
 //! timestamped GPIO transitions the logic analyzer draws.
 use crate::board::{BoardEdge, BoardModel, SpiPins, VirtualCycle};
-use crate::devices::{Tca8418, SdCard, Max7219Chain, StepDir, Tm1637, Uln2003, Bme280, DcsPanel, Dht, Ds18b20, Ft5x06, Ft5x06Points, HcSr04, Hd44780, Mpu6050, Oled, OledI2c, OledKind, Pcf8574Lcd,
+use crate::devices::{Battery, Max17048I2c, Tca8418, SdCard, Max7219Chain, StepDir, Tm1637, Uln2003, Bme280, DcsPanel, Dht, Ds18b20, Ft5x06, Ft5x06Points, HcSr04, Hd44780, Mpu6050, Oled, OledI2c, OledKind, Pcf8574Lcd,
                      RegI2c, SpiBitBang, Ws2812Chain, Xpt2046};
 use crate::json::{parse_json, Json};
 use esp_periph::i2c::I2cDevice;
@@ -120,6 +120,10 @@ enum Kind {
     Sd { card: SdCard, cs: u8, last_cs: bool },
     Keypad { rows: Vec<u8>, cols: Vec<u8>, keys: Vec<String>, pressed: Vec<bool>, ncols: usize, ctrl: Option<(String, u8, u8)> },
     Tca { state: Arc<Mutex<Tca8418>>, addr: u8, pins: Option<(u8, u8)>, irq: Option<u8>, irq_low: bool },
+    /// a LiPo cell with a TP4056-style charger (CHRG/STDBY outputs), a MAX17048 fuel gauge on I2C and
+    /// a voltage divider to an ADC pin; each of the three is optional
+    Battery { state: Arc<Mutex<Battery>>, gauge: Option<(u8, Option<(u8, u8)>)>, chrg: Option<u8>, stdby: Option<u8>,
+              adc: Option<u8>, ratio: f64, levels: (bool, bool), adc_sent: f32 },
 }
 
 struct Part { id: String, kind: Kind }
@@ -285,6 +289,16 @@ impl CustomBoard {
                 let n = keys.len().max(rows.len() * cols.len());
                 Kind::Keypad { rows, cols, keys, pressed: vec![false; n], ncols, ctrl }
             }
+            "battery" | "lipo" => {
+                let fv = |k: &str, d: f64| p.get(k).and_then(Json::as_f64).unwrap_or(d);
+                let mut b = Battery::new(fv("capacity_mah", 2000.0), fv("soc", 80.0) / 100.0);
+                b.load_ma = fv("load_ma", 120.0); b.charge_ma = fv("charge_ma", 500.0); b.speed = fv("speed", 60.0).max(0.0);
+                b.usb = match p.get("usb") { Some(Json::Bool(u)) => *u, Some(v) => v.as_f64().map_or(false, |x| x >= 0.5), None => false };
+                let gauge = !matches!(p.get("gauge"), Some(Json::Bool(false)) | Some(Json::Int(0)));
+                Kind::Battery { state: Arc::new(Mutex::new(b)), gauge: gauge.then(|| (p.i64_or("addr", 0x36) as u8, pin_of(p, "sda").zip(pin_of(p, "scl")))),
+                                chrg: pin_of(p, "chrg"), stdby: pin_of(p, "stdby"), adc: pin_of(p, "adc"), ratio: fv("divider", 0.5).clamp(0.01, 1.0),
+                                levels: (true, true), adc_sent: -1.0 }
+            }
             "tca8418" => {
                 Kind::Tca { state: Arc::new(Mutex::new(Tca8418::new())), addr: p.i64_or("addr", 0x34) as u8,
                             pins: pin_of(p, "sda").zip(pin_of(p, "scl")), irq: pin_of(p, "int"), irq_low: false }
@@ -395,6 +409,30 @@ impl CustomBoard {
     }
 
     /// Keypad controllers drive INT low while an event waits: follow their state with the pin.
+    /// Advance the batteries to now; schedule CHRG/STDBY changes; return divider voltages that changed.
+    fn battery_sync(&mut self) -> Vec<(u8, f32)> {
+        let now = self.now;
+        let secs = now as f64 / (self.cpu * 1e6);
+        let mut sched = Vec::new();
+        let mut adc = Vec::new();
+        for p in &mut self.parts {
+            if let Kind::Battery { state, chrg, stdby, adc: apin, ratio, levels, adc_sent, .. } = &mut p.kind {
+                let mut b = state.lock().unwrap();
+                b.step(secs);
+                let lv = (!b.charging(), !b.full());                       // open drain: low = active
+                if let Some(g) = chrg { if lv.0 != levels.0 { sched.push((*g, lv.0)); } }
+                if let Some(g) = stdby { if lv.1 != levels.1 { sched.push((*g, lv.1)); } }
+                *levels = lv;
+                if let Some(g) = apin {
+                    let v = (b.voltage() * *ratio).min(3.3) as f32;
+                    if (v - *adc_sent).abs() > 0.001 { *adc_sent = v; adc.push((*g, v)); }
+                }
+            }
+        }
+        for (pin, lvl) in sched { self.schedule(pin, &[(now, lvl)]); }
+        adc
+    }
+
     fn tca_irq_sync(&mut self) {
         let now = self.now;
         let mut sched = Vec::new();
@@ -575,6 +613,15 @@ impl BoardModel for CustomBoard {
             if p.id != id { continue; }
             match &mut p.kind {
                 Kind::Bme { state, .. } => state.lock().unwrap().set(f("temperature"), f("humidity"), f("pressure")),
+                Kind::Battery { state, .. } => {
+                    let mut b = state.lock().unwrap();
+                    if let Some(v) = f("soc") { b.soc = (v / 100.0).clamp(0.0, 1.0); }
+                    if let Some(v) = f("load_ma") { b.load_ma = v.max(0.0); }
+                    if let Some(v) = f("charge_ma") { b.charge_ma = v.max(0.0); }
+                    if let Some(v) = f("speed") { b.speed = v.max(0.0); }
+                    if let Some(v) = f("capacity_mah") { b.capacity_mah = v.max(1.0); }
+                    match msg.get("usb") { Some(Json::Bool(u)) => b.usb = *u, Some(v) => if let Some(x) = v.as_f64() { b.usb = x >= 0.5; }, None => {} }
+                }
                 Kind::Mpu { state, .. } => {
                     let mut m = state.lock().unwrap();
                     for (i, k) in ["ax", "ay", "az"].iter().enumerate() { if let Some(v) = f(k) { m.accel[i] = v.clamp(-16.0, 16.0); } }
@@ -695,6 +742,8 @@ impl BoardModel for CustomBoard {
         }).collect()
     }
 
+    fn take_analog(&mut self) -> Vec<(u8, f32)> { self.battery_sync() }
+
     fn take_bus_json(&mut self) -> Option<String> {
         let (events, dropped) = { let mut l = self.bus_log.lock().unwrap(); (std::mem::take(&mut l.0), std::mem::take(&mut l.1)) };
         if events.is_empty() && dropped == 0 { return None; }
@@ -727,6 +776,7 @@ impl BoardModel for CustomBoard {
             Kind::Ft { irq: Some(pin), .. } => Some(vec![(*pin, true)]),
             Kind::Keypad { rows, cols, .. } => Some(rows.iter().chain(cols.iter()).map(|&g| (g, true)).collect()),
             Kind::Tca { irq: Some(pin), .. } => Some(vec![(*pin, true)]),
+            Kind::Battery { chrg, stdby, .. } => Some(chrg.iter().chain(stdby.iter()).map(|&g| (g, true)).collect()),   // released
             Kind::Encoder { clk, dt, sw, pressed, .. } => Some([(*clk, true), (*dt, true)].into_iter().chain(sw.map(|s| (s, !*pressed))).collect()),
             _ => None,
         }).flatten().collect()
@@ -838,6 +888,11 @@ impl BoardModel for CustomBoard {
                 Kind::Sd { card, .. } => {
                     let _ = write!(s, "{{\"present\":{},\"blocks\":{},\"reads\":{},\"writes\":{},\"error\":{}}}", card.present(), card.blocks, card.reads, card.writes,
                                    card.error.as_ref().map_or("null".to_string(), |e| format!("\"{}\"", Self::json_str(e))));
+                }
+                Kind::Battery { state, .. } => {
+                    let b = state.lock().unwrap();
+                    let _ = write!(s, "{{\"soc\":{:.2},\"voltage\":{:.3},\"current_ma\":{:.0},\"usb\":{},\"charging\":{},\"full\":{},\"load_ma\":{:.0},\"speed\":{}}}",
+                                   b.soc * 100.0, b.voltage(), b.current_ma, b.usb, b.charging(), b.full(), b.load_ma, b.speed);
                 }
                 Kind::Tca { state, irq_low, .. } => {
                     let t = state.lock().unwrap();
@@ -963,6 +1018,10 @@ impl CustomBoard {
                 Kind::Bme { state, addr, pins } => {
                     let buses: &[u8] = if pins.is_some() { &[0, 1] } else { &[0] };
                     for &bus in buses { v.push((bus, *addr, p.id.clone(), Box::new(RegI2c::new(state.clone(), *pins)))); }
+                }
+                Kind::Battery { state, gauge: Some((addr, pins)), .. } => {
+                    let buses: &[u8] = if pins.is_some() { &[0, 1] } else { &[0] };
+                    for &bus in buses { v.push((bus, *addr, p.id.clone(), Box::new(Max17048I2c::new(state.clone(), *pins)))); }
                 }
                 Kind::Tca { state, addr, pins, .. } => {
                     let buses: &[u8] = if pins.is_some() { &[0, 1] } else { &[0] };

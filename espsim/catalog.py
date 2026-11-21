@@ -210,6 +210,29 @@ _add(PartSpec("sd_card", "microSD card (SPI)", "Storage",
                PropSpec("seed", "str", "", "folder copied into the card when the image is created")),
               size=(90, 60), arduino_libs=("SD",)))
 
+# ---- power --------------------------------------------------------------------------------
+_add(PartSpec("battery", "LiPo battery + charger + fuel gauge", "Power",
+              "A 1-cell LiPo with a TP4056-style charger and a MAX17048 fuel gauge (I2C 0x36, Adafruit_MAX1704X / "
+              "SparkFun MAX1704x). Wire any of: SDA/SCL for the gauge (voltage, %, charge rate), CHRG and STDBY (open drain, "
+              "low = charging / charged; use INPUT_PULLUP), ADC (the cell through a divider, `divider` x V). The charge "
+              "drains with `load_ma`, or charges with `charge_ma` while USB is in (click the battery while running). "
+              "`speed` runs battery time faster: 60 = an hour of battery per simulated minute.",
+              (PinSpec("sda", "bus", required=False, desc="fuel gauge I2C data"),
+               PinSpec("scl", "bus", required=False, desc="fuel gauge I2C clock"),
+               PinSpec("chrg", "in", required=False, desc="charger CHRG: low while charging (open drain)"),
+               PinSpec("stdby", "in", required=False, desc="charger STDBY: low when charged (open drain)"),
+               PinSpec("adc", "analog", required=False, desc="battery voltage through a divider (ADC pin)")),
+              (PropSpec("capacity_mah", "int", 2000, "capacity, mAh"),
+               PropSpec("divider", "float", 0.5, "ADC divider ratio: the ADC pin gets divider x the cell voltage"),
+               PropSpec("gauge", "bool", True, "fit the MAX17048 fuel gauge"),
+               PropSpec("addr", "int", 0x36, "fuel gauge I2C address")),
+              size=(150, 80), arduino_libs=("Adafruit MAX1704X",),
+              controls=(ControlSpec("soc", "Charge", 0, 100, 80.0, "%", 1),
+                        ControlSpec("usb", "USB power", 0, 1, 0.0, "", 1),
+                        ControlSpec("load_ma", "Load", 0, 2000, 120.0, "mA", 5),
+                        ControlSpec("charge_ma", "Charge current", 0, 2000, 500.0, "mA", 10),
+                        ControlSpec("speed", "Time speed", 0, 3600, 60.0, "x", 1))))
+
 # ---- sensors ------------------------------------------------------------------------------
 TEMP = ControlSpec("temperature", "Temperature", -40, 85, 22.0, "C", 0.1)
 _add(PartSpec("bme280", "BME280 temperature / humidity / pressure", "Sensors",

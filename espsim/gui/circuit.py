@@ -227,6 +227,8 @@ class PartItem(QGraphicsObject):
             return 4 * 40 + 24, 4 * 40 + 36
         if ty == "sd_card":
             return 120, 80
+        if ty == "battery":
+            return 170, 104
         if ty in ("a4988", "uln2003"):
             return 120, 110
         if self.spec and self.spec.controls:
@@ -239,7 +241,8 @@ class PartItem(QGraphicsObject):
         out = []
         if not self.spec:
             return out
-        pins = [ps for ps in self.spec.pins if ps.required or ps.name in self.part.get("pins", {}) or ps.name in ("rst", "bl", "miso", "sda", "scl")]
+        pins = [ps for ps in self.spec.pins if ps.required or ps.name in self.part.get("pins", {}) or ps.name in ("rst", "bl", "miso", "sda", "scl")
+                or (self.part.get("type") == "battery")]
         if self.part.get("type") == "keypad" and self.part.get("ctrl"):
             return out                                      # wired to a controller, not to GPIOs
         if self.part.get("type") in ("ssd1306", "sh1106"):
@@ -294,7 +297,7 @@ class PartItem(QGraphicsObject):
             p.drawRect(QRectF(lp.x() - TERM / 2, lp.y() - TERM / 2, TERM, TERM))
             p.setPen(QColor("#333"))
             lab = name + (f" {wired[name]}" if name in wired else "")
-            p.drawText(QRectF(lp.x() - 44, lp.y() - 7, 40, 14), Qt.AlignRight | Qt.AlignVCenter, lab)
+            p.drawText(QRectF(lp.x() - 60, lp.y() - 7, 56, 14), Qt.AlignRight | Qt.AlignVCenter, lab)
         body = QRectF(8, 22, w - 16, h - 30)
         self._paint_body(p, body)
         if getattr(self, "highlighted", False):              # pointed at in a wiring menu or dialog
@@ -461,6 +464,33 @@ class PartItem(QGraphicsObject):
                 if i < len(fn) and fn[i] and len(str(fn[i])) <= 2:
                     p.setPen(QColor("#9a3a00")); p.drawText(kr.adjusted(2, 1, -3, 0), Qt.AlignRight | Qt.AlignTop, str(fn[i]))
             return
+        if ty == "battery":
+            # the cell: outline, terminal nub, fill by charge (green / amber / red), the numbers below
+            st = self.state or {}
+            soc = float(st.get("soc", self.part.get("soc", 80.0)))
+            usb = bool(st.get("usb", float(self.part.get("usb", 0)) >= 0.5))
+            cell = QRectF(r.x() + 4, r.y() + 4, r.width() - 22, 34)
+            p.setPen(QPen(QColor("#333"), 2)); p.setBrush(QColor("#f4f4f0"))
+            p.drawRoundedRect(cell, 4, 4)
+            p.setBrush(QColor("#333")); p.drawRect(QRectF(cell.right(), cell.y() + 10, 6, 14))
+            col = QColor("#3aa655") if soc > 40 else QColor("#d9a400") if soc > 15 else QColor("#d23c3c")
+            p.setPen(Qt.NoPen); p.setBrush(col)
+            p.drawRect(QRectF(cell.x() + 3, cell.y() + 3, (cell.width() - 6) * max(0.0, min(100.0, soc)) / 100, cell.height() - 6))
+            p.setPen(QColor("#111")); p.setFont(QFont(MONO, 9, QFont.Bold))
+            p.drawText(cell, Qt.AlignCenter, f"{soc:.0f}%")
+            p.setFont(QFont(MONO, 7)); p.setPen(QColor("#333"))
+            if st:
+                v, ma = st.get("voltage", 0.0), st.get("current_ma", 0.0)
+                state = "full" if st.get("full") else "charging" if st.get("charging") else "on battery"
+                p.drawText(QRectF(r.x() + 4, r.y() + 42, r.width() - 8, 12), Qt.AlignLeft, f"{v:.2f} V  {ma:+.0f} mA")
+                p.drawText(QRectF(r.x() + 4, r.y() + 54, r.width() - 8, 12), Qt.AlignLeft, f"{state}  x{st.get('speed', 0):g}")
+            else:
+                p.drawText(QRectF(r.x() + 4, r.y() + 42, r.width() - 8, 24), Qt.AlignLeft,
+                           f"{self.part.get('capacity_mah', 2000)} mAh\nload {self.part.get('load_ma', 120)} mA")
+            p.setPen(QColor("#2f6db5") if usb else QColor("#999"))
+            p.drawText(QRectF(r.x() + 4, r.bottom() - 12, r.width() - 8, 12), Qt.AlignLeft,
+                       ("USB in" if usb else "USB out") + ("  (click: unplug)" if usb and self.running else "  (click: plug in)" if self.running else ""))
+            return
         if ty == "sd_card":
             p.setPen(QPen(QColor("#222"), 1)); p.setBrush(QColor("#2c4a7a"))
             card = QRectF(r.center().x() - 22, r.y() + 2, 44, 34)
@@ -590,6 +620,11 @@ class PartItem(QGraphicsObject):
                     self.view.buttonChanged.emit(self.pid, True)
                 e.accept()
                 return
+            if self.running and ty == "battery" and self._body_hit(e.pos()):
+                usb = bool((self.state or {}).get("usb", False))
+                self.view.sensorSet.emit(self.pid, "usb", 0.0 if usb else 1.0)    # plug / unplug USB
+                e.accept()
+                return
             if self.running and ty in ("button", "switch") and self._body_hit(e.pos()):
                 if ty == "button":
                     self.pressed = True
@@ -676,6 +711,7 @@ class CircuitView(QGraphicsView):
     analogChanged = Signal(str, float)
     touched = Signal(str, int, int, bool)
     encoderTurned = Signal(str, int)
+    sensorSet = Signal(str, str, float)        # part, value name, value (the battery's USB plug)
     keyChanged = Signal(str, str, bool)
     pcTyped = Signal(str)
 

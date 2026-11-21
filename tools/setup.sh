@@ -41,7 +41,7 @@ $A core update-index >/dev/null
 $A core install "esp32:esp32@$CORE_VERSION"
 $A lib install "Adafruit GFX Library" "Adafruit ILI9341" "Adafruit SSD1306" "Adafruit ST7735 and ST7789 Library" \
   "Adafruit NeoPixel" "LiquidCrystal I2C" "Adafruit BME280 Library" "Adafruit BMP280 Library" "Adafruit MPU6050" \
-  "DHT sensor library" "Adafruit Unified Sensor" "OneWire" "DallasTemperature" "XPT2046_Touchscreen" "Adafruit FT6206 Library" "MD_MAX72XX" "TM1637" "AccelStepper" "ESP32Encoder" "Keypad" "Adafruit TCA8418" >/dev/null
+  "DHT sensor library" "Adafruit Unified Sensor" "OneWire" "DallasTemperature" "XPT2046_Touchscreen" "Adafruit FT6206 Library" "MD_MAX72XX" "TM1637" "AccelStepper" "ESP32Encoder" "Keypad" "Adafruit TCA8418" "Adafruit MAX1704X" >/dev/null
 
 step "Optional tools"
 command -v mcopy >/dev/null && echo "mtools: ok (SD card files)" || echo "mtools: missing - install it to edit SD card images (apt install mtools)"

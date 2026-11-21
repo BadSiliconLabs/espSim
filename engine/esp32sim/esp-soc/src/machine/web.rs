@@ -74,6 +74,9 @@ impl<S: Soc> Machine<S> {
             }
         }
         if let Some(bus) = self.bus.board().take_bus_json() { w.send_text(&bus); }
+        for (pin, v) in self.bus.board().take_analog() {               // a battery's divider and the like
+            self.bus.analog_set(pin, esp_periph::AnalogSource::Const(v.clamp(0.0, 3.3)));
+        }
         let (edges, dropped) = self.bus.board().take_probe_edges();
         if !edges.is_empty() || dropped > 0 {
             for chunk in edges.chunks(50_000) {

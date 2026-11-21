@@ -2,6 +2,7 @@
 //! what the SoC model already decoded (GPIO levels, SPI bytes, RMT bit streams). A board owns
 //! them and adds what is module-specific — pin numbers, the visible window of a glass, where
 //! each LED of a chain sits physically.
+pub mod battery;
 pub mod bmi270;
 pub mod bmm150;
 pub mod co5300;
@@ -17,6 +18,7 @@ pub mod ssd1306;
 pub mod timed;
 pub mod ws2812;
 
+pub use battery::{Battery, Max17048I2c};
 pub use bmi270::{Bmi270, BMI270_ADDRESS};
 pub use bmm150::{Bmm150, Bmm150Trim};
 pub use dcs_panel::DcsPanel;
