@@ -92,7 +92,8 @@ ESP-IDF `idf-hello`, `idf-blink`. An ESP-IDF project has `"framework": "esp-idf"
 | `servo` | pwm | Angle from the 50 Hz pulse width. |
 | `buzzer` | io | Tone from the PWM frequency. |
 | `relay`, `logic_probe` | in / io | Level display. |
-| `keypad` | r1..r4, c1..c4 | Button matrix: a pressed key connects its row and column, so any scan direction works (Keypad library). Click keys on the canvas, or `press_key` / `type_keys`. |
+| `keypad` | r1..r4, c1..c4 | Button matrix: a pressed key connects its row and column, so any scan direction works (Keypad library); keypads may share row wires. Labels can be words (`ENTER`, `SHIFT`) with `shift`/`fn` layers. Or wired to a `tca8418` (`ctrl`, `row0`, `col0`). Click keys, type on the PC keyboard, or `press_key` / `type_keys` / `type_text`. |
+| `tca8418` | sda, scl, (int) | I2C keypad controller (8x10): press/release event FIFO and INT (Adafruit_TCA8418). |
 | `sd_card` | sclk, mosi, miso, cs | microSD in SPI mode (SD library), backed by `sd/sd.img` in the project: created and FAT-formatted on first run, kept between runs, mountable on the host (`mount -o loop`). |
 | `max7219` | din, clk, cs | LED matrix or 7-segment chain (`chain`, `shape`), bit-banged or hardware SPI (MD_MAX72XX). |
 | `tm1637` | clk, dio | 4/6-digit 7-segment display (TM1637 library). |
@@ -112,11 +113,12 @@ while it runs; when stopped they set the start values. Each sensor tile shows ho
 Clicking a display that has a touch controller touches it. `examples/sensors` uses all sensors with their usual
 Arduino libraries. `examples/motion` uses the LED drivers, the encoder and both steppers.
 
-`examples/espos` is a small operating environment: a shell on the serial console and the keypad, files on the SD card
-(`/sd`) and in the internal flash (`/flash`, LittleFS), a Wi-Fi manager (scan, connect, saved credentials, HTTP
-download into a file), a TFT with status bar and console, and **apps**: Lua 5.4 scripts in `/sd/apps` with an API for
-the screen, keypad, files and network (`examples/espos/APPS.md`). It ships a graphing calculator that solves equations,
-polynomials and linear systems, `hello` and `sysmon`.
+`examples/espos` is a small operating environment on an ESP32-S3 N16R8 (8 MB PSRAM): a TFT, an SD card, and a QWERTY
+keyboard made of three 4x4 keypads behind a TCA8418 I2C keypad controller. It has a shell (serial and keyboard, with
+history and completion), files on the SD card (`/sd`) and in flash (`/flash`, LittleFS), Wi-Fi with NTP time, and
+**apps**: Lua 5.4 scripts in `/sd/apps` with an API for the screen, keyboard, files and network
+(`examples/espos/APPS.md`). It ships a launcher, file manager, text editor, graphing calculator, Wi-Fi manager, web
+browser, notes, clock, paint, tetris, a Lua console, a hex viewer and a system monitor.
 
 SD card images can be seeded from a project folder (`seed` on the `sd_card` part), browsed and changed in the app
 (Properties of the card: *Files on the card...*) and over MCP (`sd_list`, `sd_read`, `sd_write`, `sd_delete`); writes
@@ -143,11 +145,10 @@ While the app is open the MCP tools drive it (RPC on 127.0.0.1 with a per-run to
 the user sees each change, and the Activity panel marks agent actions. With the app closed, the tools run a
 headless workspace with the same behaviour.
 
-Tools: `get_status`, `list_catalog`, `open_project`, `new_project`, `add_part`, `update_part`, `remove_part`,
-`arrange_parts`, `set_board`, `set_sim_config`, `validate_circuit`, `list_files`, `read_file`, `write_file`, `build`,
+Tools: `get_status`, `list_catalog`, `open_project`, `new_project`, `add_part`, `update_part`, `remove_part`, `arrange_parts`, `set_board`, `set_sim_config`, `validate_circuit`, `list_files`, `read_file`, `write_file`, `build`,
 `search_libraries`, `install_library`, `list_libraries`, `start_simulation`, `stop_simulation`, `erase_sim_flash`,
 `rebuild_and_restart`, `pause_simulation`, `resume_simulation`, `reset_board`, `get_sim_state`, `run_for`,
-`press_button`, `release_button`, `set_switch`, `press_key`, `type_keys`, `turn_encoder`, `set_voltage`, `set_sensor`, `set_gpio_input`, `send_serial`, `touch`,
+`press_button`, `release_button`, `set_switch`, `press_key`, `type_keys`, `type_text`, `turn_encoder`, `set_voltage`, `set_sensor`, `set_gpio_input`, `send_serial`, `touch`,
 `read_serial`, `wait_for_serial`, `screenshot` (returns the image), `start_recording`, `stop_recording`,
 `list_signals`, `measure_signal`, `decode_signal`, `bus_log`, `export_vcd`, `sd_list`, `sd_read`, `sd_write`, `sd_delete`, `list_serial_ports`, `flash_firmware`,
 `get_activity_log`.

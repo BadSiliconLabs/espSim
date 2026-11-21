@@ -1,5 +1,6 @@
 """Fast tests of the core: no engine, no compiler."""
 import json
+from pathlib import Path
 
 import pytest
 
@@ -157,3 +158,17 @@ def test_keypad_validates(proj):
     proj.add_part("keypad")
     assert [i for i in proj.validate() if i.level == "error"] == []
     assert len(proj.part("keypad1")["pins"]) == 8
+
+
+def test_keyboard_map_uses_the_layers():
+    from espsim.service import Workspace
+    ws = Workspace(headless=True)
+    try:
+        ws.open_project(str(Path(__file__).parent.parent / "examples" / "espos"))
+        m = ws.keyboard_map()
+        assert m["a"] == [("kbd_left", "a")]
+        assert m["A"] == [("kbd_left", "SHIFT"), ("kbd_left", "a")]
+        assert m["+"] == [("kbd_left", "FN"), ("kbd_left", "q")]
+        assert m[" "] == [("kbd_right", "SPACE")] and m["ENTER"] == [("kbd_right", "ENTER")]
+    finally:
+        ws.watcher.stop()

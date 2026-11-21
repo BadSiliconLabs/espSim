@@ -111,7 +111,7 @@ def test_motion_parts_with_real_libraries(ws):
 
 
 def test_espos_sd_keypad_wifi_and_persistent_flash(ws, tmp_path):
-    """espOS: SD card (SD library), keypad (Keypad library), Wi-Fi scan/connect, flash kept between runs."""
+    """espOS: SD card (SD library), keyboard (TCA8418), Wi-Fi scan/connect, flash kept between runs."""
     import shutil
     proj = tmp_path / "espos"
     shutil.copytree(paths.ROOT / "examples" / "espos", proj, ignore=shutil.ignore_patterns("build", ".espsim", "sd"))
@@ -122,7 +122,7 @@ def test_espos_sd_keypad_wifi_and_persistent_flash(ws, tmp_path):
     ws.serial_send("write /sd/t.txt hello sd")
     assert ws.wait_serial("wrote", 10)["found"]
     off = ws.sim_state()["serial_offset"]
-    ws.press_key("keypad", "A")                          # A = ls /sd
+    ws.type_text("ls /sd", enter=True)                   # on the QWERTY keyboard (TCA8418)
     assert ws.wait_serial(r"t\.txt\s+9", 10, since=off)["found"]
     ws.serial_send("wifi scan")
     assert ws.wait_serial(r" 3 Neighbour-5G", 40)["found"]
@@ -161,3 +161,32 @@ def test_espos_lua_apps_and_calculator(ws, tmp_path):
         assert ws.wait_serial(re.escape(want), 15, since=off)["found"], line
     ws.serial_send(":quit")
     assert ws.wait_serial(r"calc\.lua ended", 10, since=off)["found"]
+
+
+def test_espos_app_suite_on_the_keyboard(ws, tmp_path):
+    """The launcher and apps, used only through the simulated QWERTY keyboard."""
+    import shutil
+    proj = tmp_path / "espos"
+    shutil.copytree(paths.ROOT / "examples" / "espos", proj, ignore=shutil.ignore_patterns("build", ".espsim", "sd"))
+    ws.open_project(str(proj))
+    ws.start_sim()
+    assert ws.wait_serial("espOS ready", 90, since=0)["found"]
+
+    def ty(t, wait=0.4):
+        ws.type_text(t)
+        ws.run_for(wait)
+    off = ws.sim_state()["serial_offset"]
+    ty("{ESC}", 1.5)                                       # ESC on an empty line: home
+    ty("{ESC}", 0.5)
+    assert ws.wait_serial(r"home\.lua ended", 10, since=off)["found"]
+    ty("run notes\n", 1.2); ty("a", 0.5); ty("Buy milk!\n", 0.6); ty("{ESC}", 0.8)
+    ty("run edit /sd/apps/hi.lua\n", 1.2)
+    ty("for i = 1, 2 do\n  print('hi ' .. i)\n{HOME}end\n", 0.5)
+    ty("{ESC}", 0.6); ty("\n", 0.8)                     # menu: Save
+    ty("{ESC}", 0.6); ty("r\n", 3.0)                    # menu: Run
+    assert ws.wait_serial(r"hi 2", 15, since=off)["found"]
+    ws.run_for(1.0); ty("{ESC}", 0.6); ty("q\n", 1.0)
+    assert ws.wait_serial(r"edit\.lua ended", 10, since=off)["found"]
+    ty("cat /sd/notes.txt\n", 1.0)
+    assert ws.wait_serial(r"\[ \] Buy milk!", 10, since=off)["found"]
+    assert "lua:" not in ws.serial_read(since=off)["text"], "an app raised an error"
