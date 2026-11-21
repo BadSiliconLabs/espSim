@@ -22,7 +22,7 @@ from . import paths
 # Workspace methods the agent may call. Each takes keyword arguments; the ones marked with
 # `origin` get origin="agent".
 METHODS = {
-    "project_info": False, "open_project": True, "new_project": True, "catalog": False, "add_part": True, "update_part": True,
+    "project_info": False, "undo": True, "redo": True, "undo_state": False, "paste_parts": True, "open_project": True, "new_project": True, "catalog": False, "add_part": True, "update_part": True,
     "remove_part": True, "arrange": True, "set_board": True, "set_sim_config": True, "validate": False, "list_files": False, "read_file": False,
     "write_file": True, "build": True, "lib_search": False, "lib_install": True, "lib_list": False, "start_sim": True,
     "stop_sim": True, "erase_sim_flash": True, "restart_sim": True, "rebuild_and_restart": True, "sim_state": False, "pause": True, "resume": True,

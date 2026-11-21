@@ -1,6 +1,8 @@
 """The main window."""
 from __future__ import annotations
 
+import json
+
 import os
 import subprocess
 from pathlib import Path
@@ -209,6 +211,17 @@ class MainWindow(QMainWindow):
         self.a_agent = A("Connect an agent (MCP)...", "robot", None, lambda: AgentDialog(self.rpc.port, self).exec())
         self.a_guide = A("Quick guide", "help", "F1", lambda: QMessageBox.information(self, "espSim", QUICK_GUIDE))
         self.a_about = A("About", "info-circle", None, self.about)
+        # circuit editing: the shortcuts act on the canvas only (the code editor keeps its own undo/copy/paste)
+        self.a_undo = A("Undo", "arrow-back-up", "Ctrl+Z", lambda: self._safe(lambda: self.ws.undo()), "Undo the last change to the circuit")
+        self.a_redo = A("Redo", "arrow-forward-up", "Ctrl+Y", lambda: self._safe(lambda: self.ws.redo()), "Redo")
+        self.a_copy = A("Copy part", "copy", "Ctrl+C", self.copy_part, "Copy the selected part (it can be pasted in another project too)")
+        self.a_paste = A("Paste part", "clipboard", "Ctrl+V", self.paste_part, "Paste a copied part: new name, free place, free pins")
+        self.a_dup = A("Duplicate part", None, "Ctrl+D", lambda: self.selected and self.duplicate_part(self.selected))
+        self.a_del = A("Delete part", "trash", "Delete", lambda: self.selected and self.delete_part(self.selected))
+        for a in (self.a_undo, self.a_redo, self.a_copy, self.a_paste, self.a_dup, self.a_del):
+            a.setShortcutContext(Qt.WidgetWithChildrenShortcut)
+            self.circuit.addAction(a)
+        self.a_redo.setShortcuts([QKeySequence("Ctrl+Y"), QKeySequence("Ctrl+Shift+Z")])
         self.a_folder = A("Open project folder", "folder-open", None, lambda: self.ws.project and QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.ws.project.root))))
 
         m = self.menuBar()
@@ -222,6 +235,12 @@ class MainWindow(QMainWindow):
             f.addAction(a)
         f.addSeparator()
         f.addAction(self.a_quit)
+        e = m.addMenu("&Edit")
+        for a in (self.a_undo, self.a_redo):
+            e.addAction(a)
+        e.addSeparator()
+        for a in (self.a_copy, self.a_paste, self.a_dup, self.a_del):
+            e.addAction(a)
         b = m.addMenu("&Build")
         for a in (self.a_build, self.a_clean, self.a_cancel):
             b.addAction(a)
@@ -318,6 +337,7 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------ events
     def on_event(self, kind: str, payload) -> None:
         if kind == "project":
+            self._update_undo()
             reason = (payload or {}).get("reason")
             if reason == "layout":
                 return
@@ -581,6 +601,33 @@ class MainWindow(QMainWindow):
             if self.selected == pid:
                 self.selected = None
             self._safe(lambda: self.ws.remove_part(pid))
+
+    def copy_part(self) -> None:
+        if not (self.ws.project and self.selected):
+            return
+        part = dict(self.ws.project.part(self.selected))
+        QApplication.clipboard().setText(json.dumps({"espsim_parts": [part]}, indent=1))
+        self.statusBar().showMessage(f"copied {self.selected}", 4000)
+
+    def paste_part(self) -> None:
+        if not self.ws.project:
+            return
+        try:
+            data = json.loads(QApplication.clipboard().text())
+            parts = data["espsim_parts"] if isinstance(data, dict) else data
+            assert isinstance(parts, list) and all(isinstance(p, dict) and p.get("type") for p in parts)
+        except Exception:
+            self.statusBar().showMessage("the clipboard holds no espSim part (copy one first)", 6000)
+            return
+        ids = self._safe(lambda: self.ws.paste_parts(parts))
+        if ids:
+            self.select_part(ids[-1])
+            self.statusBar().showMessage("pasted " + ", ".join(ids), 6000)
+
+    def _update_undo(self) -> None:
+        st = self.ws.undo_state() if self.ws.project else {"can_undo": False, "can_redo": False}
+        self.a_undo.setEnabled(st["can_undo"])
+        self.a_redo.setEnabled(st["can_redo"])
 
     def duplicate_part(self, pid: str) -> None:
         p = self.ws.project.part(pid)

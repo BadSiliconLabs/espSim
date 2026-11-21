@@ -94,6 +94,8 @@ class Workspace:
             self.stop_sim()
             self.project = proj
             self.last_build = None
+            self._history = [self._snapshot()]       # undo / redo of the project (circuit, board, settings)
+            self._hpos = 0
             self._watch()
             self._remember(proj.root)
         self.log(origin, "open project", str(proj.root))
@@ -144,7 +146,75 @@ class Workspace:
         p = self._need_project()
         h = p.save()
         self.watcher.expect(p.file, h)
+        self._record()
         self.emit("project", {"reason": reason, "origin": origin})
+
+    # ------------------------------------------------------------------ undo / redo
+    HISTORY = 100
+
+    def _snapshot(self) -> str:
+        return json.dumps(self.project.data, sort_keys=True) if self.project else ""
+
+    def _record(self) -> None:
+        """A new state of the project: the redo steps after the current one are dropped."""
+        if not self.project:
+            return
+        s = self._snapshot()
+        hist = getattr(self, "_history", None)
+        if hist is None:
+            self._history, self._hpos = [s], 0
+            return
+        if hist[self._hpos] == s:
+            return
+        del hist[self._hpos + 1:]
+        hist.append(s)
+        if len(hist) > self.HISTORY:
+            del hist[0]
+        self._hpos = len(hist) - 1
+
+    def _restore(self, step: int, origin: str) -> dict:
+        p = self._need_project()
+        hist = getattr(self, "_history", [])
+        pos = self._hpos + step
+        if not hist or pos < 0 or pos >= len(hist):
+            raise WorkspaceError("nothing to " + ("undo" if step < 0 else "redo"))
+        with self.lock:
+            self._hpos = pos
+            p.data = json.loads(hist[pos])
+            h = p.save()
+            self.watcher.expect(p.file, h)
+        what = "undo" if step < 0 else "redo"
+        self.log(origin, what, f"step {pos + 1} of {len(hist)}")
+        self.emit("project", {"reason": what, "origin": origin})
+        return self.undo_state()
+
+    def undo(self, origin: str = "user") -> dict:
+        """Go back one change of the project (parts, wiring, positions, board, simulation settings)."""
+        return self._restore(-1, origin)
+
+    def redo(self, origin: str = "user") -> dict:
+        return self._restore(1, origin)
+
+    def undo_state(self) -> dict:
+        hist = getattr(self, "_history", [])
+        return {"can_undo": self._hpos > 0 if hist else False, "can_redo": bool(hist) and self._hpos < len(hist) - 1,
+                "steps": len(hist), "position": self._hpos + 1 if hist else 0}
+
+    def paste_parts(self, parts: list, origin: str = "user") -> list:
+        """Add copies of parts (as copied from a project): new ids, free places, free pins."""
+        p = self._need_project()
+        out = []
+        with self.lock:
+            for src in parts:
+                ty = src.get("type")
+                props = {k: v for k, v in src.items() if k not in ("id", "type", "pins", "x", "y")}
+                part = p.add_part(ty, None, None, props)
+                x, y = p.free_spot(part)
+                part["x"], part["y"] = x, y
+                out.append(part["id"])
+            self.save_project(origin, "edit")
+        self.log(origin, "paste", ", ".join(out))
+        return out
 
     def project_info(self) -> dict:
         p = self._need_project()
@@ -168,6 +238,7 @@ class Workspace:
                 self.emit("error", f"espsim.json has an error and was not reloaded: {e}")
                 return
             self.log("file", "project reloaded", "espsim.json changed on disk")
+            self._record()                            # an outside edit is an undo step too
             self.emit("project", {"reason": "external"})
             circuit_changed = (old_parts != json.dumps(p.parts, sort_keys=True) or old_sim != json.dumps(p.data["sim"], sort_keys=True))
             if circuit_changed and self.auto_restart and self.session and self.session.running:

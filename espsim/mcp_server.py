@@ -154,6 +154,26 @@ def remove_part(id: str) -> str:
 
 
 @mcp.tool()
+def undo() -> str:
+    """Undo the last change to the project (parts, wiring, positions, board, simulation settings), whoever made it
+    (the user in the app, an agent, an edit of espsim.json)."""
+    return _j(B.call("undo"))
+
+
+@mcp.tool()
+def redo() -> str:
+    """Redo the change that undo took back."""
+    return _j(B.call("redo"))
+
+
+@mcp.tool()
+def paste_parts(parts: list[dict]) -> str:
+    """Add copies of parts given as they appear in espsim.json ({"type": ..., properties...}); each gets a new id, a free
+    place on the canvas and free pins (wire them afterwards with update_part)."""
+    return _j(B.call("paste_parts", parts=parts))
+
+
+@mcp.tool()
 def arrange_parts() -> str:
     """Re-place all parts on the canvas without overlaps (layout only, wiring unchanged)."""
     return _j(B.call("arrange"))

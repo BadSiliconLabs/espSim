@@ -211,3 +211,32 @@ def test_power_parts_link_to_their_cell():
     assert any(i.part == "fg" and "not a lipo" in i.message for i in p.validate())
     c = p.engine_circuit()
     assert {q["id"]: q.get("cell") for q in c["parts"] if q["type"] in ("tp4056", "max17048")} == {"chg": "pack", "fg": "nothing"}
+
+
+def test_undo_redo_and_paste():
+    from espsim.service import Workspace
+    import tempfile
+    ws = Workspace(headless=True)
+    try:
+        ws.new_project(tempfile.mkdtemp() + "/u", template="empty")
+        assert ws.undo_state()["can_undo"] is False
+        ws.add_part("led", {"a": 5}, "led1")
+        ws.update_part("led1", pins={"a": 6})
+        assert ws.project.part("led1")["pins"]["a"] == 6
+        ws.undo()
+        assert ws.project.part("led1")["pins"]["a"] == 5
+        ws.undo()
+        assert not any(p["id"] == "led1" for p in ws.project.parts)
+        ws.redo()
+        assert ws.project.part("led1")["pins"]["a"] == 5
+        ids = ws.paste_parts([dict(ws.project.part("led1"))])
+        assert len(ids) == 1 and ids[0] != "led1"
+        new = ws.project.part(ids[0])
+        assert new["pins"].get("a") != 5                     # pasted parts get their own pins
+        ws.undo()
+        assert not any(p["id"] == ids[0] for p in ws.project.parts)
+        assert ws.undo_state()["can_redo"] is True
+        ws.add_part("button", {"io": 7}, "b1")               # a new change drops the redo steps
+        assert ws.undo_state()["can_redo"] is False
+    finally:
+        ws.watcher.stop()
