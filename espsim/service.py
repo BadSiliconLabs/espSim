@@ -425,6 +425,14 @@ class Workspace:
                                      or res["log_tail"][-2000:])
             fw = self.last_build.firmware
         self.stop_sim(origin=origin)
+        for part in p.parts:                                       # new apps / pages from the seed folder
+            if part.get("type") == "sd_card" and part.get("seed"):
+                try:
+                    done = p.sync_sd_seed(part)
+                except Exception as e:                             # mtools missing, a broken image: run anyway
+                    done = [f"could not update the card from {part['seed']}: {e}"]
+                if done:
+                    self.log(origin, "sd card", f"{part['id']}: {len(done)} file(s) from {part['seed']}: " + "; ".join(done[:8]) + (" ..." if len(done) > 8 else ""))
         circuit = p.write_engine_circuit()
         s = p.data["sim"]
         flash_mb = s.get("flash_mb") or p.board.flash_mb

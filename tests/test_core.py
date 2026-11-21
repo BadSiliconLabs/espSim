@@ -240,3 +240,29 @@ def test_undo_redo_and_paste():
         assert ws.undo_state()["can_redo"] is False
     finally:
         ws.watcher.stop()
+
+
+def test_sd_seed_sync_updates_the_card_and_keeps_edits(proj):
+    from espsim import sdimage
+    seed = proj.root / "seed"
+    (seed / "apps").mkdir(parents=True)
+    (seed / "apps" / "a.lua").write_text("v1")
+    (seed / "apps" / "b.lua").write_text("b1")
+    (seed / "gone.txt").write_text("x")
+    part = proj.add_part("sd_card")
+    part["seed"] = "seed"
+    img = proj.ensure_sd_image(part)                            # created: the seed goes in
+    assert sdimage.read(img, "/apps/a.lua") == b"v1"
+    assert proj.sync_sd_seed(part) == [], "nothing changed: nothing read"
+    sdimage.write(img, "/apps/b.lua", b"my edit")               # the user edits one, deletes another
+    sdimage.delete(img, "/gone.txt")
+    (seed / "apps" / "a.lua").write_text("v2")                  # espOS updates three
+    (seed / "apps" / "b.lua").write_text("b2")
+    (seed / "gone.txt").write_text("y")
+    (seed / "new.txt").write_text("n")
+    done = proj.sync_sd_seed(part)
+    assert sdimage.read(img, "/apps/a.lua") == b"v2"
+    assert sdimage.read(img, "/apps/b.lua") == b"b2" and sdimage.read(img, "/backup/apps/b.lua") == b"my edit"
+    assert sdimage.read(img, "/new.txt") == b"n"
+    assert not any(e["path"] == "/gone.txt" for e in sdimage.listing(img, "/")), "deleted stays deleted"
+    assert any("backup" in d for d in done) and len(done) == 3

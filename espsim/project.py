@@ -464,11 +464,56 @@ class Project:
             mkfs = shutil.which("mkfs.fat") or shutil.which("mkfs.vfat") or "/sbin/mkfs.fat"
             subprocess.run([mkfs, "-F", "32" if size >= (256 << 20) else "16", "-n", "ESPSIM", str(img)],
                            check=True, capture_output=True)
-            seed = part.get("seed")
-            if seed and (self.root / seed).is_dir():
-                from . import sdimage
-                sdimage.import_dir(img, self.root / seed)
+            self.sync_sd_seed(part, img)
         return img
+
+    def sync_sd_seed(self, part: dict, img: Path | None = None) -> list[str]:
+        """Bring the card's copy of the part's seed folder up to date (at every simulation start).
+
+        .espsim/seed-<id>.json remembers what each seed file was when it was last copied in, so only
+        the seed files changed since then are looked at. A card file that someone changed (it is
+        neither the old seed nor the new one) is kept as /backup/<path> before the new one goes in;
+        a seed file deleted from the card stays deleted. Returns what was done, one line per file."""
+        seed = part.get("seed")
+        if not seed or not (self.root / seed).is_dir():
+            return []
+        import hashlib
+        from . import sdimage
+        img = img or self.ensure_sd_image(part)
+        man_path = self.root / ".espsim" / f"seed-{part['id']}.json"
+        try:
+            manifest = json.loads(man_path.read_text())
+        except (OSError, ValueError):
+            manifest = {}
+        h = lambda b: hashlib.sha1(b).hexdigest()
+        todo = []
+        for f in sorted((self.root / seed).rglob("*")):
+            if f.is_file():
+                rel = "/" + f.relative_to(self.root / seed).as_posix()
+                data = f.read_bytes()
+                if manifest.get(rel) != h(data):
+                    todo.append((rel, data))
+        if not todo:
+            return []
+        on_card = {e["path"]: e for e in sdimage.listing(img, "/") if not e["dir"]}
+        done = []
+        for rel, data in todo:
+            old = manifest.get(rel)
+            if rel not in on_card:
+                if old is None:                                    # new in the seed
+                    sdimage.write(img, rel, data); done.append(f"added {rel}")
+            else:
+                cur = sdimage.read(img, rel)
+                if cur != data:
+                    if old is None or h(cur) != old:              # changed on the card: keep that copy
+                        sdimage.write(img, "/backup" + rel, cur); done.append(f"updated {rel} (the card's copy is in /backup{rel})")
+                    else:
+                        done.append(f"updated {rel}")
+                    sdimage.write(img, rel, data)
+            manifest[rel] = h(data)
+        man_path.parent.mkdir(parents=True, exist_ok=True)
+        man_path.write_text(json.dumps(manifest, indent=1, sort_keys=True))
+        return done
 
     def sd_image(self, pid: str | None = None) -> Path:
         cards = [p for p in self.parts if p.get("type") == "sd_card" and (pid is None or p["id"] == pid)]

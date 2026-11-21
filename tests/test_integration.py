@@ -423,3 +423,40 @@ def test_espos_screenshots(ws, tmp_path):
         got = np.asarray(Image.open(io.BytesIO(bmp)).convert("RGB")).astype(int)
         off = (np.abs(got[20:] - want[20:].astype(int)).max(axis=-1) > 8).mean()
         assert off < (0.03 if path == "/one.bmp" else 0.0001), (path, off)   # the shell may echo the command first
+
+
+def test_espos_nano_selection_colours_buffers(ws, tmp_path):
+    """nano: ESC m selection cut and paste, Lua colours, two files in two buffers."""
+    import shutil
+    import numpy as np
+    from espsim import sdimage
+    proj = tmp_path / "espos"
+    shutil.copytree(paths.ROOT / "examples" / "espos", proj, ignore=shutil.ignore_patterns("build", ".espsim", "sd"))
+    ws.open_project(str(proj))
+    ws.set_sim_config(hostfwd=[])
+    ws.start_sim()
+    assert ws.wait_serial("espOS ready", 90, since=0)["found"]
+    ws.serial_send("write /sd/t.lua 'local x = 42 -- the answer'"); ws.run_for(1.5)
+    ws.type_text("nano /sd/t.lua /sd/b.txt\n"); ws.run_for(3)
+    def near(rgb):
+        px = np.asarray(ws.display_image("tft")).reshape(-1, 3).astype(int)
+        return int((np.abs(px - rgb).max(axis=1) <= 12).sum())
+    assert near((120, 170, 255)) > 20 and near((190, 220, 160)) > 10 and near((110, 160, 90)) > 40, "keyword, number, comment"
+    ws.type_text("{ESC}."); ws.run_for(1)                     # to b.txt
+    ws.type_text("hello world"); ws.run_for(1)
+    ws.type_text("{SHIFT}{LEFT}"); ws.run_for(0.3)             # HOME
+    ws.type_text("{ESC}m"); ws.run_for(0.5)
+    for _ in range(6):
+        ws.type_text("{RIGHT}"); ws.run_for(0.15)
+    assert near((40, 60, 120)) > 120, "the selection is highlighted"
+    ws.type_text("{ESC}k"); ws.run_for(0.5)                   # cut "hello "
+    ws.type_text("{SHIFT}{RIGHT}"); ws.run_for(0.3)            # END
+    ws.type_text(" "); ws.type_text("{ESC}u"); ws.run_for(0.5)
+    ws.type_text("{ESC}s"); ws.run_for(1)
+    ws.type_text("{ESC},"); ws.run_for(1)                     # back to t.lua, then close both
+    ws.type_text("{ESC}x"); ws.run_for(1)
+    ws.type_text("{ESC}x"); ws.run_for(1.5)
+    text = ws.serial_read(since=0)["text"]
+    assert "lua:" not in text, text[-2000:]
+    ws.stop_sim()
+    assert sdimage.read(ws.project.sd_image(None), "/b.txt") == b"world hello \n"
