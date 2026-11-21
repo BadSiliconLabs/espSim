@@ -750,7 +750,8 @@ impl BoardModel for CustomBoard {
                 Kind::Tft { panel, spi, .. } if selected(spi) => {
                     hit = true;
                     if let Some(dc) = spi.dc { panel.dc = (out >> dc) & 1 != 0; }
-                    for &b in tx { panel.byte(b); }
+                    let r: Vec<u8> = (0..tx.len().max(rx_len)).map(|i| panel.xfer(tx.get(i).copied().unwrap_or(0xff))).collect();
+                    if rx_len > 0 { rx = Some(r); }
                     who = Some((p.id.clone(), spi.cs.map_or(-1, i32::from), if panel.dc { 'd' } else { 'c' }));
                 }
                 Kind::Oled { state, spi: Some((s, _)), .. } if selected(s) => {

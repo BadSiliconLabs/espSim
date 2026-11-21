@@ -18,6 +18,9 @@ pub struct DcsPanel {
     cmd: u8, args: [u8; 4], argn: u8,
     x0: u16, x1: u16, y0: u16, y1: u16, xc: u16, yc: u16,
     pixel_hi: Option<u8>,
+    /// RAMRD (2Eh): the bytes of the pixel being read out, and how many of them are left; a
+    /// read starts with one dummy byte, then three per pixel (R, G, B, six bits each, MSB-aligned)
+    rd: [u8; 3], rd_left: u8, rd_dummy: bool,
     /// RAMWR commands seen
     pub frames: u64,
     pub pixels_written: u64,
@@ -30,7 +33,7 @@ impl DcsPanel {
     pub fn new(cols: usize, rows: usize) -> Self {
         DcsPanel { cols, rows, gram: vec![0; cols * rows], madctl: 0, colmod: 0x66, inverted: false, sleeping: true, on: false, dc: false,
                    little_endian: false, ramctrl: false, cmd: 0, args: [0; 4], argn: 0, x0: 0, x1: cols as u16 - 1, y0: 0, y1: rows as u16 - 1, xc: 0, yc: 0,
-                   pixel_hi: None, frames: 0, pixels_written: 0, resets: 0 }
+                   pixel_hi: None, rd: [0; 3], rd_left: 0, rd_dummy: false, frames: 0, pixels_written: 0, resets: 0 }
     }
     /// ST7735: 132 × 162 of RAM behind the 0.96" and 1.8" modules.
     pub fn st7735() -> Self { Self::new(132, 162) }
@@ -44,6 +47,24 @@ impl DcsPanel {
         self.gram = gram; self.resets = resets; self.dc = dc; self.ramctrl = ramctrl;
     }
 
+    /// One full-duplex byte: what the master sends, and what the controller drives on MISO
+    /// meanwhile (pixel data after RAMRD, else 0).
+    pub fn xfer(&mut self, b: u8) -> u8 {
+        if self.dc && self.cmd == 0x2e {
+            if self.rd_dummy { self.rd_dummy = false; return 0; }
+            if self.rd_left == 0 {
+                let px = self.addr().map_or(0, |i| self.gram[i]);
+                self.rd = [((px >> 11) as u8 & 0x1f) << 3, ((px >> 5) as u8 & 0x3f) << 2, (px as u8 & 0x1f) << 3];
+                self.rd_left = 3;
+                self.advance();
+            }
+            self.rd_left -= 1;
+            return self.rd[2 - self.rd_left as usize];
+        }
+        self.byte(b);
+        0
+    }
+
     /// One byte from the SPI master, a command or data depending on `dc`.
     pub fn byte(&mut self, b: u8) {
         if !self.dc {
@@ -54,6 +75,7 @@ impl DcsPanel {
                 0x20 => self.inverted = false, 0x21 => self.inverted = true,
                 0x28 => self.on = false, 0x29 => self.on = true,
                 0x2c => { self.xc = self.x0; self.yc = self.y0; self.frames += 1; }
+                0x2e => { self.xc = self.x0; self.yc = self.y0; self.rd_left = 0; self.rd_dummy = true; }
                 _ => {}
             }
             return;
@@ -78,16 +100,24 @@ impl DcsPanel {
         }
     }
 
-    fn write_pixel(&mut self, px: u16) {
-        // address counters in the controller's frame; MADCTL MV swaps which counter is "column",
-        // MX / MY mirror
+    /// The RAM index under the address counters (in the controller's frame: MADCTL MV swaps which
+    /// counter is "column", MX / MY mirror), or None outside the RAM.
+    fn addr(&self) -> Option<usize> {
         let (mut col, mut row) = (self.xc as usize, self.yc as usize);
         if self.madctl & 0x20 != 0 { std::mem::swap(&mut col, &mut row); }
         if self.madctl & 0x40 != 0 { col = self.cols - 1 - col.min(self.cols - 1); }
         if self.madctl & 0x80 != 0 { row = self.rows - 1 - row.min(self.rows - 1); }
-        if col < self.cols && row < self.rows { self.gram[row * self.cols + col] = px; self.pixels_written += 1; }
-        // advance within the window, x fastest, wrapping to the window's origin
+        (col < self.cols && row < self.rows).then_some(row * self.cols + col)
+    }
+
+    /// advance within the window, x fastest, wrapping to the window's origin
+    fn advance(&mut self) {
         if self.xc >= self.x1 { self.xc = self.x0; if self.yc >= self.y1 { self.yc = self.y0; } else { self.yc += 1; } } else { self.xc += 1; }
+    }
+
+    fn write_pixel(&mut self, px: u16) {
+        if let Some(i) = self.addr() { self.gram[i] = px; self.pixels_written += 1; }
+        self.advance();
     }
 
     /// Bounding box of non-zero RAM, `(col0, row0, col1, row1)` — for locating a module's visible window.
@@ -117,6 +147,19 @@ mod tests {
         cmd(&mut p, 0x2c, &[0, 1, 0, 2, 0, 3, 0, 4, 0, 5]);
         assert_eq!(p.gram, [0, 0, 0, 0, 0, 5, 2, 0, 0, 3, 4, 0]);
         assert_eq!((p.frames, p.pixels_written, p.bbox()), (1, 5, Some((1, 1, 2, 2))));
+    }
+
+    #[test]
+    fn ramrd_reads_back_what_was_written() {
+        let mut p = DcsPanel::new(4, 3);
+        cmd(&mut p, 0x36, &[0x20]);                       // MV, as in landscape
+        cmd(&mut p, 0x2a, &[0, 1, 0, 2]); cmd(&mut p, 0x2b, &[0, 0, 0, 0]);
+        cmd(&mut p, 0x2c, &[0xf8, 0x00, 0x07, 0xe0]);     // red, green
+        cmd(&mut p, 0x2a, &[0, 1, 0, 2]); cmd(&mut p, 0x2b, &[0, 0, 0, 0]);
+        p.dc = false; p.xfer(0x2e); p.dc = true;
+        let got: Vec<u8> = (0..7).map(|_| p.xfer(0)).collect();
+        assert_eq!(got, vec![0, 0xf8, 0, 0, 0, 0xfc, 0], "a dummy byte, then R G B per pixel");
+        assert_eq!(p.pixels_written, 2, "reading writes nothing");
     }
 
     #[test]

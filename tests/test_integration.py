@@ -346,3 +346,40 @@ def test_espos_settings_and_file_server(ws, tmp_path):
     assert st == 200
     assert call(f"http://127.0.0.1:{port}/get?p=/sd/pc.txt") == (200, b"from the PC")
     assert "from the PC" in ser("cat /sd/pc.txt")
+
+
+def test_espos_screen_saver(ws, tmp_path):
+    """saver: after the idle time a dim clock; a key brings the screen back exactly as it was (read back over MISO)."""
+    import shutil
+    import numpy as np
+    proj = tmp_path / "espos"
+    shutil.copytree(paths.ROOT / "examples" / "espos", proj, ignore=shutil.ignore_patterns("build", ".espsim", "sd"))
+    ws.open_project(str(proj))
+    ws.start_sim()
+    assert ws.wait_serial("espOS ready", 90, since=0)["found"]
+
+    def ser(line, wait=1.5):
+        off = ws.sim_state()["serial_offset"]
+        ws.serial_send(line)
+        ws.run_for(wait)
+        return ws.serial_read(since=off)["text"]
+    assert "saver_style: clock, stars or dim" in ser("config saver_style fancy")
+    ser("config saver 3")
+    ser("echo the screen under the saver")
+    before = np.asarray(ws.display_image("tft")).copy()
+    off = ws.sim_state()["serial_offset"]
+    ws.run_for(5)
+    assert "saver: clock" in ws.serial_read(since=off)["text"]
+    tft = ws.sim_state()["parts"]["tft"]
+    assert tft["backlight"] and tft["brightness"] < 0.1
+    during = np.asarray(ws.display_image("tft"))
+    assert (during[:10] != before[:10]).any(axis=-1).mean() > 0.9, "the status bar is gone"
+    assert 300 < (during.max(axis=-1) > 100).sum() < 8000, "only a small clock is lit"
+    off = ws.sim_state()["serial_offset"]
+    ws.type_text("x"); ws.run_for(1.5)
+    assert "saver: off" in ws.serial_read(since=off)["text"]
+    after = np.asarray(ws.display_image("tft"))
+    # the status bar's clock may have ticked; everything under it is as it was
+    assert (after[20:] != before[20:]).any(axis=-1).sum() == 0, "the screen is put back"
+    assert ws.sim_state()["parts"]["tft"]["brightness"] > 0.9
+    ser("config saver 0")
