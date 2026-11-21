@@ -516,6 +516,8 @@ impl Peripherals {
     /// ticks), then route GPIO input edges to the pulse counters.
     pub fn tick(&mut self, cycles: u64) -> bool {
         let mut irq_changed = Dispatch::tick(self, cycles);
+        // espSim: a deep sleep ends when one of its wake sources fires (the chip then resets)
+        if self.rtc.deep_sleep.is_some() && self.rtc.sleep_check(self.gpio.input) { irq_changed = true; }
         if !self.gpio.input_changes.is_empty() {
             let before = self.pcnt.irq();
             let gpio = &mut self.gpio;

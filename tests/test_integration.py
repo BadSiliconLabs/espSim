@@ -190,3 +190,36 @@ def test_espos_app_suite_on_the_keyboard(ws, tmp_path):
     ty("cat /sd/notes.txt\n", 1.0)
     assert ws.wait_serial(r"\[ \] Buy milk!", 10, since=off)["found"]
     assert "lua:" not in ws.serial_read(since=off)["text"], "an app raised an error"
+
+
+def test_espos_scroll_wheel_and_power_button(ws, tmp_path):
+    """Side controls: the encoder scrolls (one tile in the launcher) and clicks; the power button
+    blanks the screen on a short press and powers off into deep sleep on a long one (ext0 wake)."""
+    import shutil
+    proj = tmp_path / "espos"
+    shutil.copytree(paths.ROOT / "examples" / "espos", proj, ignore=shutil.ignore_patterns("build", ".espsim", "sd"))
+    ws.open_project(str(proj))
+    ws.start_sim()
+    assert ws.wait_serial("espOS ready", 90, since=0)["found"]
+    bl = lambda: ws.sim_state()["parts"]["tft"]["backlight"]
+    ws.type_text("{ESC}"); ws.run_for(1.5)                  # launcher, first tile (calc)
+    for _ in range(3):
+        ws.turn_encoder("wheel", 1); ws.run_for(0.15)
+    off = ws.sim_state()["serial_offset"]
+    ws.press("wheel", 150); ws.run_for(1.5)
+    assert ws.wait_serial(r"\[running /sd/apps/files\.lua\]", 5, since=off)["found"]
+    ws.type_text("{ESC}"); ws.run_for(1.0); ws.type_text("{ESC}"); ws.run_for(1.0)
+    assert bl()
+    ws.press("power", 200); ws.run_for(0.6)
+    assert not bl()
+    ws.type_text("a"); ws.run_for(0.6)                      # any key turns it back on
+    assert bl()
+    off = ws.sim_state()["serial_offset"]
+    ws.press("power", 2200)
+    assert ws.wait_serial("powering off", 5, since=off)["found"]
+    ws.run_for(2.0)
+    assert not ws.sim_state()["parts"]["tft"]["on"]
+    assert not ws.wait_serial("espOS 1.0 booting", 1, since=off)["found"], "woke without the button"
+    ws.press("power", 200)
+    assert ws.wait_serial(r"woke from power off", 60, since=off)["found"]
+    assert ws.wait_serial("espOS ready", 60, since=off)["found"]

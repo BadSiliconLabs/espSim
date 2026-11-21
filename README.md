@@ -114,7 +114,8 @@ Clicking a display that has a touch controller touches it. `examples/sensors` us
 Arduino libraries. `examples/motion` uses the LED drivers, the encoder and both steppers.
 
 `examples/espos` is a small operating environment on an ESP32-S3 N16R8 (8 MB PSRAM): a TFT, an SD card, and a QWERTY
-keyboard made of three 4x4 keypads behind a TCA8418 I2C keypad controller. It has a shell (serial and keyboard, with
+keyboard made of three 4x4 keypads behind a TCA8418 I2C keypad controller, a rotary encoder as a scroll wheel and a
+power button (deep sleep, woken by the button). It has a shell (serial and keyboard, with
 history and completion), files on the SD card (`/sd`) and in flash (`/flash`, LittleFS), Wi-Fi with NTP time, and
 **apps**: Lua 5.4 scripts in `/sd/apps` with an API for the screen, keyboard, files and network
 (`examples/espos/APPS.md`). It ships a launcher, file manager, text editor, graphing calculator, Wi-Fi manager, web
@@ -128,6 +129,10 @@ The simulated board keeps its flash between runs like a real one (`.espsim/flash
 each run writes the new bootloader, partition table and app over it. Simulation > Erase simulated flash (or
 `erase_sim_flash`) starts blank. On the virtual network, 10.0.2.2 is the host itself (as in QEMU), so firmware can
 reach servers on the development machine, e.g. `http://10.0.2.2:8000/`.
+
+Deep sleep works on the S3: `esp_deep_sleep_start()` stops the firmware until a wake source fires: ext0 or ext1
+(a GPIO level, e.g. a button) or the RTC timer. The chip then boots again through the ROM with reset reason
+DEEPSLEEP and `esp_sleep_get_wakeup_cause()` set; `RTC_DATA_ATTR` variables survive.
 
 Boards: `esp32s3-devkitc-1` (N8), `esp32s3-devkitc-1-n16r8` (octal PSRAM), `esp32-devkitc` (classic ESP32, beta)
 and `esp32c3-devkitm-1` (beta). All parts and sensors run on the three chips; the S3 is the most complete in the engine.
