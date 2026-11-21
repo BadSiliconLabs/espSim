@@ -16,3 +16,4 @@ captures/
 tools/esp-idf/
 tools/espressif/
 .espsim-setup-done
+tools/rust/

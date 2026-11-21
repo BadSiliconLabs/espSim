@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # espSim + espOS in one go: the first run installs everything (system packages, Python, Rust,
 # the simulation engine, arduino-cli and the ESP32 core, about 10 GB in all, inside this folder
-# except the system packages), then starts the espSim app with the espOS project open.
+# except the system packages; Rust gets its own copy in tools/rust, whatever the system has), then
+# starts the espSim app with the espOS project open.
 #
 #   ./start.sh                 set up if needed, then start espOS
 #   ./start.sh PROJECT_DIR     start with another project (examples/blink, ...)
@@ -18,7 +19,7 @@ for a in "$@"; do
   case "$a" in
     --setup) SETUP=1 ;;
     --setup-only) SETUP=1; START=0 ;;
-    -h|--help) sed -n '2,9p' "$ROOT/start.sh"; exit 0 ;;
+    -h|--help) sed -n '2,10p' "$ROOT/start.sh"; exit 0 ;;
     *) PROJECT="$a" ;;
   esac
 done
@@ -58,12 +59,27 @@ system_packages() {
   fi
 }
 
+# ---------------------------------------------------------------- Rust
+# The engine needs a recent stable Rust (distribution packages are often too old), so it gets its
+# own, kept in tools/rust and used only here: the system's Rust, if any, is left alone.
+rust_toolchain() {
+  if [ ! -x "$CARGO_HOME/bin/cargo" ]; then
+    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable --no-modify-path
+  else
+    rustup update stable --no-self-update
+  fi
+  rustc --version
+}
+export RUSTUP_HOME="$ROOT/tools/rust/rustup" CARGO_HOME="$ROOT/tools/rust/cargo"
+export PATH="$CARGO_HOME/bin:$PATH"
+
 if [ "$SETUP" = 1 ]; then
   say "System packages"
   system_packages
+  say "Rust (stable, in tools/rust)"
+  rust_toolchain
   say "espSim setup (a long first run: the ESP32 toolchain is several GB)"
   bash tools/setup.sh
-  # the Rust installer puts cargo in ~/.cargo/bin; later shells find it through ~/.profile
   touch "$MARK"
 fi
 
