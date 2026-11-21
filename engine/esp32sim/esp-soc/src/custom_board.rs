@@ -24,7 +24,7 @@
 //! frame per display (type 6), a `parts` JSON message with every part's state, and `edges`, the
 //! timestamped GPIO transitions the logic analyzer draws.
 use crate::board::{BoardEdge, BoardModel, SpiPins, VirtualCycle};
-use crate::devices::{SdCard, Max7219Chain, StepDir, Tm1637, Uln2003, Bme280, DcsPanel, Dht, Ds18b20, Ft5x06, Ft5x06Points, HcSr04, Hd44780, Mpu6050, Oled, OledI2c, OledKind, Pcf8574Lcd,
+use crate::devices::{Tca8418, SdCard, Max7219Chain, StepDir, Tm1637, Uln2003, Bme280, DcsPanel, Dht, Ds18b20, Ft5x06, Ft5x06Points, HcSr04, Hd44780, Mpu6050, Oled, OledI2c, OledKind, Pcf8574Lcd,
                      RegI2c, SpiBitBang, Ws2812Chain, Xpt2046};
 use crate::json::{parse_json, Json};
 use esp_periph::i2c::I2cDevice;
@@ -118,7 +118,8 @@ enum Kind {
     Stepper { dev: StepDir, step: u8, dir: u8, en: Option<u8> },
     Uln { dev: Uln2003, pins: [u8; 4] },
     Sd { card: SdCard, cs: u8, last_cs: bool },
-    Keypad { rows: Vec<u8>, cols: Vec<u8>, keys: Vec<String>, pressed: Vec<bool>, applied: Vec<(u8, bool)> },
+    Keypad { rows: Vec<u8>, cols: Vec<u8>, keys: Vec<String>, pressed: Vec<bool>, ncols: usize, ctrl: Option<(String, u8, u8)> },
+    Tca { state: Arc<Mutex<Tca8418>>, addr: u8, pins: Option<(u8, u8)>, irq: Option<u8>, irq_low: bool },
 }
 
 struct Part { id: String, kind: Kind }
@@ -142,6 +143,8 @@ pub struct CustomBoard {
     /// hardware bus transactions for the analyzer, and the bus time the I2C taps read
     bus_log: BusLog,
     clock: Arc<AtomicU64>,
+    /// input levels last given to keypad wires (all keypads together)
+    keypad_applied: Vec<(u8, bool)>,
 }
 
 fn pin_of(p: &Json, k: &str) -> Option<u8> { p.get("pins").and_then(|m| m.get(k)).and_then(Json::as_i64).and_then(|v| u8::try_from(v).ok()) }
@@ -165,7 +168,7 @@ impl CustomBoard {
         let mut b = CustomBoard { parts: Vec::new(), out: 0, oe: 0, inputs: 0, inputs_known: 0, edges: Vec::new(), edges_dropped: 0,
                                   probe_mask: u64::MAX, gpio_events: 0, spi_bytes: 0, errors: Vec::new(),
                                   cpu: root.get("cpu_hz").and_then(Json::as_f64).unwrap_or(240e6) / 1e6, pending: Vec::new(), now: 0,
-                                  bus_log: Default::default(), clock: Default::default() };
+                                  bus_log: Default::default(), clock: Default::default(), keypad_applied: Vec::new() };
         for p in root.get("parts").and_then(Json::as_arr).unwrap_or(&[]) {
             let id = p.str_or("id", "?").to_string();
             let ty = p.str_or("type", "");
@@ -262,13 +265,26 @@ impl CustomBoard {
                 Kind::Sd { card: SdCard::open(image), cs: need("cs")?, last_cs: true }
             }
             "keypad" => {
-                let rows: Vec<u8> = (1..=8).filter_map(|i| pin_of(p, &format!("r{i}"))).collect();
-                let cols: Vec<u8> = (1..=8).filter_map(|i| pin_of(p, &format!("c{i}"))).collect();
-                if rows.is_empty() || cols.is_empty() { return Err("needs row pins r1.. and column pins c1..".into()); }
-                let layout = p.str_or("keys", "123A456B789C*0#D");
-                let keys: Vec<String> = layout.chars().map(|c| c.to_string()).collect();
-                let n = rows.len() * cols.len();
-                Kind::Keypad { rows, cols, keys, pressed: vec![false; n], applied: Vec::new() }
+                let rows: Vec<u8> = (1..=16).filter_map(|i| pin_of(p, &format!("r{i}"))).collect();
+                let cols: Vec<u8> = (1..=16).filter_map(|i| pin_of(p, &format!("c{i}"))).collect();
+                // wired to GPIOs, or to a keypad controller's matrix lines ("ctrl", "row0", "col0")
+                let ctrl = p.get("ctrl").and_then(Json::as_str).filter(|c| !c.is_empty())
+                    .map(|c| (c.to_string(), p.i64_or("row0", 0) as u8, p.i64_or("col0", 0) as u8));
+                if ctrl.is_none() && (rows.is_empty() || cols.is_empty()) { return Err("needs row pins r1.. and column pins c1.., or a 'ctrl'".into()); }
+                let ncols = if cols.is_empty() { num("cols", 4).max(1) } else { cols.len() };
+                // labels: a JSON array, words separated by spaces, or one character per key
+                let keys: Vec<String> = match p.get("keys") {
+                    Some(Json::Arr(a)) => a.iter().filter_map(|k| k.as_str().map(str::to_string)).collect(),
+                    Some(Json::Str(s)) if s.contains(' ') => s.split_whitespace().map(str::to_string).collect(),
+                    Some(Json::Str(s)) => s.chars().map(|c| c.to_string()).collect(),
+                    _ => "123A456B789C*0#D".chars().map(|c| c.to_string()).collect(),
+                };
+                let n = keys.len().max(rows.len() * cols.len());
+                Kind::Keypad { rows, cols, keys, pressed: vec![false; n], ncols, ctrl }
+            }
+            "tca8418" => {
+                Kind::Tca { state: Arc::new(Mutex::new(Tca8418::new())), addr: p.i64_or("addr", 0x34) as u8,
+                            pins: pin_of(p, "sda").zip(pin_of(p, "scl")), irq: pin_of(p, "int"), irq_low: false }
             }
             "max7219" => Kind::Max { chain: Max7219Chain::new(num("chain", 1).max(1)), din: need("din")?, clk: need("clk")?, cs: need("cs")?,
                                      last_clk: false, last_cs: true },
@@ -347,26 +363,45 @@ impl CustomBoard {
     /// A pressed key connects its row and column: a side the MCU drives sets the other side's
     /// input; undriven lines read high (pull-ups). Changed levels go out as edges at `cycle`.
     fn keypad_update(&mut self, cycle: u64, enabled: u64, output: u64) {
-        let mut sched: Vec<(u8, bool)> = Vec::new();
-        for p in &mut self.parts {
-            let Kind::Keypad { rows, cols, pressed, applied, .. } = &mut p.kind else { continue };
-            let driven = |g: u8| (enabled >> g) & 1 != 0;
-            let lvl = |g: u8| (output >> g) & 1 != 0;
-            let mut want: Vec<(u8, bool)> = rows.iter().chain(cols.iter()).map(|&g| (g, true)).collect();
+        // All keypads together: modules often share their row (or column) wires, so the level of
+        // a wire is the AND of every pressed contact on it. Pull-ups keep undriven wires high.
+        let driven = |g: u8| (enabled >> g) & 1 != 0;
+        let lvl = |g: u8| (output >> g) & 1 != 0;
+        let mut want: Vec<(u8, bool)> = Vec::new();
+        let mut any = false;
+        for p in &self.parts {
+            let Kind::Keypad { rows, cols, pressed, .. } = &p.kind else { continue };
+            any = true;
+            for &g in rows.iter().chain(cols.iter()) { if !want.iter().any(|w| w.0 == g) { want.push((g, true)); } }
             for (r, &rg) in rows.iter().enumerate() {
                 for (c, &cg) in cols.iter().enumerate() {
-                    if !pressed[r * cols.len() + c] { continue; }
+                    if !pressed.get(r * cols.len() + c).copied().unwrap_or(false) { continue; }
                     if driven(cg) && !lvl(cg) { if let Some(w) = want.iter_mut().find(|w| w.0 == rg) { w.1 = false; } }
                     if driven(rg) && !lvl(rg) { if let Some(w) = want.iter_mut().find(|w| w.0 == cg) { w.1 = false; } }
                 }
             }
-            for &(g, v) in &want {
-                if driven(g) { continue; }                     // an output reads its own drive
-                if applied.iter().find(|a| a.0 == g).map(|a| a.1) != Some(v) { sched.push((g, v)); }
-            }
-            *applied = want;
         }
+        if !any { return; }
+        let mut sched = Vec::new();
+        for &(g, v) in &want {
+            if driven(g) { continue; }                     // an output reads its own drive
+            if self.keypad_applied.iter().find(|a| a.0 == g).map(|a| a.1) != Some(v) { sched.push((g, v)); }
+        }
+        self.keypad_applied = want;
         for (g, v) in sched { self.schedule(g, &[(cycle, v)]); }
+    }
+
+    /// Keypad controllers drive INT low while an event waits: follow their state with the pin.
+    fn tca_irq_sync(&mut self) {
+        let now = self.now;
+        let mut sched = Vec::new();
+        for p in &mut self.parts {
+            if let Kind::Tca { state, irq: Some(pin), irq_low, .. } = &mut p.kind {
+                let low = state.lock().unwrap().irq();
+                if low != *irq_low { *irq_low = low; sched.push((*pin, !low)); }
+            }
+        }
+        for (pin, lvl) in sched { self.schedule(pin, &[(now, lvl)]); }
     }
 
     /// Insert scheduled input edges for `pin`, keeping the queue in cycle order.
@@ -510,6 +545,7 @@ impl BoardModel for CustomBoard {
     fn next_deadline(&self) -> Option<VirtualCycle> { self.pending.first().map(|e| e.cycle) }
     fn advance_to(&mut self, cycle: VirtualCycle) { self.now = self.now.max(cycle); self.clock.store(self.now, Ordering::Relaxed); }
     fn take_edges(&mut self) -> Vec<BoardEdge> {
+        self.tca_irq_sync();
         let n = self.pending.partition_point(|e| e.cycle <= self.now);
         let due: Vec<BoardEdge> = self.pending.drain(..n).collect();
         for e in &due { self.push_edge(e.cycle, e.pin, e.level); }
@@ -526,6 +562,7 @@ impl BoardModel for CustomBoard {
         let f = |k: &str| msg.get(k).and_then(Json::as_f64);
         let mut sched_enc: Vec<(u8, u64, bool)> = Vec::new();
         let mut keypad_changed = false;
+        let mut ctrl_events: Vec<(String, u8, u8, bool)> = Vec::new();
         if let (Some(x), Some(y)) = (f("x"), f("y")) {
             let down = matches!(msg.get("down"), Some(Json::Bool(true)) | Some(Json::Int(1)));
             self.touch_at_display(cycle, id, x.max(0.0) as u16, y.max(0.0) as u16, down);
@@ -544,10 +581,16 @@ impl BoardModel for CustomBoard {
                 Kind::Dht { dev, .. } => { if let Some(v) = f("temperature") { dev.temperature = v; } if let Some(v) = f("humidity") { dev.humidity = v; } }
                 Kind::Sonar { dev, .. } => { if let Some(v) = f("distance") { dev.distance_cm = v.max(0.0); } }
                 Kind::OneWire { dev, .. } => { if let Some(v) = f("temperature") { dev.temperature = v; } }
-                Kind::Keypad { keys, pressed, .. } => {
+                Kind::Keypad { keys, pressed, ncols, ctrl, .. } => {
                     let down = !matches!(msg.get("down"), Some(Json::Bool(false)) | Some(Json::Int(0)));
                     if let Some(k) = msg.get("key").and_then(Json::as_str) {
-                        if let Some(i) = keys.iter().position(|x| x == k) { if i < pressed.len() { pressed[i] = down; keypad_changed = true; } }
+                        if let Some(i) = keys.iter().position(|x| x == k) {
+                            if i < pressed.len() && pressed[i] != down {
+                                pressed[i] = down;
+                                keypad_changed = true;
+                                if let Some((c, r0, c0)) = ctrl { ctrl_events.push((c.clone(), *r0 + (i / *ncols) as u8, *c0 + (i % *ncols) as u8, down)); }
+                            }
+                        }
                     }
                 }
                 Kind::Encoder { clk, dt, sw, position, pressed, next_free } => {
@@ -575,6 +618,10 @@ impl BoardModel for CustomBoard {
             }
         }
         for (pin, t, lvl) in sched_enc { self.schedule(pin, &[(t, lvl)]); }
+        for (c, r, col, down) in ctrl_events {
+            for p in &mut self.parts { if p.id == c { if let Kind::Tca { state, .. } = &p.kind { state.lock().unwrap().key(r, col, down); } } }
+        }
+        self.tca_irq_sync();
         if keypad_changed { let (oe, out) = (self.oe, self.out); self.keypad_update(cycle, oe, out); }
     }
 
@@ -676,6 +723,7 @@ impl BoardModel for CustomBoard {
             Kind::Xpt { irq: Some(pin), dev, .. } => Some(vec![(*pin, !dev.down)]),
             Kind::Ft { irq: Some(pin), .. } => Some(vec![(*pin, true)]),
             Kind::Keypad { rows, cols, .. } => Some(rows.iter().chain(cols.iter()).map(|&g| (g, true)).collect()),
+            Kind::Tca { irq: Some(pin), .. } => Some(vec![(*pin, true)]),
             Kind::Encoder { clk, dt, sw, pressed, .. } => Some([(*clk, true), (*dt, true)].into_iter().chain(sw.map(|s| (s, !*pressed))).collect()),
             _ => None,
         }).flatten().collect()
@@ -788,6 +836,10 @@ impl BoardModel for CustomBoard {
                     let _ = write!(s, "{{\"present\":{},\"blocks\":{},\"reads\":{},\"writes\":{},\"error\":{}}}", card.present(), card.blocks, card.reads, card.writes,
                                    card.error.as_ref().map_or("null".to_string(), |e| format!("\"{}\"", Self::json_str(e))));
                 }
+                Kind::Tca { state, irq_low, .. } => {
+                    let t = state.lock().unwrap();
+                    let _ = write!(s, "{{\"queued\":{},\"events\":{},\"int\":{}}}", t.queued(), t.events, irq_low);
+                }
                 Kind::Keypad { keys, pressed, .. } => {
                     let down: Vec<String> = keys.iter().zip(pressed.iter()).filter(|(_, &p)| p).map(|(k, _)| format!("\"{}\"", Self::json_str(k))).collect();
                     let _ = write!(s, "{{\"pressed\":[{}]}}", down.join(","));
@@ -853,6 +905,25 @@ mod tests {
         assert_eq!(e, vec![(10, 5, true)]);
     }
     #[test]
+    fn keypads_sharing_rows_combine_their_contacts() {
+        let mut b = CustomBoard::from_json(r#"{"parts":[
+            {"id":"l","type":"keypad","pins":{"r1":4,"r2":5,"c1":15,"c2":16},"keys":"a b c d"},
+            {"id":"r","type":"keypad","pins":{"r1":4,"r2":5,"c1":1,"c2":2},"keys":["ESC","x","ENTER","y"]}]}"#).unwrap();
+        b.part_input(0, "r", &parse_json(r#"{"key":"ENTER","down":true}"#).unwrap());      // row 2, column 1 of 'r'
+        // the scan drives column GPIO1 low: row 2 (GPIO5) must read low, row 1 high
+        b.gpio_output_at(100, &[(1, false)], 1 << 1, 0);
+        b.advance_to(100);
+        let e = b.take_edges();
+        assert!(e.iter().any(|e| e.pin == 5 && !e.level), "{e:?}");
+        assert!(!e.iter().any(|e| e.pin == 4 && !e.level));
+        // the other keypad's column driven low: nothing pressed there, rows stay high
+        b.gpio_output_at(200, &[(1, true), (15, false)], 1 << 15, 1 << 1);
+        b.advance_to(200);
+        let e = b.take_edges();
+        assert!(e.iter().any(|e| e.pin == 5 && e.level), "{e:?}");
+    }
+
+    #[test]
     fn spi_tft_receives_bytes_on_its_cs() {
         let mut b = CustomBoard::from_json(r#"{"parts":[{"id":"t","type":"ili9341","pins":{"sclk":12,"mosi":11,"cs":10,"dc":9}}]}"#).unwrap();
         // DC low: command SLPOUT, DISPON
@@ -887,6 +958,10 @@ impl CustomBoard {
                     for &bus in buses { v.push((bus, *addr, p.id.clone(), Box::new(OledI2c::new(state.clone(), *pins)))); }
                 }
                 Kind::Bme { state, addr, pins } => {
+                    let buses: &[u8] = if pins.is_some() { &[0, 1] } else { &[0] };
+                    for &bus in buses { v.push((bus, *addr, p.id.clone(), Box::new(RegI2c::new(state.clone(), *pins)))); }
+                }
+                Kind::Tca { state, addr, pins, .. } => {
                     let buses: &[u8] = if pins.is_some() { &[0, 1] } else { &[0] };
                     for &bus in buses { v.push((bus, *addr, p.id.clone(), Box::new(RegI2c::new(state.clone(), *pins)))); }
                 }

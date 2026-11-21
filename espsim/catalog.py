@@ -191,8 +191,16 @@ _add(PartSpec("keypad", "Keypad (button matrix, 4x4)", "Basic I/O",
               "Matrix keypad: a pressed key connects its row and column (Keypad library, or your own scan). Click keys on "
               "the canvas, or press_key / type_keys over MCP. `keys` lists the labels row by row.",
               tuple(PinSpec(f"r{i}", "bus", desc=f"row {i}") for i in range(1, 5)) + tuple(PinSpec(f"c{i}", "bus", desc=f"column {i}") for i in range(1, 5)),
-              (PropSpec("keys", "str", "123A456B789C*0#D", "labels, row by row"),), size=(130, 130), interactive="keypad",
-              arduino_libs=("Keypad",)))
+              (PropSpec("keys", "str", "123A456B789C*0#D", "labels row by row: one character per key, or words separated by spaces"),
+               PropSpec("ctrl", "str", "", "a keypad controller part (tca8418) to wire to instead of GPIOs"),
+               PropSpec("row0", "int", 0, "first controller row this keypad uses"),
+               PropSpec("col0", "int", 0, "first controller column this keypad uses")),
+              size=(130, 130), interactive="keypad", arduino_libs=("Keypad",)))
+_add(PartSpec("tca8418", "TCA8418 I2C keypad controller", "Basic I/O",
+              "Scans up to 8x10 keys and queues press/release events (Adafruit_TCA8418). Keypads connect to it with their "
+              "`ctrl`, `row0`, `col0` properties: two or three GPIOs for a whole keyboard.",
+              I2C_PINS + (PinSpec("int", "in", required=False, desc="INT, low while an event waits"),),
+              (PropSpec("addr", "int", 0x34),), size=(90, 60), arduino_libs=("Adafruit TCA8418",)))
 _add(PartSpec("sd_card", "microSD card (SPI)", "Storage",
               "SD card in SPI mode (SD library) backed by a FAT image file in the project, created on first run. Files persist "
               "between runs; the image can be mounted on the host.",

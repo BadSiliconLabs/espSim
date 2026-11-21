@@ -50,6 +50,17 @@ def paint_seven(p: QPainter, x: float, y: float, w: float, h: float, segs: int, 
     p.drawEllipse(QRectF(x + w + 1, y + h - t, t, t))
 
 
+def keypad_labels(part: dict) -> list[str]:
+    k = part.get("keys", "123A456B789C*0#D")
+    if isinstance(k, list):
+        return [str(x) for x in k]
+    k = str(k)
+    return k.split() if " " in k else list(k)
+
+
+SHORT = {"ENTER": "ENT", "SHIFT": "SHF", "SPACE": "SPC", "RIGHT": "->", "LEFT": "<-", "UP": "^", "DOWN": "v", "BKSP": "<X"}
+
+
 def _qcolor(hexstr: str, fallback="#ff2020") -> QColor:
     c = QColor(hexstr or fallback)
     return c if c.isValid() else QColor(fallback)
@@ -229,6 +240,8 @@ class PartItem(QGraphicsObject):
         if not self.spec:
             return out
         pins = [ps for ps in self.spec.pins if ps.required or ps.name in self.part.get("pins", {}) or ps.name in ("rst", "bl", "miso", "sda", "scl")]
+        if self.part.get("type") == "keypad" and self.part.get("ctrl"):
+            return out                                      # wired to a controller, not to GPIOs
         if self.part.get("type") in ("ssd1306", "sh1106"):
             spi = "dc" in self.part.get("pins", {})
             pins = [ps for ps in self.spec.pins if (ps.name in ("sclk", "mosi", "cs", "dc", "rst")) == spi]
@@ -423,10 +436,10 @@ class PartItem(QGraphicsObject):
                 paint_seven(p, r.x() + 8 + i * 34, r.y() + 6, 22, 32, segs[i] if on else 0, c, QColor("#3a1010"))
             return
         if ty == "keypad":
-            labels = list(self.part.get("keys", "123A456B789C*0#D"))
+            labels = keypad_labels(self.part)
+            shift, fn = self.part.get("shift") or [], self.part.get("fn") or []
             down = set(st.get("pressed", [])) if st else set()
             p.fillRect(r, QColor("#202020"))
-            p.setFont(QFont(MONO, 11, QFont.Bold))
             for i, lab in enumerate(labels[:16]):
                 rr, cc = divmod(i, 4)
                 kr = QRectF(r.x() + 4 + cc * 40, r.y() + 4 + rr * 40, 34, 34)
@@ -435,7 +448,14 @@ class PartItem(QGraphicsObject):
                 p.setBrush(QColor("#d8d8d8") if not pressed else QColor("#8fb3e0"))
                 p.drawRoundedRect(kr, 4, 4)
                 p.setPen(QColor("#222"))
-                p.drawText(kr, Qt.AlignCenter, lab)
+                text = SHORT.get(lab, lab)
+                p.setFont(QFont(MONO, 11 if len(text) == 1 else 7, QFont.Bold))
+                p.drawText(kr.adjusted(0, 4, 0, 0), Qt.AlignCenter, text)
+                p.setFont(QFont(MONO, 6))
+                if i < len(shift) and shift[i] and len(str(shift[i])) <= 2 and str(shift[i]).upper() != lab.upper():
+                    p.setPen(QColor("#1f4f8f")); p.drawText(kr.adjusted(3, 1, -2, 0), Qt.AlignLeft | Qt.AlignTop, str(shift[i]))
+                if i < len(fn) and fn[i] and len(str(fn[i])) <= 2:
+                    p.setPen(QColor("#9a3a00")); p.drawText(kr.adjusted(2, 1, -3, 0), Qt.AlignRight | Qt.AlignTop, str(fn[i]))
             return
         if ty == "sd_card":
             p.setPen(QPen(QColor("#222"), 1)); p.setBrush(QColor("#2c4a7a"))
@@ -582,7 +602,7 @@ class PartItem(QGraphicsObject):
         self.selected_part.emit(self.pid)
 
     def _key_at(self, pos: QPointF) -> str | None:
-        labels = list(self.part.get("keys", "123A456B789C*0#D"))
+        labels = keypad_labels(self.part)
         c, r = int((pos.x() - 12) // 40), int((pos.y() - 26) // 40)
         i = r * 4 + c
         return labels[i] if 0 <= c < 4 and 0 <= r < 4 and i < len(labels) else None
@@ -653,6 +673,7 @@ class CircuitView(QGraphicsView):
     touched = Signal(str, int, int, bool)
     encoderTurned = Signal(str, int)
     keyChanged = Signal(str, str, bool)
+    pcTyped = Signal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -672,6 +693,7 @@ class CircuitView(QGraphicsView):
         self._display_versions: dict[str, int] = {}
         self._zoom = 1.0
         self.key_buttons: dict[str, str] = {}
+        self.has_keyboard = False
 
     # ---- model
     def load(self, project) -> None:
@@ -686,6 +708,7 @@ class CircuitView(QGraphicsView):
         self.board.setPos(20, 20)
         self.scene().addItem(self.board)
         self.key_buttons = {}
+        self.has_keyboard = sum(1 for q in project.parts if q.get("type") == "keypad") >= 2
         for part in project.parts:
             it = PartItem(part, self)
             it.moved.connect(self.partMoved)
@@ -763,6 +786,21 @@ class CircuitView(QGraphicsView):
             w.setToolTip(tip)
             self.scene().addItem(w)
             self.wires.append(w)
+        for it in self.items_by_id.values():                # keypads wired to a controller
+            ctrl = self.items_by_id.get(it.part.get("ctrl") or "")
+            if it.part.get("type") == "keypad" and ctrl:
+                a = it.mapToScene(QPointF(it._size[0] / 2, 0))
+                c = ctrl.mapToScene(QPointF(ctrl._size[0] / 2, ctrl._size[1]))
+                path = QPainterPath(a)
+                path.lineTo(a.x(), (a.y() + c.y()) / 2)
+                path.lineTo(c.x(), (a.y() + c.y()) / 2)
+                path.lineTo(c)
+                w = QGraphicsPathItem(path)
+                w.setPen(QPen(QColor("#8a3fb5"), 1.2, Qt.DashLine))
+                w.setZValue(-0.6)
+                w.setToolTip(f"{it.pid}: controller {ctrl.pid} rows {it.part.get('row0', 0)}.. cols {it.part.get('col0', 0)}..")
+                self.scene().addItem(w)
+                self.wires.append(w)
         b.update()
 
     def set_running(self, running: bool) -> None:
@@ -873,7 +911,17 @@ class CircuitView(QGraphicsView):
         self.fitInView(r, Qt.KeepAspectRatio)
         self._zoom = self.transform().m11()
 
+    PC_KEYS = {Qt.Key_Return: "{ENTER}", Qt.Key_Enter: "{ENTER}", Qt.Key_Backspace: "{BKSP}", Qt.Key_Escape: "{ESC}",
+               Qt.Key_Tab: "{TAB}", Qt.Key_Up: "{UP}", Qt.Key_Down: "{DOWN}", Qt.Key_Left: "{LEFT}", Qt.Key_Right: "{RIGHT}",
+               Qt.Key_Home: "{HOME}", Qt.Key_End: "{END}", Qt.Key_Delete: "{DEL}", Qt.Key_PageUp: "{PGUP}", Qt.Key_PageDown: "{PGDN}"}
+
     def keyPressEvent(self, e) -> None:
+        # while a simulation with a keyboard runs, the PC keyboard types on it (no part key shortcut taken)
+        if self.running and self.has_keyboard and not (self.key_buttons.get(e.text().lower())):
+            t = self.PC_KEYS.get(e.key()) or (e.text() if e.text() and e.text().isprintable() else None)
+            if t:
+                self.pcTyped.emit(t)
+                return
         if e.key() in (Qt.Key_Delete, Qt.Key_Backspace):
             for it in list(self.items_by_id.values()):
                 if it.isSelected():

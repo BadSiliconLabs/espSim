@@ -555,9 +555,10 @@ class Workspace:
         q = p.part(part)
         if q["type"] != "keypad":
             raise WorkspaceError(f"{part} is not a keypad")
-        labels = list(q.get("keys", "123A456B789C*0#D"))
+        k = q.get("keys", "123A456B789C*0#D")
+        labels = [str(x) for x in k] if isinstance(k, list) else (str(k).split() if " " in str(k) else list(str(k)))
         if key not in labels:
-            raise WorkspaceError(f"{part} has no key '{key}' (keys: {''.join(labels)})")
+            raise WorkspaceError(f"{part} has no key '{key}' (keys: {' '.join(labels)})")
         s = self._sess()
         if down is not None:
             s.send({"t": "part", "id": part, "key": key, "down": bool(down)})
@@ -627,6 +628,52 @@ class Workspace:
             return 1
         n = self._sd_write_op(op, origin, f"import {local} -> {dest}")
         return {"files": n, "dest": dest}
+
+    def keyboard_map(self) -> dict[str, list[tuple[str, str]]]:
+        """Character or key name -> the keypad presses that produce it (modifier first), from the keypads'
+        labels and their optional `shift` / `fn` layers."""
+        m: dict[str, list[tuple[str, str]]] = {}
+        pads = [q for q in self._need_project().parts if q.get("type") == "keypad"]
+        mods = {}
+        for q in pads:
+            labels = str(q.get("keys", "")).split() if " " in str(q.get("keys", "")) else list(str(q.get("keys", "")))
+            for lab in labels:
+                if lab in ("SHIFT", "FN"):
+                    mods[lab] = (q["id"], lab)
+        for layer in ("base", "shift", "fn"):
+            for q in pads:
+                labels = str(q.get("keys", "")).split() if " " in str(q.get("keys", "")) else list(str(q.get("keys", "")))
+                out = labels if layer == "base" else (q.get(layer) or [])
+                for i, lab in enumerate(labels):
+                    ch = out[i] if i < len(out) else None
+                    if not ch or lab in ("SHIFT", "FN"):
+                        continue
+                    if layer == "base" and lab == "SPACE":
+                        ch = " "
+                    seq = [(q["id"], lab)] if layer == "base" else ([mods[layer.upper()]] if layer.upper() in mods else []) + [(q["id"], lab)]
+                    if layer != "base" and layer.upper() not in mods:
+                        continue
+                    m.setdefault(ch, seq)
+        return m
+
+    def type_text(self, text: str, enter: bool = False, ms: int = 60, origin: str = "user") -> dict:
+        """Type text on the simulated keyboard (keypads with labels and shift/fn layers). Key names in braces,
+        e.g. "{UP}" or "{ESC}", press that key; '\n' presses ENTER."""
+        import re as _re
+        m = self.keyboard_map()
+        tokens = _re.findall(r"\{[A-Z]+\}|.", text, _re.S) + (["\n"] if enter else [])
+        missing = []
+        for t in tokens:
+            key = t[1:-1] if t.startswith("{") and len(t) > 2 else ("ENTER" if t == "\n" else t)
+            seq = m.get(key) or m.get(t)
+            if not seq:
+                missing.append(t)
+                continue
+            for part, label in seq:
+                self.press_key(part, label, ms=ms, origin="silent")
+        if origin != "silent":
+            self.log(origin, "type", repr(text[:60]) + (" + ENTER" if enter else ""))
+        return {"typed": len(tokens) - len(missing), "missing": missing}
 
     def turn_encoder(self, part: str, detents: int, origin: str = "user") -> dict:
         """Turn a rotary encoder: positive = clockwise. Each detent is a full quadrature cycle (2 ms per phase)."""

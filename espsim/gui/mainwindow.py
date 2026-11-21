@@ -129,6 +129,7 @@ class MainWindow(QMainWindow):
         c.switchToggled.connect(self._switch)
         c.analogChanged.connect(lambda pid, v: self.ws.session and self.ws.session.running and self._safe(lambda: self.ws.set_voltage(pid, v)))
         c.keyChanged.connect(lambda pid, k, d: self.ws.session and self.ws.session.running and self._safe(lambda: self.ws.press_key(pid, k, down=d)))
+        c.pcTyped.connect(self._pc_typed)
         c.encoderTurned.connect(lambda pid, n: self.ws.session and self.ws.session.running and self._safe(lambda: self.ws.turn_encoder(pid, n)))
         c.touched.connect(lambda pid, x, y, d: self.ws.session and self.ws.session.running and self._safe(lambda: self.ws.touch(pid, x, y, d)))
         ins = self.inspector
@@ -558,6 +559,24 @@ class MainWindow(QMainWindow):
             return
         st = self.ws.session.parts.get(pid, {})
         self._safe(lambda: self.ws.set_switch(pid, not st.get("pressed", False)))
+
+    def _pc_typed(self, text: str) -> None:
+        """Keys typed on the PC while the canvas has focus go to the simulated keyboard, in order."""
+        if not (self.ws.session and self.ws.session.running):
+            return
+        self._pc_queue = getattr(self, "_pc_queue", []) + [text]
+        if getattr(self, "_pc_busy", False):
+            return
+        self._pc_busy = True
+
+        def drain():
+            while self._pc_queue:
+                t = self._pc_queue.pop(0)
+                self.ws.type_text(t, ms=40, origin="silent")
+
+        def done(_=None):
+            self._pc_busy = False
+        run_async(drain, done, lambda e: (done(), self.statusBar().showMessage(e, 5000)))
 
     def _console_send(self, text: str, ending: str) -> None:
         if self.ws.session and self.ws.session.running:

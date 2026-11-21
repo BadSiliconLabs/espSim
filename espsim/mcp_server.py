@@ -336,6 +336,13 @@ def type_keys(part: str, keys: str, ms: int = 120, gap_ms: int = 120) -> str:
 
 
 @mcp.tool()
+def type_text(text: str, enter: bool = False) -> str:
+    """Type text on the simulated keyboard (a keyboard built from keypad parts with SHIFT/FN layers), pressing the
+    modifiers as needed. "{ESC}", "{UP}", "{LEFT}", "{TAB}"... press named keys; "\n" or enter=true presses ENTER."""
+    return _j(B.call("type_text", text=text, enter=enter))
+
+
+@mcp.tool()
 def turn_encoder(part: str, detents: int) -> str:
     """Turn a rotary encoder part by `detents` (positive clockwise). Press its switch with press_button(part)."""
     return _j(B.call("turn_encoder", part=part, detents=detents))

@@ -25,7 +25,7 @@ pub use spi_bitbang::SpiBitBang;
 pub use ws2812::Ws2812Chain;
 pub use hd44780::{Hd44780, Pcf8574Lcd};
 pub use ssd1306::{Oled, OledI2c, OledKind};
-pub use sensors::{Bme280, Mpu6050, RegDevice, RegI2c, Xpt2046};
+pub use sensors::{Bme280, Mpu6050, RegDevice, RegI2c, Tca8418, Xpt2046};
 pub use timed::{Dht, Ds18b20, HcSr04};
 pub use misc::{Max7219Chain, StepDir, Tm1637, Uln2003};
 pub use sdcard::SdCard;

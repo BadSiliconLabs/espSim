@@ -168,7 +168,8 @@ class Project:
                 "ili9341": "tft", "st7789": "tft", "st7735": "tft", "lcd1602": "lcd", "lcd2004": "lcd", "button": "btn",
                 "logic_probe": "probe", "xpt2046": "touch", "ft6206": "touch", "bme280": "bme", "bmp280": "bmp",
                 "mpu6050": "imu", "ds18b20": "temp", "hcsr04": "sonar", "max7219": "matrix", "tm1637": "segs",
-                "rotary_encoder": "knob", "a4988": "stepper", "uln2003": "stepper", "sd_card": "sd", "keypad": "keypad"}.get(type_, type_)
+                "rotary_encoder": "knob", "a4988": "stepper", "uln2003": "stepper", "sd_card": "sd", "keypad": "keypad",
+                "tca8418": "kbdctl"}.get(type_, type_)
         used = {p.get("id") for p in self.parts}
         n = 1
         while f"{base}{n}" in used:
@@ -234,7 +235,7 @@ class Project:
                  x: int | None = None, y: int | None = None) -> dict:
         spec = catalog.part_spec(type_)
         if pins is None:
-            pins = self.suggest_pins(type_)
+            pins = {} if (type_ == "keypad" and (props or {}).get("ctrl")) else self.suggest_pins(type_)
         pid = pid or self.new_part_id(type_)
         if any(p.get("id") == pid for p in self.parts):
             raise ValueError(f"part id '{pid}' already used")
@@ -358,8 +359,17 @@ class Project:
                     issues.append(Issue("error", pid, f"{ty} has no pin '{k}' (pins: {', '.join(sorted(names))})"))
             i2c_wired = "sda" in pins or "scl" in pins
             spi_wired = "dc" in pins
+            via_ctrl = ty == "keypad" and bool(p.get("ctrl"))
+            if via_ctrl:
+                ctrl = next((q for q in self.parts if q.get("id") == p["ctrl"]), None)
+                if not ctrl or ctrl.get("type") != "tca8418":
+                    issues.append(Issue("error", pid, f"ctrl '{p['ctrl']}' is not a tca8418 part"))
+                nkeys = len(str(p.get("keys", "")).split()) if " " in str(p.get("keys", "")) else len(str(p.get("keys", "")))
+                rows = max(1, (nkeys + 3) // 4)
+                if int(p.get("row0", 0)) + rows > 8 or int(p.get("col0", 0)) + 4 > 10:
+                    issues.append(Issue("error", pid, "does not fit the controller's 8x10 matrix at row0/col0"))
             for ps in spec.pins:
-                if ps.required and ps.name not in pins:
+                if ps.required and ps.name not in pins and not via_ctrl:
                     issues.append(Issue("error", pid, f"pin '{ps.name}' is not connected ({ps.desc or ps.role})"))
             if ty in ("ssd1306", "sh1106") and not i2c_wired and not spi_wired:
                 issues.append(Issue("error", pid, "connect sda/scl (I2C) or sclk/mosi/cs/dc (SPI)"))

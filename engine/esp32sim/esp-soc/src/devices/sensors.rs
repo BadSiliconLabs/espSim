@@ -194,6 +194,44 @@ impl RegDevice for Mpu6050 {
     }
 }
 
+// ----------------------------------------------------------------------------- TCA8418
+/// I2C keypad scan controller (TI TCA8418): up to 8 rows x 10 columns. The host reports key
+/// presses by matrix position; the chip queues them as events (code = row*10 + col + 1, bit 7 set
+/// on release) in a 10-entry FIFO, counts them in KEY_LCK_EC, and asserts INT (active low) while
+/// INT_STAT.K_INT is set and CFG.KE_IEN enables it. Writing 1s to INT_STAT clears those bits.
+pub struct Tca8418 { regs: [u8; 0x30], fifo: std::collections::VecDeque<u8>, pub events: u64 }
+impl Tca8418 {
+    pub fn new() -> Self { Tca8418 { regs: [0; 0x30], fifo: Default::default(), events: 0 } }
+    pub fn key(&mut self, row: u8, col: u8, down: bool) {
+        if row > 7 || col > 9 { return; }
+        let code = (row * 10 + col + 1) | if down { 0 } else { 0x80 };
+        if self.fifo.len() < 10 { self.fifo.push_back(code); self.regs[2] |= 0x01; self.events += 1; }
+        else { self.regs[2] |= 0x08; }                    // OVR_FLOW_INT
+    }
+    /// INT is asserted (low) now.
+    pub fn irq(&self) -> bool { self.regs[2] & 0x01 != 0 && self.regs[1] & 0x01 != 0 }
+    pub fn queued(&self) -> usize { self.fifo.len() }
+}
+impl Default for Tca8418 { fn default() -> Self { Self::new() } }
+impl RegDevice for Tca8418 {
+    fn read_reg(&mut self, reg: u8) -> u8 {
+        match reg {
+            0x03 => (self.regs[3] & 0xf0) | self.fifo.len() as u8,
+            0x04 => self.fifo.pop_front().unwrap_or(0),
+            r if (r as usize) < self.regs.len() => self.regs[r as usize],
+            _ => 0,
+        }
+    }
+    fn write_reg(&mut self, reg: u8, v: u8) {
+        match reg {
+            0x02 => self.regs[2] &= !v,
+            0x03 | 0x04..=0x0d => {}
+            r if (r as usize) < self.regs.len() => self.regs[r as usize] = v,
+            _ => {}
+        }
+    }
+}
+
 // ----------------------------------------------------------------------------- XPT2046
 /// Resistive touch controller on SPI. A command byte (start bit 7, channel 6:4) loads a 12-bit
 /// conversion that shifts out MSB first over the next 16 clocks (`value << 3`), overlapping the
@@ -250,6 +288,19 @@ mod tests {
         m.latch();
         assert_eq!(i16::from_be_bytes([m.regs[0x3b], m.regs[0x3c]]), 4096);
         assert_eq!(m.read_reg(0x75), 0x68);
+    }
+    #[test]
+    fn tca8418_queues_press_and_release_events() {
+        let mut t = Tca8418::new();
+        t.write_reg(0x01, 0x01);                          // KE_IEN
+        t.key(4, 2, true); t.key(4, 2, false);
+        assert!(t.irq());
+        assert_eq!(t.read_reg(0x03) & 0x0f, 2);
+        assert_eq!(t.read_reg(0x04), 43);
+        assert_eq!(t.read_reg(0x04), 43 | 0x80);
+        assert_eq!(t.read_reg(0x04), 0);
+        t.write_reg(0x02, 0x01);
+        assert!(!t.irq());
     }
     #[test]
     fn xpt2046_shifts_the_conversion_after_the_command() {
