@@ -654,6 +654,8 @@ class Workspace:
                     if layer != "base" and layer.upper() not in mods:
                         continue
                     m.setdefault(ch, seq)
+        for name, press in mods.items():        # {SHIFT} / {FN} tap the modifier itself (FN toggles on espOS)
+            m.setdefault(name, [press])
         return m
 
     def type_text(self, text: str, enter: bool = False, ms: int = 60, origin: str = "user") -> dict:
@@ -669,8 +671,16 @@ class Workspace:
             if not seq:
                 missing.append(t)
                 continue
-            for part, label in seq:
-                self.press_key(part, label, ms=ms, origin="silent")
+            # modifiers (SHIFT, FN) are held down while the key is pressed, like a person does: a
+            # separate tap would toggle FN on the espOS keyboard
+            *mods, (part, label) = seq
+            for mp, ml in mods:
+                self.press_key(mp, ml, down=True, origin="silent")
+                self._sess().run_for(0.03)
+            self.press_key(part, label, ms=ms, origin="silent")
+            for mp, ml in reversed(mods):
+                self.press_key(mp, ml, down=False, origin="silent")
+                self._sess().run_for(0.03)
         if origin != "silent":
             self.log(origin, "type", repr(text[:60]) + (" + ENTER" if enter else ""))
         return {"typed": len(tokens) - len(missing), "missing": missing}
