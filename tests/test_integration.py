@@ -383,3 +383,43 @@ def test_espos_screen_saver(ws, tmp_path):
     assert (after[20:] != before[20:]).any(axis=-1).sum() == 0, "the screen is put back"
     assert ws.sim_state()["parts"]["tft"]["brightness"] > 0.9
     ser("config saver 0")
+
+
+def test_espos_screenshots(ws, tmp_path):
+    """shot FILE in the shell, FN+ESC inside an app: 24-bit BMPs of what the screen shows."""
+    import io, shutil
+    import numpy as np
+    from PIL import Image
+    from espsim import sdimage
+    proj = tmp_path / "espos"
+    shutil.copytree(paths.ROOT / "examples" / "espos", proj, ignore=shutil.ignore_patterns("build", ".espsim", "sd"))
+    ws.open_project(str(proj))
+    ws.set_sim_config(hostfwd=[])
+    ws.start_sim()
+    assert ws.wait_serial("espOS ready", 90, since=0)["found"]
+
+    def ser(line, wait=1.5):
+        off = ws.sim_state()["serial_offset"]
+        ws.serial_send(line)
+        ws.run_for(wait)
+        return ws.serial_read(since=off)["text"]
+    ser("echo a line to look for")
+    shell = np.asarray(ws.display_image("tft"))
+    out = ser("shot /sd/one.bmp", 3)
+    assert "saved /sd/one.bmp" in out, out
+    ser("calc", 2)
+    ws.type_text("6*7{ENTER}"); ws.run_for(1)
+    calc = np.asarray(ws.display_image("tft"))
+    off = ws.sim_state()["serial_offset"]
+    ws.type_text("{FN}{ESC}{FN}"); ws.run_for(3)
+    assert "screenshot: /sd/shots/shot001.bmp" in ws.serial_read(since=off)["text"]
+    ws.run_for(1)
+    assert (np.asarray(ws.display_image("tft"))[14:] == calc[14:]).all(), "the note box is gone again"
+    ws.stop_sim()
+    img = ws.project.sd_image(None)
+    for path, want in (("/one.bmp", shell), ("/shots/shot001.bmp", calc)):
+        bmp = sdimage.read(img, path)
+        assert bmp[:2] == b"BM" and len(bmp) == 54 + 320 * 240 * 3
+        got = np.asarray(Image.open(io.BytesIO(bmp)).convert("RGB")).astype(int)
+        off = (np.abs(got[20:] - want[20:].astype(int)).max(axis=-1) > 8).mean()
+        assert off < (0.03 if path == "/one.bmp" else 0.0001), (path, off)   # the shell may echo the command first

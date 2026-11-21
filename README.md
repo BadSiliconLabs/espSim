@@ -128,7 +128,7 @@ command and app, low-battery warnings, power-off when empty). It has a shell (se
 completion, `cd`, pipes `|` and redirection `>`/`>>` with `grep head tail wc sort uniq tee less`, a 300-line scrollback
 on the wheel), a manual (`man`: guide, shell, apps and developer pages), settings (`settings` app, `config`: brightness, time zone,
 screen timeout, idle power-off), a low-power screen saver (`saver`: a dim clock or stars that puts the screen back exactly as
-it was, read from the display over MISO), a file server for a PC browser (`serve on`; espSim forwards http://localhost:8088/), files on the SD card (`/sd`) and in flash (`/flash`, LittleFS), Wi-Fi with NTP time, and
+it was, read from the display over MISO), screenshots to the SD card (`shot`, FN+ESC in any app), a file server for a PC browser (`serve on`; espSim forwards http://localhost:8088/), files on the SD card (`/sd`) and in flash (`/flash`, LittleFS), Wi-Fi with NTP time, and
 **apps**: Lua 5.4 scripts in `/sd/apps` with an API for the screen, keyboard, files and network
 (`examples/espos/APPS.md`). It ships a launcher, file manager, text editor, graphing calculator, Wi-Fi manager, web
 browser, notes, clock, paint, tetris, a Lua console, a hex viewer, a system monitor, a nano-style editor and a pager.
