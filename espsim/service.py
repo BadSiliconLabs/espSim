@@ -661,7 +661,7 @@ class Workspace:
         e.g. "{UP}" or "{ESC}", press that key; '\n' presses ENTER."""
         import re as _re
         m = self.keyboard_map()
-        tokens = _re.findall(r"\{[A-Z]+\}|.", text, _re.S) + (["\n"] if enter else [])
+        tokens = _re.findall(r"\{[A-Z_]+\}|.", text, _re.S) + (["\n"] if enter else [])
         missing = []
         for t in tokens:
             key = t[1:-1] if t.startswith("{") and len(t) > 2 else ("ENTER" if t == "\n" else t)
