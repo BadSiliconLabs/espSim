@@ -90,6 +90,11 @@ class Inspector(QScrollArea):
             wiring = QGroupBox("Wiring")
             wf = QFormLayout(wiring)
             via = part.get("ctrl") if part.get("type") == "keypad" else None
+            if part.get("type") in ("tp4056", "max17048"):
+                cb = wiring_ui.CellButton(self.project, part)
+                cb.changed.connect(lambda pid, c: self.propChanged.emit(pid, "cell", c))
+                cb.highlight.connect(self.highlightPart)
+                wf.addRow(QLabel("cell"), cb)
             if part.get("type") == "keypad":
                 cb = wiring_ui.ControllerButton(self.project, part)
                 cb.changed.connect(lambda pid, c: self.propChanged.emit(pid, "ctrl", c))

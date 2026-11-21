@@ -190,3 +190,24 @@ def test_wiring_helpers_nets_links_free_gpio_and_rename_refs():
     import pytest
     with pytest.raises(ValueError):
         p.update_part("keys", new_id="tft")                 # names stay unique
+
+
+def test_power_parts_link_to_their_cell():
+    from espsim.project import Project
+    import tempfile
+    d = tempfile.mkdtemp()
+    p = Project.create(d, "power") if hasattr(Project, "create") else None
+    if p is None:
+        from espsim.service import Workspace
+        ws = Workspace(headless=True); ws.new_project(d + "/p", template="empty"); p = ws.project
+    p.add_part("lipo", {}, "cell")
+    ch = p.add_part("tp4056", {"chrg": 17}, "chg")
+    g = p.add_part("max17048", {"sda": 8, "scl": 9}, "fg")
+    assert ch["cell"] == "cell" and g["cell"] == "cell"           # linked to the first cell
+    assert not [i for i in p.validate() if i.part in ("chg", "fg")]
+    p.update_part("cell", new_id="pack")
+    assert p.part("chg")["cell"] == "pack" and p.part("fg")["cell"] == "pack"
+    p.update_part("fg", props={"cell": "nothing"})
+    assert any(i.part == "fg" and "not a lipo" in i.message for i in p.validate())
+    c = p.engine_circuit()
+    assert {q["id"]: q.get("cell") for q in c["parts"] if q["type"] in ("tp4056", "max17048")} == {"chg": "pack", "fg": "nothing"}

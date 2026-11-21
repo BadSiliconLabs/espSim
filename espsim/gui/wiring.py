@@ -72,6 +72,8 @@ def links(project, part: dict) -> list[tuple[str, str]]:
         out.append(("scanned by", part["ctrl"]))
     if part.get("display"):
         out.append(("touch layer of", part["display"]))
+    if part.get("cell"):
+        out.append(("charges" if part.get("type") == "tp4056" else "measures", part["cell"]))
     for q in project.parts:
         if q is part:
             continue
@@ -79,6 +81,8 @@ def links(project, part: dict) -> list[tuple[str, str]]:
             out.append(("scans", q["id"]))
         if q.get("display") == part["id"]:
             out.append(("touch", q["id"]))
+        if q.get("cell") == part["id"]:
+            out.append(("charged by" if q.get("type") == "tp4056" else "measured by", q["id"]))
     return out
 
 
@@ -296,6 +300,31 @@ class ControllerButton(QPushButton):
         g = m.addAction("GPIO pins (no controller)")
         g.setCheckable(True); g.setChecked(not ctrl)
         g.triggered.connect(lambda: self.changed.emit(part["id"], ""))
+        m.hovered.connect(lambda a: self.highlight.emit(a.data() if isinstance(a.data(), str) else None))
+        m.aboutToHide.connect(lambda: self.highlight.emit(None))
+        self.setMenu(m)
+
+
+class CellButton(QPushButton):
+    """For a charger or fuel gauge: the LiPo cell it connects to."""
+    changed = Signal(str, object)       # part id, cell id
+    highlight = Signal(object)
+
+    def __init__(self, project, part: dict, parent=None):
+        super().__init__(parent)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        cell = part.get("cell") or ""
+        self.setText(cell or "not connected")
+        self.setStyleSheet("QPushButton { text-align: left; padding: 3px 6px; }" + ("" if cell else "QPushButton { color: #b03030; }"))
+        m = QMenu(self)
+        for q in project.parts:
+            if q.get("type") in ("lipo", "battery"):
+                a = m.addAction(part_title(q))
+                a.setData(q["id"])
+                a.setCheckable(True); a.setChecked(q["id"] == cell)
+                a.triggered.connect(lambda _=False, c=q["id"]: self.changed.emit(part["id"], c))
+        if not m.actions():
+            na = m.addAction("(no lipo cell in the project: add one from Power)"); na.setEnabled(False)
         m.hovered.connect(lambda a: self.highlight.emit(a.data() if isinstance(a.data(), str) else None))
         m.aboutToHide.connect(lambda: self.highlight.emit(None))
         self.setMenu(m)

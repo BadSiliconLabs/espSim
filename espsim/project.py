@@ -242,6 +242,10 @@ class Project:
         if not ID_RE.match(pid):
             raise ValueError(f"bad part id '{pid}' (letters, digits, _ and -, starting with a letter)")
         part = {"id": pid, "type": type_, "pins": {k: int(v) for k, v in (pins or {}).items() if v is not None}}
+        if type_ in ("tp4056", "max17048") and not (props or {}).get("cell"):
+            cell = next((q["id"] for q in self.parts if q.get("type") == "lipo"), None)   # the first cell
+            if cell:
+                part["cell"] = cell
         part.update(spec.prop_defaults())
         for k, v in (props or {}).items():
             part[k] = v
@@ -271,6 +275,12 @@ class Project:
             return (n * 8 * 12 + 80, 160) if part.get("shape", "matrix") == "matrix" else (n * 8 * 26 + 80, 110)
         if part.get("type") == "keypad":
             return 230, 230
+        if part.get("type") in ("battery", "lipo"):
+            return 240, 130
+        if part.get("type") == "tp4056":
+            return 200, 115
+        if part.get("type") == "max17048":
+            return 200, 90
         if part.get("type") == "tm1637":
             return int(part.get("digits", 4)) * 34 + 90, 110
         if part.get("type") == "ws2812":
@@ -325,7 +335,7 @@ class Project:
                 raise ValueError(f"bad or duplicate id '{new_id}'")
             part["id"] = new_id
             for q in self.parts:                            # references by id follow the rename
-                for ref in ("ctrl", "display"):
+                for ref in ("ctrl", "display", "cell"):
                     if q.get(ref) == pid:
                         q[ref] = new_id
         return part
@@ -370,6 +380,12 @@ class Project:
                     issues.append(Issue("error", pid, f"{ty} has no pin '{k}' (pins: {', '.join(sorted(names))})"))
             i2c_wired = "sda" in pins or "scl" in pins
             spi_wired = "dc" in pins
+            if ty in ("tp4056", "max17048"):
+                cell = next((q for q in self.parts if q.get("id") == p.get("cell")), None)
+                if not p.get("cell"):
+                    issues.append(Issue("error", pid, "not connected to a cell: set its cell to a lipo part"))
+                elif not cell or cell.get("type") not in ("lipo", "battery"):
+                    issues.append(Issue("error", pid, f"cell '{p.get('cell')}' is not a lipo part"))
             via_ctrl = ty == "keypad" and bool(p.get("ctrl"))
             if via_ctrl:
                 ctrl = next((q for q in self.parts if q.get("id") == p["ctrl"]), None)

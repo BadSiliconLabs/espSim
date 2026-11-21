@@ -124,6 +124,10 @@ enum Kind {
     /// a voltage divider to an ADC pin; each of the three is optional
     Battery { state: Arc<Mutex<Battery>>, gauge: Option<(u8, Option<(u8, u8)>)>, chrg: Option<u8>, stdby: Option<u8>,
               adc: Option<u8>, ratio: f64, levels: (bool, bool), adc_sent: f32 },
+    /// a TP4056-style charger between USB and a `lipo` cell (named by `cell`): CHRG/STDBY outputs
+    Charger { cell: String, usb: bool, charge_ma: f64, chrg: Option<u8>, stdby: Option<u8>, levels: (bool, bool), charging: bool, full: bool },
+    /// a MAX17048 fuel gauge on I2C measuring a `lipo` cell (named by `cell`)
+    Gauge { cell: String, addr: u8, pins: Option<(u8, u8)> },
 }
 
 struct Part { id: String, kind: Kind }
@@ -289,14 +293,22 @@ impl CustomBoard {
                 let n = keys.len().max(rows.len() * cols.len());
                 Kind::Keypad { rows, cols, keys, pressed: vec![false; n], ncols, ctrl }
             }
+            "tp4056" | "charger" => {
+                let usb = match p.get("usb") { Some(Json::Bool(u)) => *u, Some(v) => v.as_f64().map_or(false, |x| x >= 0.5), None => false };
+                Kind::Charger { cell: p.str_or("cell", "").to_string(), usb, charge_ma: p.get("charge_ma").and_then(Json::as_f64).unwrap_or(500.0),
+                                chrg: pin_of(p, "chrg"), stdby: pin_of(p, "stdby"), levels: (true, true), charging: false, full: false }
+            }
+            "max17048" | "fuel_gauge" => Kind::Gauge { cell: p.str_or("cell", "").to_string(), addr: p.i64_or("addr", 0x36) as u8,
+                                                       pins: pin_of(p, "sda").zip(pin_of(p, "scl")) },
             "battery" | "lipo" => {
+                let cell_only = p.str_or("type", "") == "lipo";      // a bare cell: charger and gauge are parts of their own
                 let fv = |k: &str, d: f64| p.get(k).and_then(Json::as_f64).unwrap_or(d);
                 let mut b = Battery::new(fv("capacity_mah", 2000.0), fv("soc", 80.0) / 100.0);
                 b.load_ma = fv("load_ma", 120.0); b.charge_ma = fv("charge_ma", 500.0); b.speed = fv("speed", 60.0).max(0.0);
                 b.usb = match p.get("usb") { Some(Json::Bool(u)) => *u, Some(v) => v.as_f64().map_or(false, |x| x >= 0.5), None => false };
-                let gauge = !matches!(p.get("gauge"), Some(Json::Bool(false)) | Some(Json::Int(0)));
+                let gauge = !cell_only && !matches!(p.get("gauge"), Some(Json::Bool(false)) | Some(Json::Int(0)));
                 Kind::Battery { state: Arc::new(Mutex::new(b)), gauge: gauge.then(|| (p.i64_or("addr", 0x36) as u8, pin_of(p, "sda").zip(pin_of(p, "scl")))),
-                                chrg: pin_of(p, "chrg"), stdby: pin_of(p, "stdby"), adc: pin_of(p, "adc"), ratio: fv("divider", 0.5).clamp(0.01, 1.0),
+                                chrg: if cell_only { None } else { pin_of(p, "chrg") }, stdby: if cell_only { None } else { pin_of(p, "stdby") }, adc: pin_of(p, "adc"), ratio: fv("divider", 0.5).clamp(0.01, 1.0),
                                 levels: (true, true), adc_sent: -1.0 }
             }
             "tca8418" => {
@@ -410,11 +422,22 @@ impl CustomBoard {
 
     /// Keypad controllers drive INT low while an event waits: follow their state with the pin.
     /// Advance the batteries to now; schedule CHRG/STDBY changes; return divider voltages that changed.
+    /// A cell's shared state by part id (a `lipo` or an all-in-one `battery`).
+    fn cell_state(&self, id: &str) -> Option<Arc<Mutex<Battery>>> {
+        self.parts.iter().find(|p| p.id == id).and_then(|p| match &p.kind { Kind::Battery { state, .. } => Some(state.clone()), _ => None })
+    }
+
     fn battery_sync(&mut self) -> Vec<(u8, f32)> {
         let now = self.now;
         let secs = now as f64 / (self.cpu * 1e6);
         let mut sched = Vec::new();
         let mut adc = Vec::new();
+        // chargers feed their cell: USB present, charge current
+        let feeds: Vec<(String, bool, f64)> = self.parts.iter().filter_map(|p| match &p.kind {
+            Kind::Charger { cell, usb, charge_ma, .. } => Some((cell.clone(), *usb, *charge_ma)), _ => None }).collect();
+        for (cell, usb, ma) in &feeds {
+            if let Some(st) = self.cell_state(cell) { let mut b = st.lock().unwrap(); b.usb = *usb; b.charge_ma = *ma; }
+        }
         for p in &mut self.parts {
             if let Kind::Battery { state, chrg, stdby, adc: apin, ratio, levels, adc_sent, .. } = &mut p.kind {
                 let mut b = state.lock().unwrap();
@@ -427,6 +450,20 @@ impl CustomBoard {
                     let v = (b.voltage() * *ratio).min(3.3) as f32;
                     if (v - *adc_sent).abs() > 0.001 { *adc_sent = v; adc.push((*g, v)); }
                 }
+            }
+        }
+        // chargers' status outputs follow their cell
+        let cells: Vec<(usize, Option<Arc<Mutex<Battery>>>)> = self.parts.iter().enumerate().filter_map(|(i, p)| match &p.kind {
+            Kind::Charger { cell, .. } => Some((i, self.cell_state(cell))), _ => None }).collect();
+        for (i, st) in cells {
+            if let Kind::Charger { usb, chrg, stdby, levels, charging, full, .. } = &mut self.parts[i].kind {
+                let (c, f) = st.map_or((false, false), |s| { let b = s.lock().unwrap(); (b.charging(), b.full()) });
+                let (c, f) = (c && *usb, f && *usb);
+                *charging = c; *full = f;
+                let lv = (!c, !f);
+                if let Some(g) = chrg { if lv.0 != levels.0 { sched.push((*g, lv.0)); } }
+                if let Some(g) = stdby { if lv.1 != levels.1 { sched.push((*g, lv.1)); } }
+                *levels = lv;
             }
         }
         for (pin, lvl) in sched { self.schedule(pin, &[(now, lvl)]); }
@@ -613,6 +650,10 @@ impl BoardModel for CustomBoard {
             if p.id != id { continue; }
             match &mut p.kind {
                 Kind::Bme { state, .. } => state.lock().unwrap().set(f("temperature"), f("humidity"), f("pressure")),
+                Kind::Charger { usb, charge_ma, .. } => {
+                    if let Some(v) = f("charge_ma") { *charge_ma = v.max(0.0); }
+                    match msg.get("usb") { Some(Json::Bool(u)) => *usb = *u, Some(v) => if let Some(x) = v.as_f64() { *usb = x >= 0.5; }, None => {} }
+                }
                 Kind::Battery { state, .. } => {
                     let mut b = state.lock().unwrap();
                     if let Some(v) = f("soc") { b.soc = (v / 100.0).clamp(0.0, 1.0); }
@@ -776,7 +817,7 @@ impl BoardModel for CustomBoard {
             Kind::Ft { irq: Some(pin), .. } => Some(vec![(*pin, true)]),
             Kind::Keypad { rows, cols, .. } => Some(rows.iter().chain(cols.iter()).map(|&g| (g, true)).collect()),
             Kind::Tca { irq: Some(pin), .. } => Some(vec![(*pin, true)]),
-            Kind::Battery { chrg, stdby, .. } => Some(chrg.iter().chain(stdby.iter()).map(|&g| (g, true)).collect()),   // released
+            Kind::Battery { chrg, stdby, .. } | Kind::Charger { chrg, stdby, .. } => Some(chrg.iter().chain(stdby.iter()).map(|&g| (g, true)).collect()),   // released
             Kind::Encoder { clk, dt, sw, pressed, .. } => Some([(*clk, true), (*dt, true)].into_iter().chain(sw.map(|s| (s, !*pressed))).collect()),
             _ => None,
         }).flatten().collect()
@@ -893,6 +934,15 @@ impl BoardModel for CustomBoard {
                     let b = state.lock().unwrap();
                     let _ = write!(s, "{{\"soc\":{:.2},\"voltage\":{:.3},\"current_ma\":{:.0},\"usb\":{},\"charging\":{},\"full\":{},\"load_ma\":{:.0},\"speed\":{}}}",
                                    b.soc * 100.0, b.voltage(), b.current_ma, b.usb, b.charging(), b.full(), b.load_ma, b.speed);
+                }
+                Kind::Charger { usb, charging, full, charge_ma, cell, .. } => {
+                    let _ = write!(s, "{{\"usb\":{},\"charging\":{},\"full\":{},\"charge_ma\":{:.0},\"cell\":\"{}\"}}", usb, charging, full, charge_ma, Self::json_str(cell));
+                }
+                Kind::Gauge { cell, .. } => {
+                    match self.cell_state(cell) {
+                        Some(st) => { let b = st.lock().unwrap(); let _ = write!(s, "{{\"soc\":{:.2},\"voltage\":{:.3},\"cell\":\"{}\"}}", b.soc * 100.0, b.voltage(), Self::json_str(cell)); }
+                        None => { let _ = write!(s, "{{\"cell\":null}}"); }
+                    }
                 }
                 Kind::Tca { state, irq_low, .. } => {
                     let t = state.lock().unwrap();
@@ -1018,6 +1068,12 @@ impl CustomBoard {
                 Kind::Bme { state, addr, pins } => {
                     let buses: &[u8] = if pins.is_some() { &[0, 1] } else { &[0] };
                     for &bus in buses { v.push((bus, *addr, p.id.clone(), Box::new(RegI2c::new(state.clone(), *pins)))); }
+                }
+                Kind::Gauge { cell, addr, pins } => {
+                    if let Some(st) = self.cell_state(cell) {
+                        let buses: &[u8] = if pins.is_some() { &[0, 1] } else { &[0] };
+                        for &bus in buses { v.push((bus, *addr, p.id.clone(), Box::new(Max17048I2c::new(st.clone(), *pins)))); }
+                    }
                 }
                 Kind::Battery { state, gauge: Some((addr, pins)), .. } => {
                     let buses: &[u8] = if pins.is_some() { &[0, 1] } else { &[0] };

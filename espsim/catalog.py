@@ -233,6 +233,32 @@ _add(PartSpec("battery", "LiPo battery + charger + fuel gauge", "Power",
                         ControlSpec("charge_ma", "Charge current", 0, 2000, 500.0, "mA", 10),
                         ControlSpec("speed", "Time speed", 0, 3600, 60.0, "x", 1))))
 
+_add(PartSpec("lipo", "LiPo cell (1S)", "Power",
+              "A single LiPo cell: capacity, charge and the load the circuit draws from it. A `tp4056` charger and a "
+              "`max17048` fuel gauge connect to it (their `cell` property); the optional ADC pin sees the cell through "
+              "a divider. `speed` runs battery time faster (60 = an hour per simulated minute).",
+              (PinSpec("adc", "analog", required=False, desc="the cell voltage through a divider (ADC pin)"),),
+              (PropSpec("capacity_mah", "int", 2000, "capacity, mAh"),
+               PropSpec("divider", "float", 0.5, "ADC divider ratio: the ADC pin gets divider x the cell voltage")),
+              size=(150, 80),
+              controls=(ControlSpec("soc", "Charge", 0, 100, 80.0, "%", 1),
+                        ControlSpec("load_ma", "Load", 0, 2000, 120.0, "mA", 5),
+                        ControlSpec("speed", "Time speed", 0, 3600, 60.0, "x", 1))))
+_add(PartSpec("tp4056", "TP4056 LiPo charger", "Power",
+              "USB charger for a `lipo` cell (its `cell` property): constant current, then constant voltage to 4.2 V. "
+              "CHRG and STDBY are open drain (use INPUT_PULLUP): CHRG low while charging, STDBY low when charged; the "
+              "module's red and blue LEDs show the same. Click it while running to plug USB in or out.",
+              (PinSpec("chrg", "in", required=False, desc="CHRG: low while charging (open drain)"),
+               PinSpec("stdby", "in", required=False, desc="STDBY: low when charged (open drain)")),
+              (), size=(110, 70),
+              controls=(ControlSpec("usb", "USB power", 0, 1, 0.0, "", 1),
+                        ControlSpec("charge_ma", "Charge current", 0, 1000, 500.0, "mA", 10))))
+_add(PartSpec("max17048", "MAX17048 LiPo fuel gauge", "Power",
+              "Measures a `lipo` cell (its `cell` property): voltage, state of charge and charge rate over I2C at 0x36 "
+              "(Adafruit_MAX1704X, SparkFun MAX1704x).",
+              (PinSpec("sda", "bus", desc="I2C data"), PinSpec("scl", "bus", desc="I2C clock")),
+              (PropSpec("addr", "int", 0x36, "I2C address"),), size=(110, 60), arduino_libs=("Adafruit MAX1704X",)))
+
 # ---- sensors ------------------------------------------------------------------------------
 TEMP = ControlSpec("temperature", "Temperature", -40, 85, 22.0, "C", 0.1)
 _add(PartSpec("bme280", "BME280 temperature / humidity / pressure", "Sensors",

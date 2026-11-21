@@ -227,8 +227,12 @@ class PartItem(QGraphicsObject):
             return 4 * 40 + 24, 4 * 40 + 36
         if ty == "sd_card":
             return 120, 80
-        if ty == "battery":
+        if ty in ("battery", "lipo"):
             return 170, 104
+        if ty == "tp4056":
+            return 130, 92
+        if ty == "max17048":
+            return 130, 64
         if ty in ("a4988", "uln2003"):
             return 120, 110
         if self.spec and self.spec.controls:
@@ -242,7 +246,7 @@ class PartItem(QGraphicsObject):
         if not self.spec:
             return out
         pins = [ps for ps in self.spec.pins if ps.required or ps.name in self.part.get("pins", {}) or ps.name in ("rst", "bl", "miso", "sda", "scl")
-                or (self.part.get("type") == "battery")]
+                or (self.part.get("type") in ("battery", "lipo", "tp4056"))]
         if self.part.get("type") == "keypad" and self.part.get("ctrl"):
             return out                                      # wired to a controller, not to GPIOs
         if self.part.get("type") in ("ssd1306", "sh1106"):
@@ -464,7 +468,36 @@ class PartItem(QGraphicsObject):
                 if i < len(fn) and fn[i] and len(str(fn[i])) <= 2:
                     p.setPen(QColor("#9a3a00")); p.drawText(kr.adjusted(2, 1, -3, 0), Qt.AlignRight | Qt.AlignTop, str(fn[i]))
             return
-        if ty == "battery":
+        if ty == "tp4056":
+            # the module: USB socket on the left, the chip, CHRG (red) and STDBY (blue) LEDs
+            st = self.state or {}
+            usb = bool(st.get("usb", float(self.part.get("usb", 0)) >= 0.5))
+            p.setPen(QPen(QColor("#222"), 1)); p.setBrush(QColor("#1f4e8c"))
+            p.drawRoundedRect(QRectF(r.x() + 2, r.y() + 2, r.width() - 4, 34), 3, 3)
+            p.setBrush(QColor("#c8c8c8")); p.drawRect(QRectF(r.x() + 6, r.y() + 10, 16, 18))           # USB socket
+            p.setBrush(QColor("#111")); p.drawRect(QRectF(r.x() + 36, r.y() + 10, 22, 18))            # TP4056
+            p.setPen(QColor("#ddd")); p.setFont(QFont(MONO, 5)); p.drawText(QRectF(r.x() + 36, r.y() + 10, 22, 18), Qt.AlignCenter, "4056")
+            for i, (on, colr) in enumerate(((st.get("charging"), "#ff3030"), (st.get("full"), "#3a7bff"))):
+                p.setPen(QPen(QColor("#222"), 1)); p.setBrush(QColor(colr) if on else QColor("#555"))
+                p.drawEllipse(QRectF(r.x() + 70 + i * 14, r.y() + 14, 9, 9))
+            p.setFont(QFont(MONO, 7)); p.setPen(QColor("#333"))
+            state = "charged" if st.get("full") else "charging" if st.get("charging") else ("USB in" if usb else "")
+            p.drawText(QRectF(r.x() + 2, r.y() + 38, r.width() - 4, 12), Qt.AlignLeft, f"{state}  {self.part.get('charge_ma', 500):g} mA" if state else f"{self.part.get('charge_ma', 500):g} mA")
+            p.setPen(QColor("#2f6db5") if usb else QColor("#999"))
+            p.drawText(QRectF(r.x() + 2, r.bottom() - 12, r.width() - 4, 12), Qt.AlignLeft,
+                       ("USB in" if usb else "USB out") + ("  (click)" if self.running else ""))
+            return
+        if ty == "max17048":
+            st = self.state or {}
+            p.setPen(QPen(QColor("#222"), 1)); p.setBrush(QColor("#1d1d6e"))
+            p.drawRoundedRect(QRectF(r.x() + 2, r.y() + 2, r.width() - 4, 26), 3, 3)
+            p.setBrush(QColor("#111")); p.drawRect(QRectF(r.x() + 40, r.y() + 8, 16, 14))
+            p.setPen(QColor("#ddd")); p.setFont(QFont(MONO, 6)); p.drawText(QRectF(r.x() + 4, r.y() + 2, 34, 26), Qt.AlignCenter, "0x%02X" % int(self.part.get("addr", 0x36)))
+            p.setFont(QFont(MONO, 7)); p.setPen(QColor("#333"))
+            txt = f"{st['soc']:.1f}%  {st['voltage']:.3f} V" if "soc" in st else ("cell: " + (self.part.get("cell") or "-"))
+            p.drawText(QRectF(r.x() + 2, r.y() + 30, r.width() - 4, 12), Qt.AlignLeft, txt)
+            return
+        if ty in ("battery", "lipo"):
             # the cell: outline, terminal nub, fill by charge (green / amber / red), the numbers below
             st = self.state or {}
             soc = float(st.get("soc", self.part.get("soc", 80.0)))
@@ -487,6 +520,8 @@ class PartItem(QGraphicsObject):
             else:
                 p.drawText(QRectF(r.x() + 4, r.y() + 42, r.width() - 8, 24), Qt.AlignLeft,
                            f"{self.part.get('capacity_mah', 2000)} mAh\nload {self.part.get('load_ma', 120)} mA")
+            if ty == "lipo":                                   # USB comes through a tp4056
+                return
             p.setPen(QColor("#2f6db5") if usb else QColor("#999"))
             p.drawText(QRectF(r.x() + 4, r.bottom() - 12, r.width() - 8, 12), Qt.AlignLeft,
                        ("USB in" if usb else "USB out") + ("  (click: unplug)" if usb and self.running else "  (click: plug in)" if self.running else ""))
@@ -620,7 +655,7 @@ class PartItem(QGraphicsObject):
                     self.view.buttonChanged.emit(self.pid, True)
                 e.accept()
                 return
-            if self.running and ty == "battery" and self._body_hit(e.pos()):
+            if self.running and ty in ("battery", "tp4056") and self._body_hit(e.pos()):
                 usb = bool((self.state or {}).get("usb", False))
                 self.view.sensorSet.emit(self.pid, "usb", 0.0 if usb else 1.0)    # plug / unplug USB
                 e.accept()
@@ -839,6 +874,23 @@ class CircuitView(QGraphicsView):
                 w.setPen(QPen(QColor("#8a3fb5"), 1.2, Qt.DashLine))
                 w.setZValue(-0.6)
                 w.setToolTip(f"{it.pid}: controller {ctrl.pid} rows {it.part.get('row0', 0)}.. cols {it.part.get('col0', 0)}..")
+                self.scene().addItem(w)
+                self.wires.append(w)
+            cell = self.items_by_id.get(it.part.get("cell") or "")
+            if it.part.get("type") in ("tp4056", "max17048") and cell:
+                # power link to the LiPo cell: a red dashed line, top centre to the cell's bottom centre
+                a = it.mapToScene(QPointF(it._size[0] / 2, 0))
+                c = cell.mapToScene(QPointF(cell._size[0] / 2, cell._size[1]))
+                if a.y() < c.y():
+                    a = it.mapToScene(QPointF(it._size[0] / 2, it._size[1])); c = cell.mapToScene(QPointF(cell._size[0] / 2, 0))
+                path = QPainterPath(a)
+                path.lineTo(a.x(), (a.y() + c.y()) / 2)
+                path.lineTo(c.x(), (a.y() + c.y()) / 2)
+                path.lineTo(c)
+                w = QGraphicsPathItem(path)
+                w.setPen(QPen(QColor("#c0392b"), 1.6, Qt.DashLine))
+                w.setZValue(-0.6)
+                w.setToolTip(f"{it.pid} {'charges' if it.part.get('type') == 'tp4056' else 'measures'} {cell.pid}")
                 self.scene().addItem(w)
                 self.wires.append(w)
         b.update()

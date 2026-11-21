@@ -93,7 +93,10 @@ ESP-IDF `idf-hello`, `idf-blink`. An ESP-IDF project has `"framework": "esp-idf"
 | `buzzer` | io | Tone from the PWM frequency. |
 | `relay`, `logic_probe` | in / io | Level display. |
 | `keypad` | r1..r4, c1..c4 | Button matrix: a pressed key connects its row and column, so any scan direction works (Keypad library); keypads may share row wires. Labels can be words (`ENTER`, `SHIFT`) with `shift`/`fn` layers. Or wired to a `tca8418` (`ctrl`, `row0`, `col0`). Click keys, type on the PC keyboard, or `press_key` / `type_keys` / `type_text`. |
-| `battery` | (sda, scl), (chrg), (stdby), (adc) | 1-cell LiPo: MAX17048 fuel gauge on I2C (Adafruit_MAX1704X), TP4056-style CHRG/STDBY outputs, a divider to an ADC pin; it drains with `load_ma` and charges while USB is in (click it while running, or `set_sensor`); `speed` runs battery time faster. |
+| `lipo` | (adc) | A 1-cell LiPo: capacity, charge, the circuit's load, time `speed`; optional divider to an ADC pin. |
+| `tp4056` | (chrg), (stdby) | Charger between USB and a `lipo` (its `cell`): CC/CV charging, CHRG/STDBY open-drain outputs, red/blue LEDs; click it to plug USB in or out. |
+| `max17048` | sda, scl | Fuel gauge on a `lipo` (its `cell`): voltage, charge %, charge rate at I2C 0x36 (Adafruit_MAX1704X). |
+| `battery` | (sda, scl), (chrg), (stdby), (adc) | All-in-one module: a 1-cell LiPo with a MAX17048 fuel gauge on I2C (Adafruit_MAX1704X), TP4056-style CHRG/STDBY outputs, a divider to an ADC pin; it drains with `load_ma` and charges while USB is in (click it while running, or `set_sensor`); `speed` runs battery time faster. |
 | `tca8418` | sda, scl, (int) | I2C keypad controller (8x10): press/release event FIFO and INT (Adafruit_TCA8418). |
 | `sd_card` | sclk, mosi, miso, cs | microSD in SPI mode (SD library), backed by `sd/sd.img` in the project: created and FAT-formatted on first run, kept between runs, mountable on the host (`mount -o loop`). |
 | `max7219` | din, clk, cs | LED matrix or 7-segment chain (`chain`, `shape`), bit-banged or hardware SPI (MD_MAX72XX). |
@@ -116,7 +119,7 @@ Arduino libraries. `examples/motion` uses the LED drivers, the encoder and both 
 
 `examples/espos` is a small operating environment on an ESP32-S3 N16R8 (8 MB PSRAM): a TFT, an SD card, and a QWERTY
 keyboard made of three 4x4 keypads behind a TCA8418 I2C keypad controller, a rotary encoder as a scroll wheel, a
-power button (deep sleep, woken by the button) and a LiPo battery with a charger and a fuel gauge (status bar, `battery`
+power button (deep sleep, woken by the button) and a LiPo cell behind a TP4056 charger, measured by a MAX17048 fuel gauge (status bar, `battery`
 command and app, low-battery warnings, power-off when empty). It has a shell (serial and keyboard, colours, history, TAB
 completion, `cd`, pipes `|` and redirection `>`/`>>` with `grep head tail wc sort uniq tee less`, a 300-line scrollback
 on the wheel), a manual (`man`: guide, shell, apps and developer pages), files on the SD card (`/sd`) and in flash (`/flash`, LittleFS), Wi-Fi with NTP time, and
