@@ -115,11 +115,12 @@ Arduino libraries. `examples/motion` uses the LED drivers, the encoder and both 
 
 `examples/espos` is a small operating environment on an ESP32-S3 N16R8 (8 MB PSRAM): a TFT, an SD card, and a QWERTY
 keyboard made of three 4x4 keypads behind a TCA8418 I2C keypad controller, a rotary encoder as a scroll wheel and a
-power button (deep sleep, woken by the button). It has a shell (serial and keyboard, with
-history and completion), files on the SD card (`/sd`) and in flash (`/flash`, LittleFS), Wi-Fi with NTP time, and
+power button (deep sleep, woken by the button). It has a shell (serial and keyboard, colours, history, TAB
+completion, `cd`, pipes `|` and redirection `>`/`>>` with `grep head tail wc sort uniq tee less`, a 300-line scrollback
+on the wheel), a manual (`man`: guide, shell, apps and developer pages), files on the SD card (`/sd`) and in flash (`/flash`, LittleFS), Wi-Fi with NTP time, and
 **apps**: Lua 5.4 scripts in `/sd/apps` with an API for the screen, keyboard, files and network
 (`examples/espos/APPS.md`). It ships a launcher, file manager, text editor, graphing calculator, Wi-Fi manager, web
-browser, notes, clock, paint, tetris, a Lua console, a hex viewer and a system monitor.
+browser, notes, clock, paint, tetris, a Lua console, a hex viewer, a system monitor, a nano-style editor and a pager.
 
 SD card images can be seeded from a project folder (`seed` on the `sd_card` part), browsed and changed in the app
 (Properties of the card: *Files on the card...*) and over MCP (`sd_list`, `sd_read`, `sd_write`, `sd_delete`); writes

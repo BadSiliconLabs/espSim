@@ -223,3 +223,32 @@ def test_espos_scroll_wheel_and_power_button(ws, tmp_path):
     ws.press("power", 200)
     assert ws.wait_serial(r"woke from power off", 60, since=off)["found"]
     assert ws.wait_serial("espOS ready", 60, since=off)["found"]
+
+
+def test_espos_shell_pipes_man_and_nano(ws, tmp_path):
+    """Pipes and redirection, the text filters, the manual and the nano editor, on the keyboard."""
+    import shutil
+    proj = tmp_path / "espos"
+    shutil.copytree(paths.ROOT / "examples" / "espos", proj, ignore=shutil.ignore_patterns("build", ".espsim", "sd"))
+    ws.open_project(str(proj))
+    ws.start_sim()
+    assert ws.wait_serial("espOS ready", 90, since=0)["found"]
+
+    def cmd(line, wait=1.2):
+        off = ws.sim_state()["serial_offset"]
+        ws.type_text(line + "\n")
+        ws.run_for(wait)
+        return ws.serial_read(since=off)["text"]
+    cmd("ls /sd/apps | grep lua | wc > /sd/n.txt")
+    assert "lines" in cmd("cat /sd/n.txt")
+    cmd("echo b > /sd/u.txt"); cmd("echo a >> /sd/u.txt"); cmd("echo b >> /sd/u.txt")
+    out = cmd("cat /sd/u.txt | sort | uniq -c")
+    assert "1 a" in out and "2 b" in out
+    assert "true\t7" in cmd("lua print(1 > 0, 6 | 3)")           # brackets protect | and >
+    assert "redirect" in cmd("man -k redirect", 3.0)
+    ws.type_text("nano /sd/hi.txt\n"); ws.run_for(2.0)
+    ws.type_text("hello nano\n"); ws.run_for(0.5)
+    ws.type_text("{ESC}o"); ws.run_for(0.5); ws.type_text("\n"); ws.run_for(1.0)    # ^O, keep the name
+    ws.type_text("{ESC}x"); ws.run_for(1.0)
+    assert "\nhello nano\n" in cmd("cat /sd/hi.txt")              # nano wrote the file
+    assert "lua:" not in ws.serial_read(since=0)["text"]
