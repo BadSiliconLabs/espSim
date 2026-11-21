@@ -122,7 +122,8 @@ keyboard made of three 4x4 keypads behind a TCA8418 I2C keypad controller, a rot
 power button (deep sleep, woken by the button) and a LiPo cell behind a TP4056 charger, measured by a MAX17048 fuel gauge (status bar, `battery`
 command and app, low-battery warnings, power-off when empty). It has a shell (serial and keyboard, colours, history, TAB
 completion, `cd`, pipes `|` and redirection `>`/`>>` with `grep head tail wc sort uniq tee less`, a 300-line scrollback
-on the wheel), a manual (`man`: guide, shell, apps and developer pages), files on the SD card (`/sd`) and in flash (`/flash`, LittleFS), Wi-Fi with NTP time, and
+on the wheel), a manual (`man`: guide, shell, apps and developer pages), settings (`settings` app, `config`: brightness, time zone,
+screen timeout, idle power-off), a file server for a PC browser (`serve on`; espSim forwards http://localhost:8088/), files on the SD card (`/sd`) and in flash (`/flash`, LittleFS), Wi-Fi with NTP time, and
 **apps**: Lua 5.4 scripts in `/sd/apps` with an API for the screen, keyboard, files and network
 (`examples/espos/APPS.md`). It ships a launcher, file manager, text editor, graphing calculator, Wi-Fi manager, web
 browser, notes, clock, paint, tetris, a Lua console, a hex viewer, a system monitor, a nano-style editor and a pager.

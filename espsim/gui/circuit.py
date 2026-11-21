@@ -321,6 +321,9 @@ class PartItem(QGraphicsObject):
                 p.drawImage(target, self.image)
                 if st and st.get("backlight") is False:
                     p.fillRect(target, QColor(0, 0, 0, 170))
+                elif st and st.get("brightness") is not None and st["brightness"] < 0.99:
+                    # a dimmed backlight (PWM): darker in proportion
+                    p.fillRect(target, QColor(0, 0, 0, int(200 * (1 - max(0.0, min(1.0, float(st["brightness"])))))))
             else:
                 p.fillRect(r, QColor("#101010"))
                 p.setPen(QColor("#777"))

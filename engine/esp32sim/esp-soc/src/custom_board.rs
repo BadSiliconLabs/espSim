@@ -905,8 +905,11 @@ impl BoardModel for CustomBoard {
                     let _ = write!(s, "{{\"leds\":[{}],\"width\":{w},\"height\":{h},\"updates\":{}}}", leds.join(","), chain.updates);
                 }
                 Kind::Tft { panel, spi, .. } => {
-                    let bl = spi.bl.map_or(true, |b| self.level(b) || pwm(b).is_some_and(|(_, d)| d > 0));
-                    let _ = write!(s, "{{\"on\":{},\"sleeping\":{},\"madctl\":{},\"frames\":{},\"backlight\":{bl}}}", panel.on, panel.sleeping, panel.madctl, panel.frames);
+                    // a PWM-driven backlight is on when its duty is above 0 (the GPIO level is stale then)
+                    let bl = spi.bl.map_or(true, |b| pwm(b).map_or(self.level(b), |(_, d)| d > 0));
+                    // brightness: the backlight pin's PWM duty (a dimmed backlight), else on/off
+                    let br = spi.bl.map_or(1.0, |b| pwm(b).map_or(if self.level(b) { 1.0 } else { 0.0 }, |(_, d)| d as f64 / 65535.0));
+                    let _ = write!(s, "{{\"on\":{},\"sleeping\":{},\"madctl\":{},\"frames\":{},\"backlight\":{bl},\"brightness\":{br:.3}}}", panel.on, panel.sleeping, panel.madctl, panel.frames);
                 }
                 Kind::Oled { state, .. } => { let o = state.lock().unwrap(); let _ = write!(s, "{{\"on\":{},\"contrast\":{}}}", o.on, o.contrast); }
                 Kind::Bme { state, .. } => {

@@ -291,3 +291,58 @@ def test_espos_shell_pipes_man_and_nano(ws, tmp_path):
     ws.type_text("{ESC}x"); ws.run_for(1.0)
     assert "\nhello nano\n" in cmd("cat /sd/hi.txt")              # nano wrote the file
     assert "lua:" not in ws.serial_read(since=0)["text"]
+
+
+def test_espos_settings_and_file_server(ws, tmp_path):
+    """config / sys.set: brightness (PWM backlight), time zone, screen timeout; serve: browse, upload, download."""
+    import shutil, socket, threading, time, urllib.request, uuid
+    proj = tmp_path / "espos"
+    shutil.copytree(paths.ROOT / "examples" / "espos", proj, ignore=shutil.ignore_patterns("build", ".espsim", "sd"))
+    ws.open_project(str(proj))
+    with socket.socket() as s:                                  # a free host port for the forward
+        s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]
+    ws.set_sim_config(hostfwd=[f"{port}:80"])
+    ws.start_sim()
+    assert ws.wait_serial("espOS ready", 90, since=0)["found"]
+
+    def ser(line, wait=1.5):
+        off = ws.sim_state()["serial_offset"]
+        ws.serial_send(line)
+        ws.run_for(wait)
+        return ws.serial_read(since=off)["text"]
+    assert "from 10 to 100" in ser("config brightness 5")
+    ser("config brightness 40")
+    assert abs(ws.sim_state()["parts"]["tft"]["brightness"] - 0.4) < 0.02
+    ser("config tz 2")
+    out = ser("lua print(os.date('%H') - os.date('!%H'))")
+    assert ("2" in out) or ("-22" in out)
+    ser("config screen_off 3"); ws.run_for(4.5)
+    assert ws.sim_state()["parts"]["tft"]["backlight"] is False
+    ws.type_text("a"); ws.run_for(0.8)
+    assert ws.sim_state()["parts"]["tft"]["backlight"] is True
+    ser("config screen_off 0")
+    ser("wifi connect espsim-home espsim-pass", 6)
+    assert "file server on" in ser("serve on", 2)
+
+    res = {}
+    def call(req):
+        def go():
+            try:
+                with urllib.request.urlopen(req, timeout=20) as r:
+                    res["r"] = (r.status, r.read())
+            except Exception as e:
+                res["r"] = ("ERR", repr(e))
+        res.clear(); th = threading.Thread(target=go); th.start()
+        t0 = time.time()
+        while th.is_alive() and time.time() - t0 < 30:
+            ws.run_for(0.3)
+        return res.get("r")
+    st, body = call(f"http://127.0.0.1:{port}/?p=/sd/apps")
+    assert st == 200 and b"calc.lua" in body
+    bnd = uuid.uuid4().hex
+    data = (f"--{bnd}\r\nContent-Disposition: form-data; name=\"f\"; filename=\"pc.txt\"\r\n\r\nfrom the PC\r\n--{bnd}--\r\n").encode()
+    st, _ = call(urllib.request.Request(f"http://127.0.0.1:{port}/up?p=/sd", data=data,
+                                        headers={"Content-Type": f"multipart/form-data; boundary={bnd}"}))
+    assert st == 200
+    assert call(f"http://127.0.0.1:{port}/get?p=/sd/pc.txt") == (200, b"from the PC")
+    assert "from the PC" in ser("cat /sd/pc.txt")
