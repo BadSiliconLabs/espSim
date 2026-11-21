@@ -270,6 +270,20 @@ def test_espos_shell_pipes_man_and_nano(ws, tmp_path):
     assert "1 a" in out and "2 b" in out
     assert "true\t7" in cmd("lua print(1 > 0, 6 | 3)")           # brackets protect | and >
     assert "redirect" in cmd("man -k redirect", 3.0)
+    # wildcards, lists, variables and scripts (over the serial console: the same shell)
+    def ser(line, wait=1.5):
+        off = ws.sim_state()["serial_offset"]
+        ws.serial_send(line)
+        ws.run_for(wait)
+        return ws.serial_read(since=off)["text"]
+    out = ser("ls /sd/apps/h*.lua")
+    assert "hello.lua" in out and "home.lua" in out
+    out = ser("false && echo NO; echo after").splitlines()[1:]      # skip the echoed command line
+    assert out == ["after"], out
+    assert "failed 1" in ser("cat nothere && echo NO || echo failed $?")
+    assert "x is 7!" in ser("X=7; echo x is $X!")
+    ser("write /sd/t.sh 'echo got $# args: $1 $2'")
+    assert "got 2 args: a b" in ser("sh /sd/t.sh a b")
     ws.type_text("nano /sd/hi.txt\n"); ws.run_for(2.0)
     ws.type_text("hello nano\n"); ws.run_for(0.5)
     ws.type_text("{ESC}o"); ws.run_for(0.5); ws.type_text("\n"); ws.run_for(1.0)    # ^O, keep the name
