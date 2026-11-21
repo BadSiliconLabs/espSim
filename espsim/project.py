@@ -423,7 +423,17 @@ class Project:
             mkfs = shutil.which("mkfs.fat") or shutil.which("mkfs.vfat") or "/sbin/mkfs.fat"
             subprocess.run([mkfs, "-F", "32" if size >= (256 << 20) else "16", "-n", "ESPSIM", str(img)],
                            check=True, capture_output=True)
+            seed = part.get("seed")
+            if seed and (self.root / seed).is_dir():
+                from . import sdimage
+                sdimage.import_dir(img, self.root / seed)
         return img
+
+    def sd_image(self, pid: str | None = None) -> Path:
+        cards = [p for p in self.parts if p.get("type") == "sd_card" and (pid is None or p["id"] == pid)]
+        if not cards:
+            raise KeyError("no sd_card part" + (f" '{pid}'" if pid else ""))
+        return self.ensure_sd_image(cards[0])
 
     def write_engine_circuit(self) -> Path:
         out = self.root / ".espsim" / "circuit.json"

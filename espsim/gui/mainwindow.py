@@ -17,7 +17,7 @@ from .analyzer_view import AnalyzerView
 from .browser import BrowserView
 from .circuit import CircuitView
 from .common import Bridge, icon, run_async
-from .dialogs import AgentDialog, LibrariesDialog, NewProjectDialog, Palette, ask_float
+from .dialogs import AgentDialog, LibrariesDialog, NewProjectDialog, Palette, SdDialog, ask_float
 from .editor import EditorTabs
 from .hardware import HardwareView
 from .panels import Activity, BuildOutput, Console, Problems
@@ -138,6 +138,7 @@ class MainWindow(QMainWindow):
         ins.deleteRequested.connect(self.delete_part)
         ins.boardChanged.connect(lambda b: self._safe(lambda: self.ws.set_board(b)))
         ins.simConfigChanged.connect(lambda cfg: self._safe(lambda: self.ws.set_sim_config(**cfg)))
+        ins.sdBrowse.connect(lambda pid: SdDialog(self.ws, pid, self).exec())
         ins.sensorChanged.connect(lambda pid, k, v: self._safe(lambda: self.ws.set_sensor(pid, {k: v})))
         self.console.send.connect(self._console_send)
         self.device_console.send.connect(lambda t, end: self.device and self.device.write(t + end))

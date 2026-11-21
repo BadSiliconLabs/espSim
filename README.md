@@ -114,7 +114,13 @@ Arduino libraries. `examples/motion` uses the LED drivers, the encoder and both 
 
 `examples/espos` is a small operating environment: a shell on the serial console and the keypad, files on the SD card
 (`/sd`) and in the internal flash (`/flash`, LittleFS), a Wi-Fi manager (scan, connect, saved credentials, HTTP
-download into a file) and a TFT with status bar and console.
+download into a file), a TFT with status bar and console, and **apps**: Lua 5.4 scripts in `/sd/apps` with an API for
+the screen, keypad, files and network (`examples/espos/APPS.md`). It ships a graphing calculator that solves equations,
+polynomials and linear systems, `hello` and `sysmon`.
+
+SD card images can be seeded from a project folder (`seed` on the `sd_card` part), browsed and changed in the app
+(Properties of the card: *Files on the card...*) and over MCP (`sd_list`, `sd_read`, `sd_write`, `sd_delete`); writes
+during a run stop and restart the simulation, as the firmware caches the card's FAT.
 
 The simulated board keeps its flash between runs like a real one (`.espsim/flash.bin`: NVS, LittleFS, saved Wi-Fi);
 each run writes the new bootloader, partition table and app over it. Simulation > Erase simulated flash (or
@@ -143,7 +149,7 @@ Tools: `get_status`, `list_catalog`, `open_project`, `new_project`, `add_part`, 
 `rebuild_and_restart`, `pause_simulation`, `resume_simulation`, `reset_board`, `get_sim_state`, `run_for`,
 `press_button`, `release_button`, `set_switch`, `press_key`, `type_keys`, `turn_encoder`, `set_voltage`, `set_sensor`, `set_gpio_input`, `send_serial`, `touch`,
 `read_serial`, `wait_for_serial`, `screenshot` (returns the image), `start_recording`, `stop_recording`,
-`list_signals`, `measure_signal`, `decode_signal`, `bus_log`, `export_vcd`, `list_serial_ports`, `flash_firmware`,
+`list_signals`, `measure_signal`, `decode_signal`, `bus_log`, `export_vcd`, `sd_list`, `sd_read`, `sd_write`, `sd_delete`, `list_serial_ports`, `flash_firmware`,
 `get_activity_log`.
 
 ## How it works

@@ -578,6 +578,56 @@ class Workspace:
         self.log(origin, "type keys", f"{part} '{keys}'")
         return {"part": part, "keys": keys}
 
+    # ---------------------------------------------------------------- SD card images
+    def _sd_write_op(self, fn, origin: str, what: str):
+        """Run a write on the SD image with the simulation stopped (the firmware caches the FAT)."""
+        running = bool(self.session and self.session.running)
+        if running:
+            self.stop_sim(origin=origin)
+        try:
+            res = fn()
+        finally:
+            if running:
+                self.start_sim(build_first=False, origin=origin)
+        self.log(origin, "sd card", what + (" (simulation restarted)" if running else ""))
+        return res
+
+    def sd_list(self, part: str | None = None, path: str = "/") -> list[dict]:
+        from . import sdimage
+        return sdimage.listing(self._need_project().sd_image(part), path)
+
+    def sd_read(self, path: str, part: str | None = None) -> str:
+        from . import sdimage
+        return sdimage.read(self._need_project().sd_image(part), path).decode("utf-8", "replace")
+
+    def sd_write(self, path: str, content: str, part: str | None = None, origin: str = "user") -> dict:
+        from . import sdimage
+        img = self._need_project().sd_image(part)
+        self._sd_write_op(lambda: sdimage.write(img, path, content.encode()), origin, f"write {path}")
+        return {"path": path, "bytes": len(content.encode())}
+
+    def sd_delete(self, path: str, part: str | None = None, origin: str = "user") -> dict:
+        from . import sdimage
+        img = self._need_project().sd_image(part)
+        self._sd_write_op(lambda: sdimage.delete(img, path), origin, f"delete {path}")
+        return {"deleted": path}
+
+    def sd_import(self, local: str, dest: str = "/", part: str | None = None, origin: str = "user") -> dict:
+        """Copy a host file or folder into the SD card image."""
+        from . import sdimage
+        img = self._need_project().sd_image(part)
+        src = Path(local)
+        if not src.exists():
+            raise WorkspaceError(f"{local} does not exist")
+        def op():
+            if src.is_dir():
+                return sdimage.import_dir(img, src, dest)
+            target = dest if not dest.endswith("/") else dest + src.name
+            sdimage.write(img, target, src.read_bytes())
+            return 1
+        n = self._sd_write_op(op, origin, f"import {local} -> {dest}")
+        return {"files": n, "dest": dest}
+
     def turn_encoder(self, part: str, detents: int, origin: str = "user") -> dict:
         """Turn a rotary encoder: positive = clockwise. Each detent is a full quadrature cycle (2 ms per phase)."""
         p = self._need_project()

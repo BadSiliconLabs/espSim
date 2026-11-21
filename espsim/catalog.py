@@ -198,7 +198,9 @@ _add(PartSpec("sd_card", "microSD card (SPI)", "Storage",
               "between runs; the image can be mounted on the host.",
               (PinSpec("sclk", "out"), PinSpec("mosi", "out"), PinSpec("miso", "in"), PinSpec("cs", "out")),
               (PropSpec("image", "str", "sd/sd.img", "image file, relative to the project"),
-               PropSpec("size_mb", "int", 64, "size when the image is created")), size=(90, 60), arduino_libs=("SD",)))
+               PropSpec("size_mb", "int", 64, "size when the image is created"),
+               PropSpec("seed", "str", "", "folder copied into the card when the image is created")),
+              size=(90, 60), arduino_libs=("SD",)))
 
 # ---- sensors ------------------------------------------------------------------------------
 TEMP = ControlSpec("temperature", "Temperature", -40, 85, 22.0, "C", 0.1)

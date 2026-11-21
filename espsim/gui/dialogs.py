@@ -206,3 +206,110 @@ def ask_float(parent, title: str, label: str, value: float, lo: float, hi: float
     from PySide6.QtWidgets import QInputDialog
     v, ok = QInputDialog.getDouble(parent, title, label, value, lo, hi, 3)
     return v if ok else None
+
+
+class SdDialog(QDialog):
+    """Browse and change the files of a simulated SD card image."""
+
+    def __init__(self, workspace, part: str, parent=None):
+        super().__init__(parent)
+        self.ws, self.part = workspace, part
+        self.setWindowTitle(f"SD card '{part}'")
+        self.resize(760, 520)
+        v = QVBoxLayout(self)
+        note = QLabel("Files on the card image. Changes made while the simulation runs stop and restart it, "
+                      "because the firmware caches the card's FAT.")
+        note.setWordWrap(True)
+        note.setStyleSheet("color: #555")
+        v.addWidget(note)
+        self.tree = QTreeWidget()
+        self.tree.setHeaderLabels(["Path", "Size"])
+        self.tree.setColumnWidth(0, 520)
+        self.tree.itemDoubleClicked.connect(lambda *_: self.view())
+        v.addWidget(self.tree, 1)
+        row = QHBoxLayout()
+        for text, ic, fn in (("Refresh", "refresh", self.refresh), ("Import file...", "file-plus", self.import_file),
+                             ("Import folder...", "folder-open", self.import_folder), ("Export...", "download", self.export),
+                             ("View", "file-text", self.view), ("Delete", "trash", self.delete)):
+            b = QPushButton(icon(ic), text)
+            b.clicked.connect(fn)
+            row.addWidget(b)
+        v.addLayout(row)
+        self.status = QLabel("")
+        v.addWidget(self.status)
+        self.refresh()
+
+    def selected(self) -> dict | None:
+        it = self.tree.currentItem()
+        return it.data(0, Qt.UserRole) if it else None
+
+    def refresh(self) -> None:
+        self.tree.clear()
+        try:
+            entries = self.ws.sd_list(self.part)
+        except Exception as e:
+            self.status.setText(str(e))
+            return
+        nodes = {"": None}
+        for e in sorted(entries, key=lambda e: e["path"]):
+            parent = e["path"].rsplit("/", 1)[0]
+            it = QTreeWidgetItem([e["path"].rsplit("/", 1)[-1] + ("/" if e["dir"] else ""), "" if e["dir"] else f"{e['size']:,}"])
+            it.setData(0, Qt.UserRole, e)
+            it.setIcon(0, icon("folder-open" if e["dir"] else "file-text", "#555"))
+            p = nodes.get(parent)
+            (p.addChild(it) if p else self.tree.addTopLevelItem(it))
+            nodes[e["path"]] = it
+        self.tree.expandAll()
+        self.status.setText(f"{sum(1 for e in entries if not e['dir'])} files")
+
+    def _dest_dir(self) -> str:
+        e = self.selected()
+        if not e:
+            return "/"
+        return e["path"] + "/" if e["dir"] else e["path"].rsplit("/", 1)[0] + "/"
+
+    def _do(self, fn, done: str) -> None:
+        self.status.setText("working...")
+        run_async(fn, lambda r: (self.status.setText(done), self.refresh()), lambda e: self.status.setText(e))
+
+    def import_file(self) -> None:
+        f, _ = QFileDialog.getOpenFileName(self, "Import a file onto the card")
+        if f:
+            dest = self._dest_dir()
+            self._do(lambda: self.ws.sd_import(f, dest, self.part), f"imported {Path(f).name} into {dest}")
+
+    def import_folder(self) -> None:
+        d = QFileDialog.getExistingDirectory(self, "Import a folder's contents onto the card")
+        if d:
+            dest = self._dest_dir() + Path(d).name
+            self._do(lambda: self.ws.sd_import(d, dest, self.part), f"imported {d} into {dest}")
+
+    def export(self) -> None:
+        e = self.selected()
+        if not e or e["dir"]:
+            return
+        f, _ = QFileDialog.getSaveFileName(self, "Export", str(Path.home() / e["path"].rsplit("/", 1)[-1]))
+        if f:
+            from .. import sdimage
+            Path(f).write_bytes(sdimage.read(self.ws.project.sd_image(self.part), e["path"]))
+            self.status.setText(f"exported to {f}")
+
+    def view(self) -> None:
+        e = self.selected()
+        if not e or e["dir"]:
+            return
+        text = self.ws.sd_read(e["path"], self.part)
+        dlg = QDialog(self)
+        dlg.setWindowTitle(e["path"])
+        dlg.resize(760, 560)
+        lay = QVBoxLayout(dlg)
+        box = QPlainTextEdit(text)
+        box.setReadOnly(True)
+        box.setFont(QFont(MONO, 9))
+        lay.addWidget(box)
+        dlg.exec()
+
+    def delete(self) -> None:
+        e = self.selected()
+        if e and QMessageBox.question(self, "Delete", f"Delete {e['path']} from the card?") == QMessageBox.Yes:
+            self._do(lambda: self.ws.sd_delete(e["path"], self.part), f"deleted {e['path']}")

@@ -1,4 +1,5 @@
 """Build real firmware and run it in the engine. Needs tools/setup.sh to have run."""
+import re
 import time
 
 import pytest
@@ -134,3 +135,29 @@ def test_espos_sd_keypad_wifi_and_persistent_flash(ws, tmp_path):
     ws.serial_send("cat /sd/t.txt")
     assert ws.wait_serial("hello sd", 10)["found"]
     assert ws.sim_state()["parts"]["sd"]["writes"] > 0
+
+
+def test_espos_lua_apps_and_calculator(ws, tmp_path):
+    """Apps on the SD card: seeded apps, an app written from the host, the calculator's maths."""
+    import shutil
+    proj = tmp_path / "espos"
+    shutil.copytree(paths.ROOT / "examples" / "espos", proj, ignore=shutil.ignore_patterns("build", ".espsim", "sd"))
+    ws.open_project(str(proj))
+    assert {"/apps/calc.lua", "/apps/hello.lua"} <= {e["path"] for e in ws.sd_list()}
+    ws.sd_write("/apps/sq.lua", "-- sq: squares\nfor i = 1, 4 do print('sq', i, i * i) end\n")
+    ws.start_sim()
+    assert ws.wait_serial("espOS ready", 60, since=0)["found"]
+    off = ws.sim_state()["serial_offset"]
+    ws.serial_send("run sq")
+    assert ws.wait_serial(r"sq\t4\t16", 20, since=off)["found"]
+    ws.serial_send("run calc")
+    assert ws.wait_serial("calc ready", 30, since=off)["found"]
+    checks = [("2(3+4)-1", "= 13"), ("f(x) = x^3 - 2x - 5", "f(x) defined"), ("f(2)", "= -1"),
+              (":solve x^3 - 2x = 5", "x=2.094551481"), (":poly 1 -6 11 -6", "x1=1  x2=2  x3=3"),
+              (":poly 1 0 1", "x1=-1i  x2=1i"), (":lin 2 1 -1 8; -3 -1 2 -11; -2 1 2 -3", "x=2  y=3  z=-1"),
+              (":int exp(-x^2) from -10 to 10", "1.772453851"), (":diff x^3 at 2", "= 12")]
+    for line, want in checks:
+        ws.serial_send(line)
+        assert ws.wait_serial(re.escape(want), 15, since=off)["found"], line
+    ws.serial_send(":quit")
+    assert ws.wait_serial(r"calc\.lua ended", 10, since=off)["found"]

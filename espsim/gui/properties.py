@@ -24,6 +24,7 @@ class Inspector(QScrollArea):
     boardChanged = Signal(str)
     simConfigChanged = Signal(dict)
     sensorChanged = Signal(str, str, float)     # part, value name, value
+    sdBrowse = Signal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -135,6 +136,10 @@ class Inspector(QScrollArea):
                 self.lay.addWidget(props)
             if spec.controls:
                 self.lay.addWidget(self._controls_box(part, spec))
+            if spec.type == "sd_card":
+                b = QPushButton(icon("folder-open"), "Files on the card...")
+                b.clicked.connect(lambda: self.sdBrowse.emit(part["id"]))
+                self.lay.addWidget(b)
             if spec.arduino_libs:
                 libs = QLabel("Arduino libraries usually used: " + ", ".join(spec.arduino_libs))
                 libs.setWordWrap(True)

@@ -44,6 +44,7 @@ $A lib install "Adafruit GFX Library" "Adafruit ILI9341" "Adafruit SSD1306" "Ada
   "DHT sensor library" "Adafruit Unified Sensor" "OneWire" "DallasTemperature" "XPT2046_Touchscreen" "Adafruit FT6206 Library" "MD_MAX72XX" "TM1637" "AccelStepper" "ESP32Encoder" "Keypad" >/dev/null
 
 step "Optional tools"
+command -v mcopy >/dev/null && echo "mtools: ok (SD card files)" || echo "mtools: missing - install it to edit SD card images (apt install mtools)"
 command -v ffmpeg >/dev/null && echo "ffmpeg: ok (video recording)" || echo "ffmpeg: missing - install it for video recording (apt install ffmpeg)"
 
 IDF_VERSION="v5.5.4"      # the IDF inside Arduino-ESP32 3.3.8, validated by the engine

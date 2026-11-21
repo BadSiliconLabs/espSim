@@ -420,6 +420,32 @@ def export_vcd(path: str | None = None) -> str:
     return _j(B.call("export_vcd", path=path))
 
 
+# ---------------------------------------------------------------------- SD card image
+@mcp.tool()
+def sd_list(path: str = "/", part: str | None = None) -> str:
+    """Files on the simulated SD card (the project's image file), recursively below `path`."""
+    return _j(B.call("sd_list", path=path, part=part))
+
+
+@mcp.tool()
+def sd_read(path: str, part: str | None = None) -> str:
+    """Read a text file from the simulated SD card, e.g. /apps/calc.lua."""
+    return B.call("sd_read", path=path, part=part)
+
+
+@mcp.tool()
+def sd_write(path: str, content: str, part: str | None = None) -> str:
+    """Create or replace a file on the simulated SD card (directories are created). A running simulation is
+    stopped and restarted around the write, because the firmware caches the card's FAT."""
+    return _j(B.call("sd_write", path=path, content=content, part=part))
+
+
+@mcp.tool()
+def sd_delete(path: str, part: str | None = None) -> str:
+    """Delete a file or directory on the simulated SD card."""
+    return _j(B.call("sd_delete", path=path, part=part))
+
+
 # ---------------------------------------------------------------------- hardware
 @mcp.tool()
 def list_serial_ports() -> str:
