@@ -13,6 +13,9 @@ Chips: ESP32-S3, classic ESP32 and ESP32-C3. Frameworks: Arduino and ESP-IDF.
 
 Linux (x86_64 or arm64). Needs `python3` (3.11+), `git`, `curl`, a C toolchain and optionally `ffmpeg`.
 
+The quickest way: `./start.sh` installs what is missing (system packages through apt, then everything below) on its first
+run and starts the app with the espOS project; later runs just start it.
+
 ```sh
 tools/setup.sh            # Python venv, Rust + engine build, ROMs, arduino-cli + ESP32 core 3.3.8, base libraries
 tools/setup.sh --desktop  # same, plus an application-menu entry

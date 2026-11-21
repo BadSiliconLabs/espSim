@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# espSim + espOS in one go: the first run installs everything (system packages, Python, Rust,
+# the simulation engine, arduino-cli and the ESP32 core, about 10 GB in all, inside this folder
+# except the system packages), then starts the espSim app with the espOS project open.
+#
+#   ./start.sh                 set up if needed, then start espOS
+#   ./start.sh PROJECT_DIR     start with another project (examples/blink, ...)
+#   ./start.sh --setup         run the setup again (updates), then start
+#   ./start.sh --setup-only    only the setup
+set -euo pipefail
+ROOT="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+cd "$ROOT"
+MARK=".espsim-setup-done"
+say() { printf '\n== %s\n' "$*"; }
+
+SETUP=0; START=1; PROJECT="examples/espos"
+for a in "$@"; do
+  case "$a" in
+    --setup) SETUP=1 ;;
+    --setup-only) SETUP=1; START=0 ;;
+    -h|--help) sed -n '2,9p' "$ROOT/start.sh"; exit 0 ;;
+    *) PROJECT="$a" ;;
+  esac
+done
+[ -x .venv/bin/python ] && [ -x engine/esp32sim/target/release/esp32sim ] && [ -x tools/bin/arduino-cli ] \
+  && [ -f tools/roms/esp32s3_rev0_rom.elf ] && [ -f "$MARK" ] || SETUP=1
+
+if [ "$(id -u)" = 0 ]; then
+  echo "Run this as your normal user, not root (it asks for sudo only to install system packages)."
+  exit 1
+fi
+
+# ---------------------------------------------------------------- system packages
+system_packages() {
+  local missing=()
+  command -v python3 >/dev/null || missing+=(python3)
+  python3 -c 'import venv, ensurepip' 2>/dev/null || missing+=(python3-venv)
+  command -v curl >/dev/null || missing+=(curl)
+  command -v cc >/dev/null || missing+=(build-essential)
+  command -v mcopy >/dev/null || missing+=(mtools)          # the SD card image
+  command -v ffmpeg >/dev/null || missing+=(ffmpeg)         # video recording (optional)
+  local lib pkg libs
+  libs="$( (command -v ldconfig >/dev/null && ldconfig -p || /sbin/ldconfig -p) 2>/dev/null)"
+  for lib in libxcb-cursor.so.0:libxcb-cursor0 libGL.so.1:libgl1 libEGL.so.1:libegl1 \
+             libxkbcommon-x11.so.0:libxkbcommon-x11-0 libfontconfig.so.1:libfontconfig1 libdbus-1.so.3:libdbus-1-3; do
+    pkg="${lib#*:}"; lib="${lib%%:*}"
+    grep -q "$lib" <<<"$libs" || missing+=("$pkg")
+  done
+  [ ${#missing[@]} -eq 0 ] && { echo "all there"; return; }
+  echo "missing: ${missing[*]}"
+  if command -v apt-get >/dev/null; then
+    echo "installing them with apt (sudo asks for your password)"
+    sudo apt-get update -qq
+    sudo apt-get install -y "${missing[@]}"
+  else
+    echo "Install these (or your distribution's equivalents) and run ./start.sh again: ${missing[*]}"
+    exit 1
+  fi
+}
+
+if [ "$SETUP" = 1 ]; then
+  say "System packages"
+  system_packages
+  say "espSim setup (a long first run: the ESP32 toolchain is several GB)"
+  bash tools/setup.sh
+  # the Rust installer puts cargo in ~/.cargo/bin; later shells find it through ~/.profile
+  touch "$MARK"
+fi
+
+[ "$START" = 1 ] || { echo; echo "Setup done. Start with ./start.sh"; exit 0; }
+
+if [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ]; then
+  echo "No graphical display found (DISPLAY / WAYLAND_DISPLAY): run this from a desktop session."
+  exit 1
+fi
+say "Starting espSim with $PROJECT"
+echo "Press Run (F5): it builds the firmware first (a minute or two the first time)."
+exec ./espsim.sh "$PROJECT"
