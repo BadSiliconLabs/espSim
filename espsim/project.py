@@ -324,7 +324,18 @@ class Project:
             if not ID_RE.match(new_id) or any(p.get("id") == new_id for p in self.parts):
                 raise ValueError(f"bad or duplicate id '{new_id}'")
             part["id"] = new_id
+            for q in self.parts:                            # references by id follow the rename
+                for ref in ("ctrl", "display"):
+                    if q.get(ref) == pid:
+                        q[ref] = new_id
         return part
+
+    def free_gpio(self, analog: bool = False) -> int | None:
+        """A GPIO no part uses, avoiding the board's reserved (strapping, flash, USB) pins when possible."""
+        b = self.board
+        used = {g for p in self.parts for g in p.get("pins", {}).values()}
+        pool = [g for g in (b.adc if analog else b.gpios) if g not in used]
+        return next((g for g in pool if g not in b.reserved), pool[0] if pool else None)
 
     def remove_part(self, pid: str) -> None:
         self.data["parts"] = [p for p in self.parts if p.get("id") != pid]

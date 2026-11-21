@@ -172,3 +172,21 @@ def test_keyboard_map_uses_the_layers():
         assert m[" "] == [("kbd_right", "SPACE")] and m["ENTER"] == [("kbd_right", "ENTER")]
     finally:
         ws.watcher.stop()
+
+
+def test_wiring_helpers_nets_links_free_gpio_and_rename_refs():
+    from espsim.project import Project
+    from espsim.gui import wiring
+    p = Project.load(str(Path(__file__).parent.parent / "examples" / "espos"))
+    assert wiring.net(p, 12, ("sd", "sclk")) == ["tft.sclk"]
+    assert ("scans", "kbd_mid") in wiring.links(p, p.part("kbdctl"))
+    assert ("scanned by", "kbdctl") in wiring.links(p, p.part("kbd_left"))
+    assert not any(pt.pid.startswith("kbd_") for pt in wiring.ports(p))   # keypads behind the controller have no ports
+    g = p.free_gpio()
+    assert g is not None and g not in {x for q in p.parts for x in q.get("pins", {}).values()}
+    assert g not in p.board.reserved
+    p.update_part("kbdctl", new_id="keys")
+    assert {q.get("ctrl") for q in p.parts if q.get("type") == "keypad"} == {"keys"}
+    import pytest
+    with pytest.raises(ValueError):
+        p.update_part("keys", new_id="tft")                 # names stay unique

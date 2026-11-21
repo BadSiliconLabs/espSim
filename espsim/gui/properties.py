@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (QSlider, QCheckBox, QColorDialog, QComboBox, QDou
                                QVBoxLayout, QWidget)
 
 from .. import catalog
+from . import wiring as wiring_ui
 from .common import icon
 
 
@@ -18,6 +19,10 @@ def c_name_of(w) -> str:
 
 class Inspector(QScrollArea):
     pinChanged = Signal(str, str, int)          # part, pin, gpio (-1 = none)
+    connectPin = Signal(str, str, object)       # part, pin, wiring target (see gui.wiring)
+    highlightPart = Signal(object)              # part id to highlight on the canvas, or None
+    advancedWiring = Signal(str, str)
+    selectPart = Signal(str)                    # show another part (a link was clicked)           # part, pin: open the port search dialog
     propChanged = Signal(str, str, object)      # part, prop, value
     idChanged = Signal(str, str)
     deleteRequested = Signal(str)
@@ -68,38 +73,6 @@ class Inspector(QScrollArea):
             self._building = False
 
     # ------------------------------------------------------------------ part
-    def _gpio_combo(self, part: dict, pin: catalog.PinSpec) -> QComboBox:
-        b = self.project.board
-        cb = QComboBox()
-        cb.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
-        cb.setMinimumContentsLength(8)
-        cb.addItem("(not connected)", -1)
-        owners = {}
-        for p in self.project.parts:
-            for n, g in p.get("pins", {}).items():
-                if p["id"] != part["id"] or n != pin.name:
-                    owners.setdefault(g, []).append(f"{p['id']}.{n}")
-        pool = b.adc if pin.role == "analog" else b.gpios
-        for g in pool:
-            label = f"GPIO{g}"
-            notes = []
-            if g in b.reserved:
-                notes.append(b.reserved[g])
-            if g in owners:
-                notes.append("used by " + ", ".join(owners[g]))
-            if notes:
-                label += "  -  " + "; ".join(notes)
-            cb.addItem(label, g)
-            if g in owners and pin.name not in ("sda", "scl", "sclk", "mosi", "miso"):
-                cb.setItemData(cb.count() - 1, QColor("#b03030"), Qt.ForegroundRole)
-            elif g in b.reserved:
-                cb.setItemData(cb.count() - 1, QColor("#9a6a00"), Qt.ForegroundRole)
-        cur = part.get("pins", {}).get(pin.name)
-        i = cb.findData(cur if cur is not None else -1)
-        cb.setCurrentIndex(max(0, i))
-        cb.currentIndexChanged.connect(lambda _i, cb=cb, n=pin.name: (not self._building) and self.pinChanged.emit(part["id"], n, cb.currentData()))
-        return cb
-
     def _part_view(self, part: dict) -> None:
         spec = catalog.PARTS.get(part.get("type"))
         head = QGroupBox(spec.label if spec else part.get("type", "?"))
@@ -117,15 +90,24 @@ class Inspector(QScrollArea):
             wiring = QGroupBox("Wiring")
             wf = QFormLayout(wiring)
             via = part.get("ctrl") if part.get("type") == "keypad" else None
-            if via:
-                note = QLabel(f"Scanned by the keypad controller <b>{via}</b> (rows from {part.get('row0', 0)}, "
-                              f"columns from {part.get('col0', 0)}); no GPIO pins. Clear <i>ctrl</i> below to wire it to GPIOs.")
-                note.setWordWrap(True)
-                wf.addRow(note)
+            if part.get("type") == "keypad":
+                cb = wiring_ui.ControllerButton(self.project, part)
+                cb.changed.connect(lambda pid, c: self.propChanged.emit(pid, "ctrl", c))
+                cb.highlight.connect(self.highlightPart)
+                wf.addRow(QLabel("matrix"), cb)
             for ps in ([] if via else spec.pins):
                 lab = QLabel(f"{ps.name}{'' if ps.required else ' (opt)'}")
                 lab.setToolTip(ps.desc or ps.role)
-                wf.addRow(lab, self._gpio_combo(part, ps))
+                b = wiring_ui.PinButton(self.project, part, ps)
+                b.connectRequested.connect(self.connectPin)
+                b.highlight.connect(self.highlightPart)
+                b.advancedRequested.connect(self.advancedWiring)
+                wf.addRow(lab, b)
+            for what, other in wiring_ui.links(self.project, part):
+                lk = QLabel(f'{what} <a href="{other}">{other}</a>')
+                lk.linkActivated.connect(self.selectPart)
+                lk.linkHovered.connect(lambda h: self.highlightPart.emit(h or None))
+                wf.addRow(QLabel("link"), lk)
             self.lay.addWidget(wiring)
             if spec.props:
                 props = QGroupBox("Properties")

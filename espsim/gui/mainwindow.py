@@ -10,7 +10,7 @@ from PySide6.QtGui import QAction, QDesktopServices, QIcon, QKeySequence
 from PySide6.QtWidgets import (QApplication, QDockWidget, QFileDialog, QLabel, QMainWindow, QMenu, QMessageBox,
                                QTabWidget, QToolBar, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
-from .. import __version__, flasher
+from .. import __version__, catalog, flasher
 from ..rpc import RpcServer
 from ..service import Workspace, WorkspaceError
 from .analyzer_view import AnalyzerView
@@ -136,6 +136,10 @@ class MainWindow(QMainWindow):
         ins.pinChanged.connect(lambda pid, pin, g: self._safe(lambda: self.ws.update_part(pid, pins={pin: None if g < 0 else g})))
         ins.propChanged.connect(lambda pid, k, v: self._safe(lambda: self.ws.update_part(pid, props={k: v})))
         ins.idChanged.connect(self._rename)
+        ins.connectPin.connect(self._connect_pin)
+        ins.highlightPart.connect(self.circuit.highlight)
+        ins.advancedWiring.connect(self._wiring_dialog)
+        ins.selectPart.connect(self.select_part)
         ins.deleteRequested.connect(self.delete_part)
         ins.boardChanged.connect(lambda b: self._safe(lambda: self.ws.set_board(b)))
         ins.simConfigChanged.connect(lambda cfg: self._safe(lambda: self.ws.set_sim_config(**cfg)))
@@ -508,6 +512,50 @@ class MainWindow(QMainWindow):
         except (WorkspaceError, ValueError, KeyError) as e:
             self.statusBar().showMessage(str(e), 8000)
         return None
+
+    def _connect_pin(self, pid: str, pin: str, target: tuple) -> None:
+        """Wire a pin: to a board GPIO, to another part's pin (sharing its GPIO, or a free one for both),
+        or nowhere."""
+        from . import wiring
+        p = self.ws.project
+        self.circuit.highlight(None)
+        if not p:
+            return
+        if target[0] == "none":
+            changes, msg = [(pid, {pin: None})], f"{pid}.{pin} disconnected"
+        elif target[0] == "gpio":
+            g = target[1]
+            others = wiring.net(p, g, (pid, pin))
+            changes = [(pid, {pin: g})]
+            msg = f"{pid}.{pin} on GPIO{g}" + (f", with {', '.join(others)}" if others else "")
+        else:
+            _, qid, qpin = target
+            g = p.part(qid).get("pins", {}).get(qpin)
+            changes = []
+            if g is None:
+                spec = catalog.PARTS.get(p.part(pid).get("type"))
+                ps = next((x for x in spec.pins if x.name == pin), None) if spec else None
+                g = p.free_gpio(analog=bool(ps and ps.role == "analog"))
+                if g is None:
+                    self.statusBar().showMessage("no free GPIO left on the board", 8000)
+                    return
+                changes.append((qid, {qpin: g}))
+            changes.append((pid, {pin: g}))
+            msg = f"{pid}.{pin} connected to {qid}.{qpin} (GPIO{g})"
+        for part_id, pins in changes:
+            if self._safe(lambda part_id=part_id, pins=pins: self.ws.update_part(part_id, pins=pins)) is None:
+                return
+        self.statusBar().showMessage(msg, 8000)
+        self.select_part(pid)
+
+    def _wiring_dialog(self, pid: str, pin: str) -> None:
+        from .wiring import WiringDialog
+        if not self.ws.project:
+            return
+        d = WiringDialog(self.ws.project, pid, pin, self)
+        d.highlight.connect(self.circuit.highlight)
+        if d.exec() and d.target:
+            self._connect_pin(pid, pin, d.target)
 
     def select_part(self, pid: str | None) -> None:
         self.selected = pid

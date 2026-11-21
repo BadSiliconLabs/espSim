@@ -297,6 +297,10 @@ class PartItem(QGraphicsObject):
             p.drawText(QRectF(lp.x() - 44, lp.y() - 7, 40, 14), Qt.AlignRight | Qt.AlignVCenter, lab)
         body = QRectF(8, 22, w - 16, h - 30)
         self._paint_body(p, body)
+        if getattr(self, "highlighted", False):              # pointed at in a wiring menu or dialog
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(QColor("#e07b00"), 4))
+            p.drawRect(QRectF(-3, -3, w + 6, h + 6))
 
     def _paint_body(self, p: QPainter, r: QRectF) -> None:
         ty = self.part.get("type")
@@ -840,6 +844,16 @@ class CircuitView(QGraphicsView):
     def select(self, pid: str | None) -> None:
         for k, it in self.items_by_id.items():
             it.setSelected(k == pid)
+
+    def highlight(self, pid: str | None) -> None:
+        """Mark a part (e.g. the one under the mouse in a wiring menu) and bring it into view."""
+        for k, it in self.items_by_id.items():
+            on = k == pid
+            if getattr(it, "highlighted", False) != on:
+                it.highlighted = on
+                it.update()
+                if on:
+                    self.ensureVisible(it, 40, 40)
 
     # ---- wiring by drag
     def begin_wire(self, item: PartItem, pin: str, pos: QPointF) -> None:
