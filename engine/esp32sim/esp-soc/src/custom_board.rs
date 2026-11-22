@@ -143,6 +143,10 @@ enum Kind {
     /// an HX711 load-cell amplifier: DOUT low = a reading is ready; 24 SCK pulses clock it out MSB first,
     /// 1..3 more set the gain for the next one. `grams` * `scale` + `offset` is the reading.
     Hx711 { dout: u8, sck: u8, grams: f64, scale: f64, offset: f64, count: u32, last_sck: bool, value: i32, reads: u64, last_rise: u64 },
+    /// 74HC595 shift registers (chained): SER shifts in on SRCLK rises, RCLK rises copy them to the outputs
+    Hc595 { ser: u8, srclk: u8, rclk: u8, shift: Vec<u8>, outputs: Vec<u8>, last_srclk: bool, last_rclk: bool, latches: u64 },
+    /// a DC motor driver channel (L298N, TB6612, DRV8833): IN1/IN2 set the direction, EN (PWM) the speed
+    Motor { in1: u8, in2: u8, en: Option<u8>, rpm_max: f64 },
     /// an I2C chip from devices::i2c_chips (sensors, RTC, ADC, DAC, EEPROM, expander)
     Chip { chip: crate::devices::i2c_chips::Shared, addr: u8, pins: Option<(u8, u8)> },
 }
@@ -243,6 +247,12 @@ impl CustomBoard {
             "at24c32" => (Box::new(At24::new(p.i64_or("size", 4096) as usize)), 0x50),
             "mcp4725" => (Box::new(Mcp4725::new(fv("vref", 3.3))), 0x60),
             "tdeck_keyboard" => (Box::new(TdeckKbd::new()), 0x55),
+            "mcp23017" => {
+                let mut x = Mcp23017::new();
+                for i in 0..16 { if fv(&format!("p{i}"), 1.0) < 0.5 { x.inputs &= !(1 << i); } }
+                (Box::new(x), 0x20)
+            }
+            "pca9685" => (Box::new(Pca9685::new()), 0x40),
             "pcf8574" => {
                 let mut x = Pcf8574::new();
                 for i in 0..8 { if fv(&format!("p{i}"), 1.0) < 0.5 { x.inputs &= !(1 << i); } }
@@ -377,6 +387,9 @@ impl CustomBoard {
                 Kind::Tca { state: Arc::new(Mutex::new(Tca8418::new())), addr: p.i64_or("addr", 0x34) as u8,
                             pins: pin_of(p, "sda").zip(pin_of(p, "scl")), irq: pin_of(p, "int"), irq_low: false }
             }
+            "74hc595" => { let n = num("chain", 1).max(1); Kind::Hc595 { ser: need("ser")?, srclk: need("srclk")?, rclk: need("rclk")?,
+                           shift: vec![0; n], outputs: vec![0; n], last_srclk: false, last_rclk: false, latches: 0 } }
+            "dc_motor" => Kind::Motor { in1: need("in1")?, in2: need("in2")?, en: pin_of(p, "en"), rpm_max: fnum("rpm", 200.0) },
             "ir_receiver" => Kind::IrRx { pin: need("out")?, next_free: 0, sent: 0 },
             "hx711" => Kind::Hx711 { dout: need("dout")?, sck: need("sck")?, grams: fnum("grams", 0.0), scale: fnum("scale", 420.0),
                                      offset: fnum("offset", 8000.0), count: 0, last_sck: false, value: 0, reads: 0, last_rise: 0 },
@@ -674,6 +687,19 @@ impl BoardModel for CustomBoard {
                     }
                     Kind::Stepper { dev, step, dir, en } if pin == *step => {
                         dev.update(level, (output >> *dir) & 1 != 0, en.map_or(true, |e| (output >> e) & 1 == 0));
+                    }
+                    Kind::Hc595 { ser, srclk, rclk, shift, outputs, last_srclk, last_rclk, latches } if pin == *srclk || pin == *rclk => {
+                        if pin == *srclk {
+                            if level && !*last_srclk {
+                                // the chain: each register's bit 7 moves into the next one's bit 0
+                                let mut carry = (output >> *ser) & 1 != 0;
+                                for b in shift.iter_mut() { let out = *b & 0x80 != 0; *b = (*b << 1) | carry as u8; carry = out; }
+                            }
+                            *last_srclk = level;
+                        } else {
+                            if level && !*last_rclk { outputs.copy_from_slice(shift); *latches += 1; }
+                            *last_rclk = level;
+                        }
                     }
                     Kind::Uln { dev, pins } if pins.contains(&pin) => {
                         let mask = pins.iter().enumerate().fold(0u8, |m, (i, &g)| m | (((output >> g) & 1) as u8) << i);
@@ -1123,6 +1149,17 @@ impl BoardModel for CustomBoard {
                 Kind::Serial { line, .. } => s.push_str(&line.state()),
                 Kind::Chip { chip, .. } => { let _ = write!(s, "{{{}}}", chip.lock().unwrap().state()); }
                 Kind::IrRx { sent, .. } => { let _ = write!(s, "{{\"sent\":{sent}}}"); }
+                Kind::Hc595 { outputs, latches, .. } => {
+                    let o: Vec<String> = outputs.iter().map(|v| v.to_string()).collect();
+                    let _ = write!(s, "{{\"outputs\":[{}],\"latches\":{latches}}}", o.join(","));
+                }
+                Kind::Motor { in1, in2, en, rpm_max } => {
+                    let (a, b) = (self.level(*in1) && self.driven(*in1), self.level(*in2) && self.driven(*in2));
+                    let speed = match en { Some(e) => duty(*e).map(|(_, d)| d).unwrap_or(if self.level(*e) && self.driven(*e) { 1.0 } else { 0.0 }), None => 1.0 };
+                    let dir = if a && !b { 1.0 } else if b && !a { -1.0 } else { 0.0 };
+                    let brake = a && b;
+                    let _ = write!(s, "{{\"speed\":{:.3},\"rpm\":{:.1},\"brake\":{brake}}}", dir * speed, dir * speed * rpm_max);
+                }
                 Kind::Hx711 { grams, reads, .. } => { let _ = write!(s, "{{\"grams\":{grams:.1},\"reads\":{reads}}}"); }
                 Kind::Hc138Kbd { keys, pressed, .. } => {
                     let down: Vec<String> = keys.iter().zip(pressed).filter(|(_, &d)| d).map(|(k, _)| format!("\"{}\"", Self::json_str(k))).collect();

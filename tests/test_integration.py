@@ -1503,3 +1503,41 @@ void loop() {
     off = ws.sim_state()["serial_offset"]
     ws.set_sensor("scale", {"grams": 250.5})
     assert ws.wait_serial(r"hx=113210", 5, since=off)["found"]
+
+
+def test_expander_pwm_shift_register_and_motor(ws, tmp_path):
+    """MCP23017 and PCA9685 through Adafruit's libraries, a 74HC595 with shiftOut, a DC motor driver with LEDC PWM."""
+    ws.new_project(str(tmp_path / "io"), template="blink")
+    sda, scl = ws.project.board.i2c_default
+    ws.add_part("mcp23017", id="mcp", pins={"sda": sda, "scl": scl})
+    ws.add_part("pca9685", id="pwm", pins={"sda": sda, "scl": scl})
+    ws.add_part("74hc595", id="sr", pins={"ser": 15, "srclk": 16, "rclk": 17})
+    ws.add_part("dc_motor", id="motor", pins={"in1": 38, "in2": 39, "en": 40})
+    ws.set_sensor("mcp", {"p9": 0})
+    ws.write_file("sketch/sketch.ino", f"""#include <Wire.h>
+#include <Adafruit_MCP23X17.h>
+#include <Adafruit_PWMServoDriver.h>
+Adafruit_MCP23X17 mcp; Adafruit_PWMServoDriver pwm;
+void setup() {{
+  Serial.begin(115200); Wire.begin({sda}, {scl});
+  Serial.printf("begin %d %d\\n", mcp.begin_I2C(0x20, &Wire), pwm.begin());
+  mcp.pinMode(3, OUTPUT); mcp.digitalWrite(3, HIGH); mcp.pinMode(9, INPUT_PULLUP);
+  pwm.setPWMFreq(50); pwm.setPWM(0, 0, 307);                  // about 1.5 ms: a servo in the middle
+  for (int p : {{15, 16, 17, 38, 39}}) pinMode(p, OUTPUT);
+  digitalWrite(17, LOW); shiftOut(15, 16, MSBFIRST, 0xA5); digitalWrite(17, HIGH);
+  digitalWrite(38, HIGH); digitalWrite(39, LOW); ledcAttach(40, 1000, 8); ledcWrite(40, 128);
+  Serial.printf("mcp9=%d\\n", mcp.digitalRead(9));
+  Serial.println("io ready");
+}}
+void loop() {{ delay(100); }}
+""")
+    ws.start_sim()
+    assert ws.wait_serial("begin 1 1", 40, since=0)["found"], ws.serial_read(0)["text"][-300:]
+    assert ws.wait_serial("io ready", 10, since=0)["found"]
+    ws.run_for(0.5)
+    st = ws.sim_state()["parts"]
+    assert st["mcp"]["outputs"] & (1 << 3) and st["mcp"]["pins"] & (1 << 9) == 0, st["mcp"]
+    assert abs(st["pwm"]["hz"] - 50) < 3 and abs(st["pwm"]["servo_deg"][0] - 90) < 8, st["pwm"]
+    assert st["sr"]["outputs"] == [0xA5], st["sr"]
+    assert abs(st["motor"]["speed"] - 0.5) < 0.02 and st["motor"]["rpm"] > 90, st["motor"]
+    assert ws.wait_serial("mcp9=0", 1, since=0)["found"]

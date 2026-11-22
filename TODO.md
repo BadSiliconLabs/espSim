@@ -94,7 +94,7 @@ example. Roughly by usefulness:
 - **Passives and simple parts:** resistor, capacitor and diode values that the circuit check uses; a voltage divider
   part; a buzzer with tones (exists) heard on the PC.
 
-Done so far from this list: `ir_receiver` (NEC frames, IRremote), `hx711` (HX711 library), `joystick`, `pir`, `reed_switch`, `hall_sensor`, `tilt_switch`, `flame_sensor`,
+Done so far from this list: `mcp23017`, `pca9685`, `74hc595`, `dc_motor`, `ir_receiver` (NEC frames, IRremote), `hx711` (HX711 library), `joystick`, `pir`, `reed_switch`, `hall_sensor`, `tilt_switch`, `flame_sensor`,
 `soil_moisture`, `rain_sensor`, `mq2_gas`, `sound_sensor`, `uv_sensor` (driven from the host), `gps`, `meshtastic`,
 `max98357a`, and the I2C chips `bh1750`, `sht31`, `aht20`,
 `ds3231`, `ina219`, `ads1115`, `at24c32`, `mcp4725` and `pcf8574` (each tested with its usual Arduino library).

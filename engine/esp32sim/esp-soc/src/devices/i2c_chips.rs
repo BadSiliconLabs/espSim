@@ -371,6 +371,81 @@ impl Chip for Pcf8574 {
     }
 }
 
+// ---------------------------------------------------------------- MCP23017 (16-bit I/O expander, IOCON.BANK = 0)
+pub struct Mcp23017 { regs: [u8; 0x16], ptr: u8, first: bool, pub inputs: u16, pub writes: u64 }
+impl Mcp23017 {
+    pub fn new() -> Self { let mut regs = [0u8; 0x16]; regs[0] = 0xFF; regs[1] = 0xFF; Self { regs, ptr: 0, first: true, inputs: 0xFFFF, writes: 0 } }
+    fn port(&self, b: usize) -> u8 {
+        // GPIO: an output pin reads its latch, an input pin its level (pulled up if GPPU, else the host's input)
+        let dir = self.regs[b]; let olat = self.regs[0x14 + b];
+        let ins = (self.inputs >> (8 * b)) as u8;
+        (olat & !dir) | (ins & dir)
+    }
+}
+impl Default for Mcp23017 { fn default() -> Self { Self::new() } }
+impl Chip for Mcp23017 {
+    fn start(&mut self, read: bool) -> bool { if !read { self.first = true; } true }
+    fn write(&mut self, b: u8) -> bool {
+        if self.first { self.ptr = b % 0x16; self.first = false; return true; }
+        let r = self.ptr as usize;
+        match r { 0x12 | 0x13 => self.regs[0x14 + (r - 0x12)] = b, 0x0E | 0x0F | 0x10 | 0x11 => {}, _ => self.regs[r] = b }
+        self.writes += 1;
+        self.ptr = (self.ptr + 1) % 0x16;
+        true
+    }
+    fn read(&mut self) -> u8 {
+        let r = self.ptr as usize;
+        let v = match r { 0x12 | 0x13 => self.port(r - 0x12), _ => self.regs[r] };
+        self.ptr = (self.ptr + 1) % 0x16;
+        v
+    }
+    fn state(&self) -> String {
+        let out = (self.regs[0x14] as u16 & !self.regs[0] as u16) | (((self.regs[0x15] as u16) & !(self.regs[1] as u16)) << 8);
+        format!("\"outputs\":{},\"dir\":{},\"pins\":{},\"writes\":{}", out, self.regs[0] as u16 | (self.regs[1] as u16) << 8,
+                self.port(0) as u16 | (self.port(1) as u16) << 8, self.writes)
+    }
+    fn input(&mut self, m: &Json) {
+        for i in 0..16 { if let Some(v) = f(m, &format!("p{i}")) { if v >= 0.5 { self.inputs |= 1 << i } else { self.inputs &= !(1 << i) } } }
+    }
+}
+
+// ---------------------------------------------------------------- PCA9685 (16-channel PWM, servos and LEDs)
+pub struct Pca9685 { regs: Vec<u8>, ptr: u8, first: bool, pub writes: u64 }
+impl Pca9685 { pub fn new() -> Self { let mut regs = vec![0u8; 256]; regs[0] = 0x11; regs[0xFE] = 0x1E; Self { regs, ptr: 0, first: true, writes: 0 } } }
+impl Default for Pca9685 { fn default() -> Self { Self::new() } }
+impl Pca9685 {
+    pub fn freq(&self) -> f64 { 25_000_000.0 / (4096.0 * (self.regs[0xFE] as f64 + 1.0)) }
+    /// a channel's duty 0..1
+    pub fn duty(&self, ch: usize) -> f64 {
+        let b = 6 + 4 * ch;
+        let on = u16::from_le_bytes([self.regs[b], self.regs[b + 1]]); let off = u16::from_le_bytes([self.regs[b + 2], self.regs[b + 3]]);
+        if on & 0x1000 != 0 { return 1.0; }
+        if off & 0x1000 != 0 { return 0.0; }
+        let (on, off) = (on & 0xFFF, off & 0xFFF);
+        (((off as i32 - on as i32).rem_euclid(4096)) as f64) / 4096.0
+    }
+}
+impl Chip for Pca9685 {
+    fn start(&mut self, read: bool) -> bool { if !read { self.first = true; } true }
+    fn write(&mut self, b: u8) -> bool {
+        if self.first { self.ptr = b; self.first = false; return true; }
+        // the prescaler only takes while SLEEP is set; good enough to accept it always
+        self.regs[self.ptr as usize] = b;
+        self.writes += 1;
+        if self.regs[0] & 0x20 != 0 || self.ptr < 0xFA { self.ptr = self.ptr.wrapping_add(1); }
+        true
+    }
+    fn read(&mut self) -> u8 { let v = self.regs[self.ptr as usize]; self.ptr = self.ptr.wrapping_add(1); v }
+    fn state(&self) -> String {
+        let hz = self.freq();
+        let ch: Vec<String> = (0..16).map(|c| format!("{:.4}", self.duty(c))).collect();
+        // a servo's angle from its pulse width (0.5..2.5 ms = 0..180 deg)
+        let ang: Vec<String> = (0..16).map(|c| { let us = self.duty(c) / hz * 1e6; format!("{:.1}", ((us - 500.0) / 2000.0 * 180.0).clamp(0.0, 180.0)) }).collect();
+        format!("\"hz\":{:.1},\"duty\":[{}],\"servo_deg\":[{}],\"writes\":{}", hz, ch.join(","), ang.join(","), self.writes)
+    }
+    fn input(&mut self, _m: &Json) {}
+}
+
 // ---------------------------------------------------------------- LilyGO T-Deck keyboard
 /// The T-Deck's keyboard: an ESP32-C3 on I2C 0x55 that answers each read with the next typed character
 /// (ASCII; 0 when none). Typed keys come from the host as {"text": "..."} or {"key": "a"}.

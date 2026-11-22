@@ -376,6 +376,23 @@ _add(PartSpec("hx711", "HX711 load cell amplifier", "Sensors",
               size=(90, 60), arduino_libs=("HX711",),
               controls=(ControlSpec("grams", "Weight", -1000, 20000, 0.0, "g", 1),)))
 
+_add(PartSpec("mcp23017", "MCP23017 16-bit I/O expander (I2C)", "Basic I/O",
+              "Sixteen pins on I2C 0x20 (Adafruit MCP23017): outputs show on the part, p0..p15 are inputs.",
+              I2C_PINS, (PropSpec("addr", "int", 0x20),), size=(120, 60), arduino_libs=("Adafruit MCP23017 Arduino Library",),
+              controls=tuple(ControlSpec(f"p{i}", f"P{i} input", 0, 1, 1, "", 1) for i in range(16))))
+_add(PartSpec("pca9685", "PCA9685 16-channel PWM / servo driver (I2C)", "Motors",
+              "Sixteen PWM outputs on I2C 0x40 (Adafruit PWM Servo Driver): each channel's duty and, for servos, the angle.",
+              I2C_PINS, (PropSpec("addr", "int", 0x40),), size=(130, 60), arduino_libs=("Adafruit PWM Servo Driver Library",)))
+_add(PartSpec("74hc595", "74HC595 shift register (8 outputs, chainable)", "Basic I/O",
+              "Shift in on SRCLK (shiftOut), latch with RCLK: the outputs show on the part; `chain` registers in a row.",
+              (PinSpec("ser", "out", desc="serial data in (DS)"), PinSpec("srclk", "out", desc="shift clock (SH_CP)"),
+               PinSpec("rclk", "out", desc="latch clock (ST_CP)")),
+              (PropSpec("chain", "int", 1, "how many in a row"),), size=(120, 50)))
+_add(PartSpec("dc_motor", "DC motor with a driver (L298N / TB6612 / DRV8833 channel)", "Motors",
+              "IN1/IN2 set the direction (both high: brake), EN's PWM duty the speed; the part shows the signed speed and rpm.",
+              (PinSpec("in1", "out"), PinSpec("in2", "out"), PinSpec("en", "out", required=False, desc="PWM speed (or tie high)")),
+              (PropSpec("rpm", "float", 200.0, "rpm at full speed"),), size=(100, 60)))
+
 # ---- serial modules ----------------------------------------------------------------------
 _add(PartSpec("gps", "GPS module (NEO-6M, NMEA)", "Sensors",
               "u-blox NEO-6M style GPS on a UART: NMEA sentences (RMC, VTG, GGA, GSA, GSV) once a second at 9600 baud. "
