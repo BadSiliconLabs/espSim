@@ -823,7 +823,8 @@ def test_espos_games(ws, tmp_path):
              "breakout": [" ", "{LEFT}"], "boxes": ["{RIGHT}", "u"], "sudoku easy": ["{RIGHT}", "5", "h"],
              "solitaire": ["d", "d", "{UP}", "{RIGHT}", " ", "{DOWN}", " ", "f", "u"],
              "rocks": ["{LEFT}", "{UP}", " ", " ", "{RIGHT}"],
-             "chess": [" ", "{UP}", "{UP}", " "]}
+             "chess": [" ", "{UP}", "{UP}", " "],
+             "jumper": ["{RIGHT}", "{RIGHT}", " ", "{RIGHT}"]}
     for app, keys in plays.items():
         off = ws.sim_state()["serial_offset"]
         ws.serial_send("run " + app)
