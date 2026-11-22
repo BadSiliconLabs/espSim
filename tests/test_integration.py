@@ -1118,3 +1118,30 @@ def test_espos_app_store(ws, tmp_path):
         assert app.startswith("-- greet: says hello") and "-- version: 1.2" in app
     finally:
         srv.shutdown()
+
+
+def test_espos_hexcalc(ws, tmp_path):
+    """hexcalc: hex/binary input, bit operations, ans, 8-bit and 64-bit views."""
+    import shutil
+    import numpy as np
+    proj = tmp_path / "espos"
+    shutil.copytree(paths.ROOT / "examples" / "espos", proj, ignore=shutil.ignore_patterns("build", ".espsim", "sd"))
+    ws.open_project(str(proj))
+    ws.set_sim_config(hostfwd=[])
+    ws.start_sim()
+    assert ws.wait_serial("espOS ready", 90, since=0)["found"]
+    off = ws.sim_state()["serial_offset"]
+
+    def ty(t, s=0.4):
+        ws.type_text(t); ws.run_for(s)
+    ws.serial_send("hexcalc"); ws.run_for(1.5)
+    ty("\n"); ty("0xF0 | 0b1010\n", 1.0)
+    ty("\n"); ty("ans << 4\n", 1.0)
+    ty("b"); ty("b", 1.0)                                    # 64-bit
+    ty("\n"); ty("-1\n", 1.0)
+    ws.display_image("tft").save(tmp_path / "hexcalc.png")
+    ty("{ESC}", 1.0)
+    text = ws.serial_read(off)["text"]
+    assert "lua:" not in text and "stack traceback" not in text, text[-400:]
+    ws.serial_send('lua print("hx", 0xF0 | 0xA, (0xFA << 4))')
+    assert ws.wait_serial(r"hx\t250\t4000", 5, since=off)["found"]
