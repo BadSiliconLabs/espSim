@@ -867,6 +867,8 @@ def test_espos_pictures(ws, tmp_path):
         red, green = img[237, 131], img[237, 184]
         assert red[0] > 200 and red[1] < 80 and green[1] > 150 and green[0] < 80, (name, red, green)
         off = ws.sim_state()["serial_offset"]
+    ws.serial_send('lua print("anim", gfx.gif("/sd/pictures/bounce.gif"), gfx.giframe(), gfx.giframe(), gfx.giframe())')
+    assert ws.wait_serial("anim\ttrue\t80\t80\t80", 10, since=off)["found"]
     ws.serial_send('lua print("bad", gfx.image("/sd/notes.txt"))')
     assert ws.wait_serial(r"bad\tnil\t(can't open|not a BMP)", 5, since=off)["found"]
     ws.serial_send("pics"); ws.run_for(2.5)
