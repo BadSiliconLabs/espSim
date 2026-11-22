@@ -194,6 +194,8 @@ impl<S: Soc> Machine<S> {
                             let c = self.bus.cycles(); self.bus.board().host_input(c, pin, l); }
                 "adc" => { let pin: u8 = field("pin").and_then(|x| x.parse().ok()).unwrap_or(0); let v: f32 = field("v").and_then(|x| x.parse().ok()).unwrap_or(0.0);
                            self.bus.analog_set(pin, esp_periph::AnalogSource::Const(v.clamp(0.0, 3.3))); }
+                // espSim fault: noise on the ADC, {"t":"adc_noise","mv":N} (0 turns it off)
+                "adc_noise" => { let mv: f32 = field("mv").and_then(|x| x.parse().ok()).unwrap_or(0.0); self.bus.analog_noise(mv / 1000.0); }
                 // espSim: run faster or slower than real time (emulated seconds per wall second)
                 "speed" => { if let Some(x) = field("x").and_then(|x| x.parse::<f64>().ok()) { self.rt.factor = x.clamp(0.01, 100.0); self.rt_resync(); } }
                 "probe" => { if let Some(m) = field("mask").and_then(|m| u64::from_str_radix(m.trim_start_matches("0x"), 16).ok()) { self.bus.board().set_probe_mask(m); } }

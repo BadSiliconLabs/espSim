@@ -135,6 +135,11 @@ class Inspector(QScrollArea):
                 fault.setToolTip("Test how the firmware copes with a loose wire or a dead sensor")
                 fault.toggled.connect(lambda on: self.partText.emit(part["id"], "fault", "nack" if on else "none"))
                 self.lay.addWidget(fault)
+            if spec.type == "sd_card":
+                fault = QCheckBox("Writes fail (a fault, while running)")
+                fault.setToolTip("Every block write is refused, as on a worn-out card")
+                fault.toggled.connect(lambda on: self.partText.emit(part["id"], "fault", "write_fail" if on else "none"))
+                self.lay.addWidget(fault)
             if spec.type in ("tdeck_keyboard", "meshtastic"):
                 box = QGroupBox("Type on it" if spec.type == "tdeck_keyboard" else "A node says")
                 bl = QVBoxLayout(box)

@@ -265,6 +265,10 @@ class MainWindow(QMainWindow):
         s = m.addMenu("&Simulation")
         for a in (self.a_run, self.a_pause, self.a_restart, self.a_stop, self.a_reset, self.a_runfor, self.a_erase):
             s.addAction(a)
+        nz = s.addMenu("ADC noise")
+        for mv in (0, 5, 20, 100):
+            nz.addAction(A("off" if mv == 0 else f"{mv} mV", None, None, lambda _=False, mv=mv: self.ws.session and self._safe(lambda: self.ws.adc_noise(mv)),
+                           "Random noise on every ADC reading"))
         st = s.addMenu("Step (then pause)")
         for ms, key in ((1, "F6"), (10, "Shift+F6"), (100, "Ctrl+F6")):
             st.addAction(A(f"{ms} ms", None, key, lambda _=False, ms=ms: self.ws.session and self._safe(lambda: self.ws.step(ms)),

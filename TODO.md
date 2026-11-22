@@ -138,7 +138,8 @@ Done so far from this list: `max30102` (pulse oximeter), `gc9a01` (round display
 - [ ] **Saved states:** snapshot and restore the whole simulation, with a "rewind" of the last seconds.
 - [x] **Faults:** an I2C part that stops answering (`inject_fault part nack/none` over MCP).
 - [x] The I2C fault from the GUI (a checkbox in the part's properties).
-- [ ] More faults: brown-out, noise on an ADC, a full SD card, a weak Wi-Fi signal or dropped packets.
+- [x] ADC noise (Simulation > ADC noise, `adc_noise`) and an SD card whose writes fail (`inject_fault sd write_fail`).
+- [ ] More faults: brown-out, a weak Wi-Fi signal or dropped packets.
 - [x] **Power estimate:** typical current per part from its live state and per chip state, with battery life
       (Simulation > Power estimate, `power_estimate` over MCP).
 - [ ] **Debugging:** a GDB server for the simulated chip (breakpoints in VS Code), and crash backtraces decoded with

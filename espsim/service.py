@@ -1045,13 +1045,22 @@ class Workspace:
 
     def inject_fault(self, part: str, fault: str = "nack", origin: str = "user") -> dict:
         """Make a part misbehave while the simulation runs: "nack" = it stops answering on I2C (a loose wire, a dead
-        sensor), "none" = it works again."""
-        if fault not in ("nack", "none"):
-            raise WorkspaceError("fault: nack or none")
+        sensor), "write_fail" = an SD card's writes fail (a worn-out card), "none" = it works again."""
+        if fault not in ("nack", "write_fail", "none"):
+            raise WorkspaceError("fault: nack, write_fail or none")
+        if fault == "write_fail" and self._need_project().part(part).get("type") != "sd_card":
+            raise WorkspaceError("write_fail is for an sd_card")
         self._need_project().part(part)
         self._sess().send({"t": "part", "id": part, "fault": fault})
         self.log(origin, "fault", f"{part}: {fault}")
         return {"part": part, "fault": fault}
+
+    def adc_noise(self, mv: float = 20.0, origin: str = "user") -> dict:
+        """Noise on every ADC reading (standard deviation in mV, 0 = off): see how the firmware filters it."""
+        mv = max(0.0, min(500.0, float(mv)))
+        self._sess().send({"t": "adc_noise", "mv": mv})
+        self.log(origin, "fault", f"ADC noise {mv:g} mV")
+        return {"adc_noise_mv": mv}
 
     def step(self, ms: float = 1.0, origin: str = "user") -> dict:
         """Run `ms` emulated milliseconds, then pause (to look at a moment closely)."""

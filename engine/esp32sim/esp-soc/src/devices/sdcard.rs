@@ -37,6 +37,8 @@ fn crc7(data: &[u8]) -> u8 {
 enum Rx { Cmd, WriteToken { multi: bool }, WriteData { multi: bool } }
 
 pub struct SdCard {
+    /// espSim fault: every block write fails (a worn-out or write-protected card)
+    pub write_fail: bool,
     file: Option<File>,
     pub blocks: u64,
     pub path: String,
@@ -61,7 +63,7 @@ impl SdCard {
             Err(e) => (None, 0, Some(format!("{path}: {e}"))),
         };
         if let Some(e) = &error { eprintln!("[sdcard] {e}"); }
-        SdCard { file, blocks, path: path.to_string(), idle: true, app_cmd: false, cmd: Vec::new(), out: VecDeque::new(), rx: Rx::Cmd,
+        SdCard { write_fail: false, file, blocks, path: path.to_string(), idle: true, app_cmd: false, cmd: Vec::new(), out: VecDeque::new(), rx: Rx::Cmd,
                  wbuf: Vec::new(), waddr: 0, reading: None, reads: 0, writes: 0, error }
     }
     pub fn present(&self) -> bool { self.file.is_some() }
@@ -155,7 +157,7 @@ impl SdCard {
     }
 
     fn write_block(&mut self, block: u64, data: &[u8]) -> bool {
-        if block >= self.blocks { return false; }
+        if block >= self.blocks || self.write_fail { return false; }
         let Some(f) = &mut self.file else { return false };
         let ok = f.seek(SeekFrom::Start(block * 512)).is_ok() && f.write_all(data).is_ok();
         if ok { self.writes += 1; }

@@ -235,6 +235,7 @@ impl esp_soc::SocBus for SocBus {
     }
     fn adc_set_raw(&mut self, pin: u8, raw: u16) -> bool { crate::adc::valid_pin(pin) && self.periph.adc.analog.set_raw(pin, raw) }
     fn adc_observation(&self, pin: u8) -> Option<esp_periph::AdcObservation> { crate::adc::valid_pin(pin).then(|| self.periph.adc.analog.observation(pin)) }
+    fn analog_noise(&mut self, volts: f32) { self.periph.adc.analog.set_noise(volts); }
     fn analog_set(&mut self, pin: u8, src: esp_periph::AnalogSource) { self.periph.adc.analog.set(pin, src); }
     fn set_touch_input(&mut self, pin: u8, touched: bool) { self.periph.adc.set_touch_input(pin, touched); }
     fn has_touch_pad(&self, pin: u8) -> bool { crate::adc::touch_pin(pin) }

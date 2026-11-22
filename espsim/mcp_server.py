@@ -514,8 +514,14 @@ def power_estimate(chip_state: str = "") -> str:
 @mcp.tool()
 def inject_fault(part: str, fault: str = "nack") -> str:
     """Test how the firmware copes with a failing part: fault="nack" makes an I2C part stop answering (as a loose wire
-    or a dead sensor would), "none" brings it back."""
+    or a dead sensor would), "write_fail" makes an sd_card's writes fail (a worn-out card), "none" brings it back."""
     return _j(B.call("inject_fault", part=part, fault=fault))
+
+
+@mcp.tool()
+def adc_noise(mv: float = 20.0) -> str:
+    """Add random noise to every ADC reading (standard deviation in millivolts; 0 turns it off), to test filtering."""
+    return _j(B.call("adc_noise", mv=mv))
 
 
 @mcp.tool()

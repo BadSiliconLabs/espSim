@@ -34,9 +34,12 @@ impl std::fmt::Debug for AnalogSource {
 pub struct AdcObservation { pub generation: u64, pub raw: u16 }
 
 #[derive(Default)]
-pub struct AnalogInputs { pins: HashMap<u8, AnalogSource>, raw: HashMap<u8, u16>, observed: HashMap<u8, AdcObservation>, pub cpu_hz: u64 }
+pub struct AnalogInputs { pins: HashMap<u8, AnalogSource>, raw: HashMap<u8, u16>, observed: HashMap<u8, AdcObservation>, pub cpu_hz: u64,
+    /// espSim fault: random noise added to every conversion of a voltage source (standard deviation, volts)
+    pub noise_v: f32, rng: u64 }
 impl AnalogInputs {
-    pub fn new(cpu_hz: u64) -> Self { AnalogInputs { cpu_hz, ..Default::default() } }
+    pub fn new(cpu_hz: u64) -> Self { AnalogInputs { cpu_hz, rng: 0x9E37_79B9_7F4A_7C15, ..Default::default() } }
+    pub fn set_noise(&mut self, volts: f32) { self.noise_v = volts.max(0.0); if self.rng == 0 { self.rng = 0x9E37_79B9_7F4A_7C15; } }
     pub fn set(&mut self, pin: u8, src: AnalogSource) { self.raw.remove(&pin); self.pins.insert(pin, src); }
     /// Replace the voltage source with a post-attenuation 12-bit count. Invalid counts leave it intact.
     pub fn set_raw(&mut self, pin: u8, raw: u16) -> bool {
@@ -59,7 +62,19 @@ impl AnalogInputs {
     pub fn convert(&mut self, pin: u8, now: u64, code: impl FnOnce(f32) -> u32) -> u32 {
         let raw = self.raw.get(&pin).copied().unwrap_or_else(|| match self.pins.get(&pin) {
             Some(AnalogSource::RawStream(stream)) => stream.sample(now, self.cpu_hz),
-            source => code(self.source_volts(source, now)) as u16,
+            source => {
+                let mut v = self.source_volts(source, now);
+                if self.noise_v > 0.0 && source.is_some() {
+                    // a sum of 4 uniform numbers: close enough to a normal distribution
+                    let mut sum = 0.0f32;
+                    for _ in 0..4 {
+                        self.rng ^= self.rng << 13; self.rng ^= self.rng >> 7; self.rng ^= self.rng << 17;
+                        sum += (self.rng >> 40) as f32 / (1u64 << 24) as f32 - 0.5;
+                    }
+                    v = (v + sum * self.noise_v * 1.732).clamp(0.0, 3.3);
+                }
+                code(v) as u16
+            }
         });
         let sample = self.observed.entry(pin).or_default();
         sample.generation = sample.generation.wrapping_add(1); sample.raw = raw;

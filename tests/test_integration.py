@@ -1718,3 +1718,44 @@ void loop() {{ long ir = s.getIR();
     ws.set_sensor("ox", {"finger": 0})
     off = ws.sim_state()["serial_offset"]
     assert ws.wait_serial(r"ir=[0-9]{1,4} ", 6, since=off)["found"], ws.serial_read(off)["text"][-300:]
+
+
+def test_adc_noise_and_sd_write_fault(ws, tmp_path):
+    """ADC noise spreads the readings of a steady pot; an SD card with write_fail refuses writes, then works again."""
+    ws.new_project(str(tmp_path / "flt"), template="blink")
+    ws.add_part("potentiometer", id="pot", pins={"sig": 4})
+    ws.add_part("sd_card", id="sd", pins={"sclk": 12, "mosi": 11, "miso": 13, "cs": 10})
+    ws.write_file("sketch/sketch.ino", """#include <SD.h>
+#include <SPI.h>
+void setup() { Serial.begin(115200); SPI.begin(12, 13, 11, 10); Serial.printf("sd %d\\n", SD.begin(10)); }
+void loop() {
+  int lo = 4095, hi = 0; for (int i = 0; i < 50; i++) { int v = analogReadMilliVolts(4); lo = min(lo, v); hi = max(hi, v); }
+  File f = SD.open("/log.txt", FILE_APPEND); size_t n = f ? f.print("0123456789") : 0; if (f) f.close();
+  bool ok = n == 10 && SD.exists("/log.txt") && SD.open("/log.txt").size() > 0;
+  Serial.printf("spread=%d write=%d\\n", hi - lo, (int)n); delay(300); }
+""")
+    ws.start_sim()
+    assert ws.wait_serial("sd 1", 40, since=0)["found"], ws.serial_read(0)["text"][-300:]
+    ws.set_voltage("pot", 1.6)
+    import re
+    def last(pat, since):
+        ws.run_for(1.0)
+        return re.findall(pat, ws.serial_read(since)["text"])[-1]
+    off = ws.sim_state()["serial_offset"]
+    assert int(last(r"spread=(\d+)", off)) <= 10
+    ws.adc_noise(50)
+    off = ws.sim_state()["serial_offset"]
+    assert int(last(r"spread=(\d+)", off)) >= 100
+    ws.adc_noise(0)
+    # the filesystem caches writes, so the sketch can't tell at once: the card image shows it
+    size = lambda: len(ws.sd_read("/log.txt", "sd"))
+    n0 = size()
+    assert n0 >= 10
+    ws.inject_fault("sd", "write_fail")
+    ws.run_for(0.3)
+    n1 = size()
+    ws.run_for(1.5)
+    assert size() == n1, "nothing reaches the card"
+    ws.inject_fault("sd", "none")
+    ws.run_for(1.5)
+    assert size() > n1, "writes work again"

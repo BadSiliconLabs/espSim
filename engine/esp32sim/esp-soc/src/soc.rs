@@ -206,6 +206,8 @@ pub trait SocBus: Bus {
     fn gpio_set_input(&mut self, pin: u8, level: bool);
     /// Drive an analog pad (script `adc` / `adcwave`); chips without an ADC model ignore it.
     fn analog_set(&mut self, _pin: u8, _src: esp_periph::AnalogSource) {}
+    /// espSim fault: noise (standard deviation in volts) on every ADC conversion
+    fn analog_noise(&mut self, _volts: f32) {}
     /// Set a post-attenuation 12-bit ADC input; false for unsupported pins or counts above 4095.
     fn adc_set_raw(&mut self, _pin: u8, _raw: u16) -> bool { false }
     /// Completed conversions for an ADC pad, or None for an unsupported pin. Generation wraps at u64::MAX.

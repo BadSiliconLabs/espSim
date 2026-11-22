@@ -814,6 +814,8 @@ impl BoardModel for CustomBoard {
         for p in &mut self.parts {
             if p.id != id { continue; }
             match &mut p.kind {
+                // {"fault": "write_fail" | "none"} on a card: its block writes fail
+                Kind::Sd { card, .. } => { if let Some(f) = msg.get("fault").and_then(Json::as_str) { card.write_fail = f == "write_fail"; } }
                 Kind::Bme { state, .. } => state.lock().unwrap().set(f("temperature"), f("humidity"), f("pressure")),
                 Kind::Charger { usb, charge_ma, .. } => {
                     if let Some(v) = f("charge_ma") { *charge_ma = v.max(0.0); }

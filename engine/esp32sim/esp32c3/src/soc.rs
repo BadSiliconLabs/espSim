@@ -186,6 +186,7 @@ impl esp_soc::SocBus for SocBus {
         u.host_input_queued(data);
         self.irq_dirty |= before != u.irq();
     }
+    fn analog_noise(&mut self, volts: f32) { self.periph.adc.analog.set_noise(volts); }
     fn analog_set(&mut self, pin: u8, src: esp_periph::AnalogSource) {
         let offset = self.peripheral_clock_offset();
         self.periph.adc.analog.set(pin, src);
