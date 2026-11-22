@@ -463,6 +463,13 @@ def export_vcd(path: str | None = None) -> str:
 
 # ---------------------------------------------------------------------- SD card image
 @mcp.tool()
+def save_audio(path: str = "", seconds: float | None = None) -> str:
+    """Save what the firmware played over I2S (a speaker part such as max98357a) as a 16-bit mono WAV; `seconds`: only
+    the last part. get_sim_state shows the audio's rate, sample count and peak."""
+    return _j(B.call("save_audio", path=path or None, seconds=seconds))
+
+
+@mcp.tool()
 def export_sigrok(path: str = "", samplerate: int = 1000000, t0: float = 0.0, t1: float | None = None) -> str:
     """Save the GPIO capture as a sigrok session (.sr) that PulseView opens, with every pin as a logic channel
     sampled at `samplerate` Hz between t0 and t1 (emulated seconds). Returns the file's path."""

@@ -320,6 +320,15 @@ _add(PartSpec("meshtastic", "LoRa companion (Meshtastic, Heltec V3)", "Radio",
               size=(130, 70),
               controls=(ControlSpec("chatter", "Chatter every", 1, 600, 45.0, "s", 1),)))
 
+# ---- audio -------------------------------------------------------------------------------
+_add(PartSpec("max98357a", "I2S speaker (MAX98357A amplifier)", "Audio",
+              "A class-D I2S amplifier with a small speaker. The firmware plays through the I2S peripheral (ESP_I2S, "
+              "ESP8266Audio, ESP32-audioI2S...); the app plays the sound on the PC speakers, save_audio writes a WAV. "
+              "Wire BCLK, LRC (word select) and DIN to the pins the firmware sets.",
+              (PinSpec("bclk", "out", desc="bit clock"), PinSpec("lrc", "out", desc="word select (LRCLK, WS)"),
+               PinSpec("din", "out", desc="data in (from the ESP32's DOUT)")),
+              (PropSpec("volume", "int", 80, "PC playback volume, %"),), size=(110, 70)))
+
 # ---- touch -------------------------------------------------------------------------------
 _add(PartSpec("xpt2046", "XPT2046 resistive touch (TFT modules)", "Touch",
               "Touch controller of the usual ILI9341 modules, on the TFT's SPI bus with its own CS. Clicks on the display "

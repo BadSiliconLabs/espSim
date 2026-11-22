@@ -109,6 +109,11 @@ class SimSession:
         self.exit_code: int | None = None
         self.started_at = 0.0
         self.inputs: dict[int, int] = {}          # pin -> level the host drives
+        # I2S audio from the engine (mono, the left channel): the last 10 minutes, and the rate
+        self.audio = bytearray()
+        self.audio_rate = 0
+        self.audio_total = 0                       # samples ever received
+        self.audio_peak = 0                        # loudest sample in the last chunk (0..32767)
         self.analog_in: dict[int, float] = {}
         self.part_values: dict[str, dict] = {}    # live sensor values, re-applied after a restart
         self._recorders: list = []
@@ -323,8 +328,37 @@ class SimSession:
         else:
             self._emit("message", j)
 
+    def save_wav(self, path, seconds: float | None = None) -> dict:
+        """The captured audio (or its last `seconds`) as a 16-bit mono WAV."""
+        import wave
+        with self._lock:
+            data = bytes(self.audio)
+            rate = self.audio_rate or 44100
+        if seconds:
+            data = data[-int(seconds * rate) * 2:]
+        with wave.open(str(path), "wb") as w:
+            w.setnchannels(1); w.setsampwidth(2); w.setframerate(rate); w.writeframes(data)
+        return {"path": str(path), "seconds": round(len(data) / 2 / rate, 3), "rate": rate}
+
     def _on_binary(self, m: bytes) -> None:
         kind = m[0]
+        if kind == 2 and len(m) >= 5:                 # audio: rate (u32), then 16-bit samples
+            rate = struct.unpack_from("<I", m, 1)[0]
+            chunk = m[5:]
+            if len(chunk) % 2:
+                chunk = chunk[:-1]
+            with self._lock:
+                self.audio_rate = rate
+                self.audio += chunk
+                limit = max(1, rate) * 2 * 600
+                if len(self.audio) > limit:
+                    del self.audio[: len(self.audio) - limit]
+                self.audio_total += len(chunk) // 2
+                if chunk:
+                    a = np.frombuffer(chunk, dtype="<i2")
+                    self.audio_peak = int(np.abs(a.astype(np.int32)).max())
+            self._emit("audio", chunk)
+            return
         if kind == 6 and len(m) >= 6:
             idx = m[1]
             w, h = struct.unpack_from("<HH", m, 2)

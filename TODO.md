@@ -24,7 +24,8 @@ Roughly in order of priority. espOS has its own list in `examples/espos/TODO.md`
     wires and unknown pins.
   - Added: outputs on input-only pins.
 - [ ] Circuit check, more: missing I2C pull-ups for bare chips, 5 V parts on 3.3 V pins, current per pin.
-- [ ] **I2S speaker part,** with audio out on the PC, for a music player in espOS.
+- [x] **I2S speaker part** (`max98357a`): the engine's I2S audio stream plays on the PC (Qt Multimedia) and
+      `save_audio` writes a WAV; `get_sim_state` shows the rate, samples and level.
 - [x] **Analyzer:**
   - UART was already there; 1-Wire added: reset, presence, bytes, DS18B20 commands.
   - The engine records 1-Wire and DHT lines as open-drain lines, so pulses made only by the output enable show up.
@@ -38,7 +39,7 @@ Roughly in order of priority. espOS has its own list in `examples/espos/TODO.md`
 The catalog has 38 parts today. Each new part needs a model in the engine, a picture, properties, tests and an
 example. Roughly by usefulness:
 - **Audio:**
-  - I2S DAC and amplifier (MAX98357A, PCM5102), with sound on the PC speakers.
+  - [x] I2S DAC and amplifier (MAX98357A), with sound on the PC speakers.
   - I2S microphone (INMP441), fed from a WAV file or the PC microphone.
   - A passive speaker on a DAC pin.
   - A DFPlayer Mini on UART.

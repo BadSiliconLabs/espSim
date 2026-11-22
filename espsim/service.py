@@ -550,6 +550,7 @@ class Workspace:
             return {"running": False}
         st = self.session.snapshot()
         st["serial_offset"] = self.session.serial_total
+        st["audio"] = {"rate": self.session.audio_rate, "samples": self.session.audio_total, "peak": self.session.audio_peak}
         return st
 
     def pause(self, origin="user"):
@@ -919,6 +920,16 @@ class Workspace:
         names = {g: f"GPIO{g}_" + v.replace(", ", "_").replace(".", "_") for g, v in self.session.pin_names.items()}
         self.session.signals.to_vcd(out, names)
         return {"path": str(out)}
+
+    def save_audio(self, path: str | None = None, seconds: float | None = None) -> dict:
+        """The sound the firmware played over I2S, as a WAV file."""
+        if not self.session:
+            raise WorkspaceError("no simulation has run")
+        if not self.session.audio_total:
+            raise WorkspaceError("no audio yet: the firmware has not played anything over I2S")
+        out = Path(path) if path else (self._need_project().root / "captures" / f"audio-{time.strftime('%Y%m%d-%H%M%S')}.wav")
+        out.parent.mkdir(parents=True, exist_ok=True)
+        return self.session.save_wav(out, seconds)
 
     def export_sigrok(self, path: str | None = None, samplerate: int = 1_000_000, t0: float = 0.0, t1: float | None = None) -> dict:
         """The capture as a sigrok session (.sr) for PulseView: its protocol decoders work on it."""

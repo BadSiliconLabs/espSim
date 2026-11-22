@@ -28,7 +28,7 @@ METHODS = {
     "stop_sim": True, "erase_sim_flash": True, "restart_sim": True, "rebuild_and_restart": True, "sim_state": False, "pause": True, "resume": True,
     "reset": True, "press": True, "release": True, "set_switch": True, "set_input": True, "set_voltage": True,
     "serial_send": True, "touch": True, "set_sensor": True, "radio_say": True, "turn_encoder": True, "press_key": True, "type_keys": True, "type_text": True, "serial_read": False, "wait_serial": False, "run_for": False, "screenshot": False,
-    "start_recording": True, "stop_recording": True, "signals": False, "measure": False, "decode": False, "bus_log": False, "export_vcd": False, "export_sigrok": False,
+    "start_recording": True, "stop_recording": True, "signals": False, "measure": False, "decode": False, "bus_log": False, "export_vcd": False, "export_sigrok": False, "save_audio": False,
     "list_ports": False, "sd_list": False, "sd_read": False, "sd_write": True, "sd_delete": True, "sd_import": True, "flash": True, "recent_projects": False, "activity_log": False,
 }
 

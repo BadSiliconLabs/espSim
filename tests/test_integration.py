@@ -144,6 +144,52 @@ def test_gps_module_on_a_uart(ws, tmp_path):
     assert st["fix"] and st["bytes_in"] >= 18 and st["fixes"] >= 3
 
 
+I2S_SKETCH = r"""
+#include <Arduino.h>
+#include <ESP_I2S.h>
+I2SClass i2s;
+void setup() {
+  Serial.begin(115200);
+  i2s.setPins(15, 16, 17);                                       // BCLK, WS, DOUT
+  if (!i2s.begin(I2S_MODE_STD, 16000, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO)) Serial.println("i2s failed");
+  Serial.println("tone");
+  static int16_t buf[2 * 160];
+  for (int block = 0; block < 100; block++) {                    // 1 s of 440 Hz
+    for (int i = 0; i < 160; i++) {
+      int16_t v = 12000 * sinf(2 * PI * 440 * (block * 160 + i) / 16000.0f);
+      buf[2 * i] = v; buf[2 * i + 1] = v;
+    }
+    i2s.write((uint8_t *)buf, sizeof buf);
+  }
+  Serial.println("done");
+}
+void loop() { delay(100); }
+"""
+
+
+def test_i2s_speaker_audio(ws, tmp_path):
+    """A MAX98357A speaker part: the firmware plays a 440 Hz tone over I2S (ESP_I2S); the session receives the audio
+    stream and save_audio writes it as a WAV whose strongest frequency is 440 Hz."""
+    ws.new_project(str(tmp_path / "tone"), template="blink")
+    ws.add_part("max98357a", id="spk", pins={"bclk": 15, "lrc": 16, "din": 17})
+    ws.write_file("sketch/sketch.ino", I2S_SKETCH)
+    ws.start_sim()
+    assert ws.wait_serial("done", 40, since=0)["found"]
+    ws.run_for(1.0)
+    a = ws.sim_state()["audio"]
+    assert a["rate"] == 16000 and a["samples"] >= 12000, a
+    r = ws.save_audio(str(tmp_path / "tone.wav"))
+    import wave
+    import numpy as np
+    with wave.open(r["path"]) as w:
+        assert w.getframerate() == 16000
+        x = np.frombuffer(w.readframes(w.getnframes()), dtype="<i2").astype(float)
+    assert 10000 < np.abs(x).max() <= 12001, np.abs(x).max()
+    spec = np.abs(np.fft.rfft(x * np.hanning(len(x))))
+    f = np.argmax(spec) * 16000 / len(x)
+    assert abs(f - 440) < 5, f
+
+
 def test_motion_parts_with_real_libraries(ws):
     """MAX7219 (MD_MAX72XX), TM1637, rotary encoder on the PCNT (ESP32Encoder), AccelStepper on A4988 and
     ULN2003. AccelStepper as a global object also covers float code in C++ global constructors."""

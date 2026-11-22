@@ -563,6 +563,24 @@ class PartItem(QGraphicsObject):
             p.drawText(QRectF(r.x(), r.bottom() - 12, r.width(), 12), Qt.AlignCenter,
                        f"{ang:6.1f} deg  pos {st.get('position', 0) if st else 0}")
             return
+        if ty == "max98357a":
+            # the speaker: a cone that lights with the sound's level
+            peak = 0
+            if self.view and getattr(self.view, "audio_peak", None) is not None:
+                peak = self.view.audio_peak
+            cx, cy = r.x() + 30, r.center().y() - 6
+            p.setPen(QPen(QColor("#222"), 1)); p.setBrush(QColor("#333")); p.drawEllipse(QPointF(cx, cy), 20, 20)
+            p.setBrush(QColor("#555")); p.drawEllipse(QPointF(cx, cy), 9, 9)
+            lvl = min(1.0, peak / 20000)
+            if lvl > 0.02:
+                p.setPen(QPen(QColor("#d05a1a"), 2)); p.setBrush(Qt.NoBrush)
+                for k in range(1, 1 + int(lvl * 3 + 0.5)):
+                    rr = 22 + k * 6
+                    p.drawArc(QRectF(cx - rr, cy - rr, 2 * rr, 2 * rr), -40 * 16, 80 * 16)
+            p.setPen(QColor("#333")); p.setFont(QFont(MONO, 7))
+            p.drawText(QRectF(r.x(), r.bottom() - 12, r.width(), 12), Qt.AlignCenter,
+                       "playing" if lvl > 0.02 else "MAX98357A")
+            return
         if ty == "meshtastic":
             # the Heltec board: blue PCB, the little OLED, the antenna lead; link state and traffic below
             st = self.state or {}
@@ -784,6 +802,7 @@ class CircuitView(QGraphicsView):
         self.items_by_id: dict[str, PartItem] = {}
         self.wires: list[QGraphicsPathItem] = []
         self.analog_values: dict[int, float] = {}
+        self.audio_peak = 0
         self.running = False
         self._wire_from: tuple[PartItem, str] | None = None
         self._rubber: QGraphicsPathItem | None = None
@@ -944,6 +963,13 @@ class CircuitView(QGraphicsView):
                 img = QImage(raw, w, h, w * 2, QImage.Format_RGB16).copy()
                 it.set_image(img)
         self.analog_values = dict(session.analog_in)
+        peak = session.audio_peak if session.audio_total != getattr(self, "_audio_seen", -1) else 0
+        self._audio_seen = session.audio_total
+        if peak != getattr(self, "audio_peak", 0):
+            self.audio_peak = peak
+            for it in self.items_by_id.values():
+                if it.part.get("type") == "max98357a":
+                    it.update()
 
     def clear_live(self) -> None:
         self._display_versions.clear()

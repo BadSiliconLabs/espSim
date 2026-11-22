@@ -54,6 +54,8 @@ class MainWindow(QMainWindow):
         self.bridge = Bridge()
         self.ws.add_listener(self.bridge)
         self.bridge.event.connect(self.on_event)
+        from .audio import AudioOut
+        self.audio = AudioOut(self)
         self.agent_calls = 0
         self.rpc = RpcServer(self.ws, on_call=lambda m, p: self.bridge.event.emit("agent_call", m))
         self.selected: str | None = None
@@ -381,6 +383,7 @@ class MainWindow(QMainWindow):
             self.bottom.setCurrentWidget(self.console)
             self.update_state()
         elif kind == "sim_stopped":
+            self.audio.close()
             self.circuit.set_running(False)
             self.console.note("simulation stopped")
             self.a_rec.setChecked(False)
@@ -396,6 +399,11 @@ class MainWindow(QMainWindow):
                 self.update_state()
             elif k == "engine":
                 self.build_out.add(f"[engine] {v}")
+            elif k == "audio" and self.ws.session and self.ws.project:
+                spk = next((q for q in self.ws.project.parts if q.get("type") == "max98357a"), None)
+                if spk:
+                    self.audio.set_volume(float(spk.get("volume", 80)) / 100)
+                    self.audio.feed(v, self.ws.session.audio_rate)
         elif kind in ("file_written", "source_changed"):
             path = payload["path"] if isinstance(payload, dict) else payload
             self.editors.file_changed_on_disk(path)
