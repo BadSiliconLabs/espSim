@@ -712,3 +712,30 @@ def test_espos_games(ws, tmp_path):
         ws.type_text("{ESC}"); ws.run_for(1.0)
         text = ws.serial_read(off)["text"]
         assert "lua:" not in text and "stack traceback" not in text, f"{app}: {text[-400:]}"
+
+
+def test_espos_pictures(ws, tmp_path):
+    """gfx.image draws BMP, JPEG (ROM TJpgDec) and PNG (ROM inflate) fitted to the screen; the pics app runs."""
+    import shutil
+    import numpy as np
+    proj = tmp_path / "espos"
+    shutil.copytree(paths.ROOT / "examples" / "espos", proj, ignore=shutil.ignore_patterns("build", ".espsim", "sd"))
+    ws.open_project(str(proj))
+    ws.start_sim()
+    assert ws.wait_serial("espOS ready", 90, since=0)["found"]
+    off = ws.sim_state()["serial_offset"]
+    for name, size in (("mandelbrot.jpg", "320\t240"), ("wheel.png", "240\t240"), ("stripes.png", "320\t200"), ("gradient.bmp", "320\t240")):
+        ws.serial_send(f'lua print("img", gfx.image("/sd/pictures/{name}"))')
+        assert ws.wait_serial("img\t" + size, 10, since=off)["found"], name
+        ws.run_for(0.3)
+    img = np.asarray(ws.display_image("tft").convert("RGB")).astype(int)
+    tl, br = img[2, 2], img[237, 317]                        # the gradient: (0, 0, 128) .. (255, 255, 128)
+    assert tl[0] < 20 and tl[1] < 20 and 100 < tl[2] < 150, tl
+    assert br[0] > 230 and br[1] > 230 and 100 < br[2] < 150, br
+    ws.serial_send('lua print("bad", gfx.image("/sd/notes.txt"))')
+    assert ws.wait_serial(r"bad\tnil\t(can't open|not a BMP)", 5, since=off)["found"]
+    ws.serial_send("pics"); ws.run_for(2.5)
+    ws.type_text("\n"); ws.run_for(2.5); ws.type_text("n"); ws.run_for(3.0)
+    ws.type_text("{ESC}"); ws.run_for(1.0); ws.type_text("{ESC}"); ws.run_for(1.0)
+    text = ws.serial_read(off)["text"]
+    assert "lua:" not in text and "stack traceback" not in text, text[-400:]
