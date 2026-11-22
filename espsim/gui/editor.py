@@ -32,13 +32,14 @@ def _fmt(color: str, bold=False, italic=False) -> QTextCharFormat:
 class CppHighlighter(QSyntaxHighlighter):
     def __init__(self, doc):
         super().__init__(doc)
-        self.rules = [(QRegularExpression(r"\b(" + "|".join(KEYWORDS) + r")\b"), _fmt("#0b3d91", bold=True)),
-                      (QRegularExpression(r"^\s*#\s*\w+.*$"), _fmt("#7a4a00")),
-                      (QRegularExpression(r"\b0x[0-9A-Fa-f]+\b|\b\d+(\.\d+)?[fFuUlL]*\b"), _fmt("#8a1f8a")),
-                      (QRegularExpression(r"\"(\\.|[^\"\\])*\"|'(\\.|[^'\\])'"), _fmt("#1d7a1d")),
-                      (QRegularExpression(r"\b[A-Za-z_]\w*(?=\s*\()"), _fmt("#004c66")),
-                      (QRegularExpression(r"//[^\n]*"), _fmt("#7a7a7a", italic=True))]
-        self.comment = _fmt("#7a7a7a", italic=True)
+        from .common import tone
+        self.rules = [(QRegularExpression(r"\b(" + "|".join(KEYWORDS) + r")\b"), _fmt(tone("#0b3d91", "#7aa2f7"), bold=True)),
+                      (QRegularExpression(r"^\s*#\s*\w+.*$"), _fmt(tone("#7a4a00", "#e0af68"))),
+                      (QRegularExpression(r"\b0x[0-9A-Fa-f]+\b|\b\d+(\.\d+)?[fFuUlL]*\b"), _fmt(tone("#8a1f8a", "#c792ea"))),
+                      (QRegularExpression(r"\"(\\.|[^\"\\])*\"|'(\\.|[^'\\])'"), _fmt(tone("#1d7a1d", "#9ece6a"))),
+                      (QRegularExpression(r"\b[A-Za-z_]\w*(?=\s*\()"), _fmt(tone("#004c66", "#7dcfff"))),
+                      (QRegularExpression(r"//[^\n]*"), _fmt(tone("#7a7a7a", "#7f8490"), italic=True))]
+        self.comment = _fmt(tone("#7a7a7a", "#7f8490"), italic=True)
 
     def highlightBlock(self, text: str) -> None:
         for rx, f in self.rules:
@@ -121,7 +122,8 @@ class CodeEdit(QPlainTextEdit):
 
     def paint_gutter(self, e) -> None:
         p = QPainter(self.gutter)
-        p.fillRect(e.rect(), QColor("#f0f0ec"))
+        from .common import tone
+        p.fillRect(e.rect(), QColor(tone("#f0f0ec", "#26282b")))
         block = self.firstVisibleBlock()
         n = block.blockNumber()
         top = round(self.blockBoundingGeometry(block).translated(self.contentOffset()).top())
@@ -130,7 +132,7 @@ class CodeEdit(QPlainTextEdit):
             if block.isVisible():
                 line = n + 1
                 if line in self.diags:
-                    p.fillRect(0, top, self.gutter.width(), h, QColor("#f4c7c3") if self.diags[line][0] == "error" else QColor("#f7e3b0"))
+                    p.fillRect(0, top, self.gutter.width(), h, QColor(tone("#f4c7c3", "#5a2a2a")) if self.diags[line][0] == "error" else QColor(tone("#f7e3b0", "#5a4a20")))
                 p.setPen(QColor("#888"))
                 p.drawText(0, top, self.gutter.width() - 6, h, Qt.AlignRight, str(line))
             block = block.next()
@@ -148,7 +150,8 @@ class CodeEdit(QPlainTextEdit):
     def _highlight(self) -> None:
         sels = []
         cur = QTextEdit.ExtraSelection()
-        cur.format.setBackground(QColor("#f4f4ff"))
+        from .common import tone
+        cur.format.setBackground(QColor(tone("#f4f4ff", "#2c313a")))
         cur.format.setProperty(QTextFormat.FullWidthSelection, True)
         cur.cursor = self.textCursor()
         cur.cursor.clearSelection()

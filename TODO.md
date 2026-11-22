@@ -149,7 +149,9 @@ Done so far from this list: `mcp23017`, `pca9685`, `74hc595`, `dc_motor`, `ir_re
 - [x] Screen checks in recorded tests (each display at the end, compared with a saved picture).
 - [ ] **VS Code extension** that opens a project in espSim and shows the board in a panel.
 - [x] **Share a project:** File > Share as zip / Open a shared zip (`export_project` / `import_project` over MCP).
-- [ ] **Dark and light themes;** high-DPI icons.
+- [x] **Dark theme:** View > Dark theme (from the next start): the windows, editor, plots and icons; the
+      circuit canvas stays a light sheet.
+- [ ] High-DPI icons.
 
 ## Engine
 

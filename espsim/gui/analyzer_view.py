@@ -13,7 +13,8 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QGroupBox, QHB
 from ..analyzer import DECODERS, describe_bus, merge_register_reads
 from .common import MONO, icon
 
-pg.setConfigOptions(antialias=False, background="w", foreground="#333")
+from .common import is_dark as _is_dark
+pg.setConfigOptions(antialias=False, background="#1e1f22" if _is_dark() else "w", foreground="#cfcfcf" if _is_dark() else "#333")
 SPANS = [("1 ms", 1e-3), ("10 ms", 1e-2), ("100 ms", 0.1), ("1 s", 1.0), ("5 s", 5.0), ("10 s", 10.0), ("30 s", 30.0), ("all", 0)]
 COLORS = ["#1f5fbf", "#c0392b", "#16a085", "#8e44ad", "#d35400", "#2c3e50", "#27ae60", "#b7950b"]
 

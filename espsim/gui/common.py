@@ -13,8 +13,10 @@ ICON_DIR = Path(__file__).parent / "icons"
 _cache: dict[tuple, QIcon] = {}
 
 
-def icon(name: str, color: str = "#2b2b2b") -> QIcon:
-    """A Tabler outline icon tinted with `color` (the SVGs draw with currentColor)."""
+def icon(name: str, color: str | None = None) -> QIcon:
+    """A Tabler outline icon tinted with `color` (the SVGs draw with currentColor); by default the theme's text colour."""
+    if color is None:
+        color = "#d0d0d0" if is_dark() else "#2b2b2b"
     key = (name, color)
     if key in _cache:
         return _cache[key]
@@ -97,3 +99,14 @@ def run_async(fn: Callable[[], Any], on_done: Callable[[Any], None] | None = Non
 
 ROLE_COLORS = {"out": QColor("#2f6db5"), "in": QColor("#2e8b57"), "analog": QColor("#b5762f"), "bus": QColor("#8a3fb5")}
 MONO = "DejaVu Sans Mono"
+
+
+def is_dark() -> bool:
+    """The app runs with the dark theme (View > Dark theme; chosen at start-up)."""
+    from PySide6.QtCore import QSettings
+    return QSettings("espsim", "espsim").value("theme", "light") == "dark"
+
+
+def tone(light: str, dark: str) -> str:
+    """A colour for the current theme."""
+    return dark if is_dark() else light

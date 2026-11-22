@@ -39,7 +39,8 @@ class Plotter(QWidget):
         bar.addWidget(QLabel("last")); bar.addWidget(self.window); bar.addWidget(self.pause); bar.addWidget(clear)
         bar.addWidget(self.info, 1)
         v.addLayout(bar)
-        self.plot = pg.PlotWidget(background="w")
+        from .common import is_dark
+        self.plot = pg.PlotWidget(background="#1e1f22" if is_dark() else "w")
         self.plot.showGrid(x=True, y=True, alpha=0.3)
         self.plot.addLegend(offset=(5, 5))
         self.plot.setLabel("bottom", "emulated time", "s")

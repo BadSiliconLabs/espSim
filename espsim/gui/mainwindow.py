@@ -269,6 +269,9 @@ class MainWindow(QMainWindow):
         s.addAction(self.a_shot)
         s.addAction(self.a_rec)
         s.addAction(A("Save Wi-Fi capture (pcap)...", "download", None, self.save_pcap, "The firmware's network traffic, for Wireshark"))
+        self.a_dark = A("Dark theme", None, None, self.toggle_dark, "Dark colours (from the next start)", checkable=True)
+        from .common import is_dark
+        self.a_dark.setChecked(is_dark())
         self.a_rectest = A("Record a test", None, None, self.toggle_record_test,
                            "Note the inputs you give the simulation, then save them as a pytest file", checkable=True)
         s.addAction(self.a_rectest)
@@ -281,6 +284,8 @@ class MainWindow(QMainWindow):
         v = m.addMenu("&View")
         for d in (self.d_files, self.d_parts, self.d_props, self.d_bottom):
             v.addAction(d.toggleViewAction())
+        v.addSeparator()
+        v.addAction(self.a_dark)
         ag = m.addMenu("&Agent")
         ag.addAction(self.a_agent)
         ag.addAction(A("Show activity", "activity", None, lambda: (self.d_bottom.show(), self.bottom.setCurrentWidget(self.activity))))
@@ -840,6 +845,10 @@ class MainWindow(QMainWindow):
             r = self._safe(lambda: self.ws.export_vcd(path))
             if r:
                 self.statusBar().showMessage(f"Exported {r['path']}", 6000)
+
+    def toggle_dark(self, on: bool) -> None:
+        self.settings.setValue("theme", "dark" if on else "light")
+        QMessageBox.information(self, "espSim", "The theme changes when espSim starts again.")
 
     def toggle_record_test(self, on: bool) -> None:
         if on:
