@@ -1171,3 +1171,39 @@ def test_espos_sheet(ws, tmp_path):
     assert "lua:" not in text and "stack traceback" not in text, text[-400:]
     ws.stop_sim()
     assert ws.sd_read("/t.csv") == "12,\n30,\n0.5,\n=SUM(A1:A3),=A4*2\n"
+
+
+def test_espos_lock_pin(ws, tmp_path):
+    """lock: a PIN at boot, on wake from screen-off and on demand; wrong PINs refused; config can't remove it."""
+    import shutil
+    proj = tmp_path / "espos"
+    shutil.copytree(paths.ROOT / "examples" / "espos", proj, ignore=shutil.ignore_patterns("build", ".espsim", "sd"))
+    ws.open_project(str(proj))
+    ws.set_sim_config(hostfwd=[])
+    ws.start_sim()
+    assert ws.wait_serial("espOS ready", 90, since=0)["found"]
+    off = ws.sim_state()["serial_offset"]
+    ws.serial_send("lock pin 4321")
+    assert ws.wait_serial("PIN set", 5, since=off)["found"]
+    ws.serial_send('config lock_pin ""')
+    assert ws.wait_serial("use lock pin NEW", 5, since=off)["found"]
+    ws.serial_send("lock"); ws.run_for(1.0)
+    assert ws.wait_serial(r"(?m)^locked\r?$", 5, since=off)["found"]
+    ws.type_text("1111\n"); ws.run_for(0.8)
+    assert ws.wait_serial(r"lock: wrong PIN \(1\)", 5, since=off)["found"]
+    ws.type_text("4321\n"); ws.run_for(0.8)
+    assert ws.wait_serial("unlocked", 5, since=off)["found"]
+    off = ws.sim_state()["serial_offset"]
+    ws.press("power", 200); ws.run_for(0.6)                     # screen off, then a key: the lock again
+    ws.type_text("a"); ws.run_for(0.8)
+    assert ws.wait_serial(r"(?m)^locked\r?$", 5, since=off)["found"]
+    ws.type_text("4321\n"); ws.run_for(0.8)
+    assert ws.wait_serial("unlocked", 5, since=off)["found"]
+    off = ws.sim_state()["serial_offset"]
+    ws.serial_send("reboot")
+    assert ws.wait_serial("espOS ready", 90, since=off)["found"]
+    assert ws.wait_serial(r"(?m)^locked\r?$", 5, since=off)["found"], "locked at boot"
+    ws.type_text("4321\n"); ws.run_for(0.8)
+    assert ws.wait_serial("unlocked", 5, since=off)["found"]
+    ws.serial_send("lock off 4321")
+    assert ws.wait_serial("lock off", 5, since=off)["found"]
