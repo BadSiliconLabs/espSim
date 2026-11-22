@@ -820,7 +820,8 @@ def test_espos_games(ws, tmp_path):
     ws.start_sim()
     assert ws.wait_serial("espOS ready", 90, since=0)["found"]
     plays = {"snake": ["{RIGHT}", "{DOWN}"], "mines": [" ", "{RIGHT}", "f"], "2048": ["{LEFT}", "{UP}", "u"],
-             "breakout": [" ", "{LEFT}"], "boxes": ["{RIGHT}", "u"], "sudoku easy": ["{RIGHT}", "5", "h"]}
+             "breakout": [" ", "{LEFT}"], "boxes": ["{RIGHT}", "u"], "sudoku easy": ["{RIGHT}", "5", "h"],
+             "solitaire": ["d", "d", "{UP}", "{RIGHT}", " ", "{DOWN}", " ", "f", "u"]}
     for app, keys in plays.items():
         off = ws.sim_state()["serial_offset"]
         ws.serial_send("run " + app)
