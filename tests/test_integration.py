@@ -829,3 +829,56 @@ def test_espos_ble_scan_and_wifi_nearby(ws, tmp_path):
     ws.type_text("{ESC}"); ws.run_for(0.5); ws.type_text("{ESC}"); ws.run_for(1.0)
     text = ws.serial_read(off)["text"]
     assert "lua:" not in text and "stack traceback" not in text, text[-400:]
+
+
+def test_espos_network_tools(ws, tmp_path):
+    """net info, ping, hosts, ports and http headers. The port and HTTP checks use a throwaway server this test starts
+    on a free port of the host (10.0.2.2 through the NAT); public addresses are refused without any traffic."""
+    import shutil, socket, threading
+    from http.server import HTTPServer, BaseHTTPRequestHandler
+    from espsim.sim import free_port
+
+    class H(BaseHTTPRequestHandler):
+        def do_HEAD(self):
+            self.send_response(200); self.send_header("Server", "espsim-test"); self.send_header("Content-Type", "text/plain"); self.end_headers()
+        def log_message(self, *a):
+            pass
+    srv = HTTPServer(("127.0.0.1", 0), H)
+    port = srv.server_address[1]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    closed = free_port()
+    proj = tmp_path / "espos"
+    shutil.copytree(paths.ROOT / "examples" / "espos", proj, ignore=shutil.ignore_patterns("build", ".espsim", "sd"))
+    ws.open_project(str(proj))
+    ws.set_sim_config(hostfwd=[])
+    try:
+        ws.start_sim()
+        assert ws.wait_serial("espOS ready", 90, since=0)["found"]
+        off = ws.sim_state()["serial_offset"]
+        ws.serial_send("wifi connect espsim-home espsim-pass")
+        assert ws.wait_serial("connected, IP 10.0.2.15", 20, since=off)["found"]
+        ws.serial_send("net info")
+        assert ws.wait_serial(r"gateway\s+10\.0\.2\.2", 5, since=off)["found"]
+        ws.serial_send("net ping 10.0.2.2 2")
+        assert ws.wait_serial("10.0.2.2: 2 of 2 answered", 10, since=off)["found"]
+        ws.serial_send(f"net ports 10.0.2.2 {port} {closed}")
+        assert ws.wait_serial(r"\n1 open\n", 10, since=off)["found"]
+        out = ws.serial_read(off)["text"]
+        assert f"{port} open" in out and f"{closed} open" not in out, out[-400:]
+        ws.serial_send(f"net http 10.0.2.2:{port}/")
+        assert ws.wait_serial(r"HTTP 200", 10, since=off)["found"]
+        assert ws.wait_serial(r"Server\s+espsim-test", 3, since=off)["found"]
+        ws.serial_send("net ports 8.8.8.8")
+        assert ws.wait_serial("only checks devices on private networks", 5, since=off)["found"]
+        ws.serial_send("net channels")
+        assert ws.wait_serial(r"quietest of 1, 6 and 11: \d+", 15, since=off)["found"]
+        ws.serial_send('lua print("lua", net.port("10.0.2.2", ' + str(port) + '), net.ping("10.0.2.2", 1))')
+        assert ws.wait_serial(r"lua\ttrue\t1", 10, since=off)["found"]
+        ws.serial_send("net"); ws.run_for(1.5)
+        ws.type_text("\n"); ws.run_for(6)                  # Wi-Fi channels
+        ws.display_image("tft").save(tmp_path / "channels.png")
+        ws.type_text("{ESC}"); ws.run_for(0.8); ws.type_text("{ESC}"); ws.run_for(1.0)
+        text = ws.serial_read(off)["text"]
+        assert "lua:" not in text and "stack traceback" not in text, text[-400:]
+    finally:
+        srv.shutdown()
