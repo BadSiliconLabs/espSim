@@ -139,7 +139,7 @@ Done so far from this list: `gps`, `meshtastic`, `max98357a`, and the I2C chips 
 - [ ] **Recorded tests:** record a session (key presses, sensor changes) and play it back as a test, with screen
       checks.
 - [ ] **VS Code extension** that opens a project in espSim and shows the board in a panel.
-- [ ] **Share a project:** export a zip with the circuit, the sketch and an SD seed.
+- [x] **Share a project:** File > Share as zip / Open a shared zip (`export_project` / `import_project` over MCP).
 - [ ] **Dark and light themes;** high-DPI icons.
 
 ## Engine

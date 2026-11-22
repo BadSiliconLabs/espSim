@@ -108,6 +108,45 @@ class Workspace:
         self.log(origin, "new project", f"{proj.root} ({template})")
         return self.open_project(str(proj.root), origin)
 
+    def export_project(self, path: str | None = None, with_card: bool = False) -> dict:
+        """The project as one zip to share: espsim.json, the sketch, SD seed folders and other source files (not the
+        build, the simulated flash or captures; the SD card image only with with_card)."""
+        import zipfile
+        p = self._need_project()
+        out = Path(path) if path else p.root.parent / f"{p.name}.zip"
+        skip_dirs = {".espsim", "build", "captures", "recordings", ".git", "__pycache__"}
+        n = 0
+        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+            for f in sorted(p.root.rglob("*")):
+                rel = f.relative_to(p.root)
+                if not f.is_file() or any(part in skip_dirs for part in rel.parts) or f == out:
+                    continue
+                if rel.parts[0] == "sd" and not with_card:
+                    continue
+                z.write(f, f"{p.name}/{rel.as_posix()}")
+                n += 1
+        return {"path": str(out), "files": n, "bytes": out.stat().st_size}
+
+    def import_project(self, zip_path: str, dest: str, origin: str = "user") -> dict:
+        """Unpack a shared project zip into dest (a new folder) and open it."""
+        import zipfile
+        dest_p = Path(dest).expanduser().resolve()
+        with zipfile.ZipFile(zip_path) as z:
+            names = z.namelist()
+            root = names[0].split("/")[0] if names else ""
+            if not any(n == f"{root}/espsim.json" for n in names):
+                raise WorkspaceError("not an espSim project zip (no espsim.json in it)")
+            if dest_p.exists() and any(dest_p.iterdir()):
+                raise WorkspaceError(f"{dest_p} is not empty")
+            for n in names:
+                rel = Path(n).relative_to(root) if n.startswith(root + "/") else None
+                if rel is None or rel.is_absolute() or ".." in rel.parts or n.endswith("/"):
+                    continue
+                target = dest_p / rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(z.read(n))
+        return self.open_project(str(dest_p), origin)
+
     def close_project(self) -> None:
         with self.lock:
             self.stop_sim()

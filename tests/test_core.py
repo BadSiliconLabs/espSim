@@ -313,3 +313,23 @@ def test_onewire_decoder_and_sigrok_export(tmp_path):
         assert "probe1=GPIO4_temp_data" in meta and "samplerate=1000 kHz" in meta and "unitsize=1" in meta
         raw = z.read("logic-1-1")
     assert raw[0] == 1 and raw[1000 + 10] == 0 and raw[1000 + 510] == 1      # high, then the reset pulse from 1 ms
+
+
+def test_export_and_import_a_project(tmp_path):
+    from espsim.service import Workspace
+    ws = Workspace(headless=True)
+    try:
+        ws.new_project(str(tmp_path / "share"), template="oled")
+        (tmp_path / "share" / "sd_seed").mkdir(); (tmp_path / "share" / "sd_seed" / "hi.txt").write_text("hi")
+        (tmp_path / "share" / ".espsim").mkdir(exist_ok=True); (tmp_path / "share" / ".espsim" / "flash.bin").write_bytes(b"x")
+        r = ws.export_project(str(tmp_path / "share.zip"))
+        import zipfile
+        names = zipfile.ZipFile(r["path"]).namelist()
+        assert "share/espsim.json" in names and "share/sketch/sketch.ino" in names and "share/sd_seed/hi.txt" in names
+        assert not any(".espsim" in n for n in names)
+        ws.import_project(r["path"], str(tmp_path / "copy"))
+        assert ws.project.root == (tmp_path / "copy").resolve() and ws.project.part("oled")
+        with pytest.raises(Exception):
+            ws.import_project(r["path"], str(tmp_path / "copy"))           # not empty
+    finally:
+        ws.watcher.stop()

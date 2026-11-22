@@ -199,6 +199,19 @@ def set_sim_config(wifi: list[dict] | None = None, hostfwd: list[str] | None = N
 
 
 @mcp.tool()
+def export_project(path: str = "", with_card: bool = False) -> str:
+    """Zip the open project to share it: the circuit, the sketch, SD seed folders (not builds or the simulated
+    flash; the SD card image only with with_card). Returns the zip's path."""
+    return _j(B.call("export_project", path=path or None, with_card=with_card))
+
+
+@mcp.tool()
+def import_project(zip_path: str, dest: str) -> str:
+    """Unpack a shared espSim project zip into dest (a new folder) and open it."""
+    return _j(B.call("import_project", zip_path=zip_path, dest=dest))
+
+
+@mcp.tool()
 def validate_circuit() -> str:
     """Check the wiring: missing pins, pin conflicts, non-ADC analog pins, reserved/strapping pins, I2C address clashes."""
     return _j(B.call("validate"))

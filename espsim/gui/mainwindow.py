@@ -191,6 +191,8 @@ class MainWindow(QMainWindow):
         self.a_open = A("Open project...", "folder-open", "Ctrl+O", self.open_project_dialog)
         self.a_save = A("Save all", "device-floppy", "Ctrl+Shift+S", self.save_all)
         self.a_close = A("Close project", None, None, self.close_project)
+        self.a_export = A("Share as zip...", "download", None, self.export_project, "The project in one zip file to share")
+        self.a_import = A("Open a shared zip...", "folder-open", None, self.import_project)
         self.a_quit = A("Quit", None, "Ctrl+Q", self.close)
         self.a_build = A("Build", "hammer", "Ctrl+B", lambda: self.build(False), "Compile the firmware")
         self.a_clean = A("Clean build", None, None, lambda: self.build(True))
@@ -237,6 +239,9 @@ class MainWindow(QMainWindow):
         self.recent_menu.aboutToShow.connect(self._fill_recent)
         f.addSeparator()
         for a in (self.a_save, self.a_folder, self.a_close):
+            f.addAction(a)
+        f.addSeparator()
+        for a in (self.a_export, self.a_import):
             f.addAction(a)
         f.addSeparator()
         f.addAction(self.a_quit)
@@ -490,6 +495,26 @@ class MainWindow(QMainWindow):
             self.circuit.fit() if self.ws.project.parts else None
         except Exception as e:
             QMessageBox.warning(self, "Open project", str(e))
+
+    def export_project(self) -> None:
+        if not self.ws.project:
+            return
+        default = str(self.ws.project.root.parent / f"{self.ws.project.name}.zip")
+        path, _ = QFileDialog.getSaveFileName(self, "Share the project as a zip", default, "zip (*.zip)")
+        if path:
+            r = self._safe(lambda: self.ws.export_project(path))
+            if r:
+                self.statusBar().showMessage(f"Saved {r['path']} ({r['files']} files)", 8000)
+
+    def import_project(self) -> None:
+        z, _ = QFileDialog.getOpenFileName(self, "Open a shared espSim project", str(Path.home()), "zip (*.zip)")
+        if not z:
+            return
+        d = QFileDialog.getExistingDirectory(self, "Unpack it into a new, empty folder", str(Path.home()))
+        if d:
+            self.editors.close_all()
+            if self._safe(lambda: self.ws.import_project(z, d)):
+                self.settings.setValue("last_project", d)
 
     def open_project_dialog(self) -> None:
         d = QFileDialog.getExistingDirectory(self, "Open an espSim project folder", str(Path.home()))
