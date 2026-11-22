@@ -40,7 +40,10 @@ example. Roughly by usefulness:
 - **Radio and position:**
   - GPS module: NEO-6M or M8N, NMEA on UART, along a route you draw.
   - LoRa: SX1276/SX1262 on SPI, with two simulated boards able to talk.
-  - A Meshtastic companion that speaks the serial API.
+  - A Meshtastic companion that speaks the serial API: a part for espOS's companion port (see espOS
+    `docs/companion.md`), with made-up nodes and messages.
+  - A Heltec WiFi LoRa 32 V3 board preset (ESP32-S3, SX1262, SSD1306), so the real Meshtastic `heltec-v3` firmware
+    can run as a second board.
   - nRF24L01.
   - CC1101 (sub-GHz).
   - PN532 and RC522 NFC/RFID readers with virtual tags.
