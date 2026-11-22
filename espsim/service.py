@@ -801,6 +801,17 @@ class Workspace:
         self.log(origin, "set sensor", f"{part}: " + ", ".join(f"{k}={v:g}" for k, v in vals.items()))
         return {"part": part, "values": vals}
 
+    def type_on_part(self, part: str, text: str, origin: str = "user") -> dict:
+        """Characters for a part that takes text (the T-Deck keyboard)."""
+        p = self._need_project()
+        if p.part(part)["type"] not in ("tdeck_keyboard",):
+            raise WorkspaceError(f"{part} does not take text")
+        if not (self.session and self.session.running):
+            raise WorkspaceError("the simulation is not running")
+        self.session.send({"t": "part", "id": part, "text": text})
+        self.log(origin, "type", f"{part}: {text!r}")
+        return {"part": part, "typed": text}
+
     def radio_say(self, part: str, text: str, sender: str = "", origin: str = "user") -> dict:
         """A made-up node of a LoRa companion part (meshtastic) sends `text` to the channel now."""
         p = self._need_project()

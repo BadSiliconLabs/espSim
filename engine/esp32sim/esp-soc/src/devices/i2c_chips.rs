@@ -371,6 +371,25 @@ impl Chip for Pcf8574 {
     }
 }
 
+// ---------------------------------------------------------------- LilyGO T-Deck keyboard
+/// The T-Deck's keyboard: an ESP32-C3 on I2C 0x55 that answers each read with the next typed character
+/// (ASCII; 0 when none). Typed keys come from the host as {"text": "..."} or {"key": "a"}.
+pub struct TdeckKbd { queue: std::collections::VecDeque<u8>, pub typed: u64, backlight: u8 }
+impl TdeckKbd { pub fn new() -> Self { Self { queue: Default::default(), typed: 0, backlight: 0 } } }
+impl Default for TdeckKbd { fn default() -> Self { Self::new() } }
+impl Chip for TdeckKbd {
+    fn write(&mut self, b: u8) -> bool { self.backlight = b; true }     // 0x01 then a level sets the key backlight
+    fn read(&mut self) -> u8 { self.queue.pop_front().unwrap_or(0) }
+    fn state(&self) -> String { format!("\"queued\":{},\"typed\":{}", self.queue.len(), self.typed) }
+    fn input(&mut self, m: &Json) {
+        let mut add = |s: &str| for b in s.bytes() { self.queue.push_back(if b == b'\n' { 0x0D } else { b }); self.typed += 1; };
+        if let Some(t) = m.get("text").and_then(Json::as_str) { add(t); }
+        if let Some(k) = m.get("key").and_then(Json::as_str) {
+            match k { "ENTER" => add("\r"), "BKSP" => add("\x08"), "ESC" => add("\x1b"), "SPACE" => add(" "), k => add(k) }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

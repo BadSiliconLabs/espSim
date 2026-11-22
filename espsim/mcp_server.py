@@ -383,6 +383,13 @@ def set_sensor(part: str, values: dict[str, float], persist: bool = False) -> st
 
 
 @mcp.tool()
+def type_on_part(part: str, text: str) -> str:
+    """Type text on a part with its own keyboard controller (type tdeck_keyboard): the firmware reads it over I2C,
+    one character at a time ("\n" is ENTER)."""
+    return _j(B.call("type_on_part", part=part, text=text))
+
+
+@mcp.tool()
 def radio_say(part: str, text: str, sender: str = "") -> str:
     """Make a made-up node of a LoRa companion part (type meshtastic) send `text` to the channel now, e.g.
     part="lora", text="hello", sender="BASE" (short or long name; empty = the first node). The firmware receives it

@@ -47,9 +47,10 @@ rebuilds and the simulation restarts.
 
 ## Projects
 
-Templates for a new project include two board presets with their parts already wired: `heltec-v3`
-(Heltec WiFi LoRa 32 V3: OLED, PRG button, LED) and `cyd` (the ESP32-2432S028 "cheap yellow display": TFT, touch,
-RGB LED, light sensor).
+Templates for a new project include board presets with their parts already wired:
+- `heltec-v3`: Heltec WiFi LoRa 32 V3, with the OLED, PRG button and LED.
+- `cyd`: the ESP32-2432S028 "cheap yellow display", with the TFT, touch, RGB LED and light sensor.
+- `t-deck`: LilyGO T-Deck, with the ST7789, the I2C keyboard and the trackball.
 
 
 A project is a folder:

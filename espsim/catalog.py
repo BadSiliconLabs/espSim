@@ -323,6 +323,11 @@ _add(PartSpec("pcf8574", "PCF8574 8-bit I/O expander (I2C)", "Basic I/O",
               I2C_PINS, (PropSpec("addr", "int", 0x20),), size=(110, 60), arduino_libs=("Adafruit PCF8574",),
               controls=tuple(ControlSpec(f"p{i}", f"P{i} input", 0, 1, 1, "", 1) for i in range(8))))
 
+_add(PartSpec("tdeck_keyboard", "T-Deck keyboard (I2C 0x55)", "Input",
+              "The LilyGO T-Deck's keyboard controller: each I2C read returns the next typed character (0 = none). Type on it "
+              "with type_on_part over MCP.",
+              I2C_PINS, (PropSpec("addr", "int", 0x55),), size=(110, 50)))
+
 # ---- serial modules ----------------------------------------------------------------------
 _add(PartSpec("gps", "GPS module (NEO-6M, NMEA)", "Sensors",
               "u-blox NEO-6M style GPS on a UART: NMEA sentences (RMC, VTG, GGA, GSA, GSV) once a second at 9600 baud. "

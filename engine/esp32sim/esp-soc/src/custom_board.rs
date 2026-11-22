@@ -215,6 +215,7 @@ impl CustomBoard {
             "ads1115" => (Box::new(Ads1115::new([fv("a0", 0.0), fv("a1", 0.0), fv("a2", 0.0), fv("a3", 0.0)])), 0x48),
             "at24c32" => (Box::new(At24::new(p.i64_or("size", 4096) as usize)), 0x50),
             "mcp4725" => (Box::new(Mcp4725::new(fv("vref", 3.3))), 0x60),
+            "tdeck_keyboard" => (Box::new(TdeckKbd::new()), 0x55),
             "pcf8574" => {
                 let mut x = Pcf8574::new();
                 for i in 0..8 { if fv(&format!("p{i}"), 1.0) < 0.5 { x.inputs &= !(1 << i); } }

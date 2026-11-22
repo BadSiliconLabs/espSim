@@ -9,6 +9,7 @@ TEMPLATES = {
     "neopixel": "8 NeoPixels and a potentiometer for speed",
     "webserver": "Wi-Fi web server that toggles an LED (open it in the Browser tab)",
     "heltec-v3": "Board preset: Heltec WiFi LoRa 32 V3 (ESP32-S3) - its 0.96\" OLED, PRG button and LED",
+    "t-deck": "Board preset: LilyGO T-Deck (ESP32-S3) - 2.8\" ST7789 screen, I2C keyboard, trackball",
     "cyd": "Board preset: ESP32-2432S028 \"cheap yellow display\" (classic ESP32) - 2.8\" TFT, touch, RGB LED, light sensor",
     "idf-hello": "ESP-IDF: chip information and a counter (CMake project, main/main.c)",
     "idf-blink": "ESP-IDF: LED on GPIO5 and a button on GPIO0 with the GPIO driver",
@@ -270,6 +271,45 @@ void loop() {
 }
 """
 
+TDECK = r"""// LilyGO T-Deck: ESP32-S3, ST7789 320x240 on SPI (40/41/38, CS 12, DC 11, backlight 42), the keyboard
+// controller on I2C 18/8 at 0x55 (one character a read), the trackball as four directions and a click
+// (3 up, 15 down, 1 left, 2 right, 0 click). GPIO 10 switches the peripherals' power on.
+#include <SPI.h>
+#include <Wire.h>
+#include <Adafruit_ST7789.h>
+Adafruit_ST7789 tft(&SPI, 12, 11, -1);
+String line;
+int bx = 160, by = 160;
+void setup() {
+  Serial.begin(115200);
+  pinMode(10, OUTPUT); digitalWrite(10, HIGH);
+  pinMode(42, OUTPUT); digitalWrite(42, HIGH);
+  for (int p : {3, 15, 1, 2, 0}) pinMode(p, INPUT_PULLUP);
+  SPI.begin(40, 38, 41, 12);
+  tft.init(240, 320);
+  tft.setRotation(1);
+  tft.fillScreen(ST77XX_BLACK);
+  tft.setTextColor(ST77XX_GREEN); tft.setTextSize(2);
+  tft.setCursor(8, 8); tft.print("T-Deck");
+  Wire.begin(18, 8);
+  Serial.println("t-deck ready");
+}
+void loop() {
+  Wire.requestFrom(0x55, 1);
+  if (Wire.available()) {
+    char c = Wire.read();
+    if (c == '\r') { Serial.printf("line: %s\n", line.c_str()); line = ""; tft.fillRect(0, 40, 320, 20, ST77XX_BLACK); }
+    else if (c == 8 && line.length()) line.remove(line.length() - 1);
+    else if (c >= 32) line += c;
+    if (c) { tft.fillRect(0, 40, 320, 20, ST77XX_BLACK); tft.setCursor(8, 40); tft.setTextColor(ST77XX_WHITE); tft.print(line); }
+  }
+  int dx = !digitalRead(2) - !digitalRead(1), dy = !digitalRead(15) - !digitalRead(3);
+  if (dx || dy) { bx = constrain(bx + dx * 6, 4, 316); by = constrain(by + dy * 6, 70, 236); tft.fillCircle(bx, by, 3, ST77XX_CYAN); }
+  if (!digitalRead(0)) { Serial.println("click"); delay(200); }
+  delay(20);
+}
+"""
+
 CYD = r"""// ESP32-2432S028 "cheap yellow display": ILI9341 on HSPI (14/13/12, CS 15, DC 2, backlight 21),
 // XPT2046 touch on its own SPI (25/32/39, CS 33, IRQ 36), RGB LED on 4/16/17 (LOW = on), light sensor on 34.
 #include <SPI.h>
@@ -317,6 +357,8 @@ def apply_template(proj, name: str) -> None:
         proj.data["board"] = "esp32s3-devkitc-1"
     elif name == "cyd":
         proj.data["board"] = "esp32-devkitc"
+    elif name == "t-deck":
+        proj.data["board"] = "esp32s3-devkitc-1-n16r8"
     b = proj.board
     sda, scl = b.i2c_default
     spi = b.spi_default
@@ -346,6 +388,12 @@ def apply_template(proj, name: str) -> None:
         proj.add_part("led", {"a": 35}, "led", x=560, y=180)
         proj.part("led")["color"] = "#ffffff"
         code = HELTEC_V3
+    elif name == "t-deck":
+        proj.add_part("st7789", {"sclk": 40, "mosi": 41, "miso": 38, "cs": 12, "dc": 11, "bl": 42}, "tft", x=420, y=40)
+        proj.add_part("tdeck_keyboard", {"sda": 18, "scl": 8}, "keyboard", x=740, y=40)
+        for i, (n, g) in enumerate((("ball_up", 3), ("ball_down", 15), ("ball_left", 1), ("ball_right", 2), ("ball_click", 0))):
+            proj.add_part("button", {"io": g}, n, x=740 + (i % 3) * 90, y=140 + (i // 3) * 80)
+        code = TDECK
     elif name == "cyd":
         proj.add_part("ili9341", {"sclk": 14, "mosi": 13, "miso": 12, "cs": 15, "dc": 2, "bl": 21}, "tft", x=420, y=40)
         proj.add_part("xpt2046", {"sclk": 25, "mosi": 32, "miso": 39, "cs": 33, "irq": 36}, "touch", x=740, y=40)
