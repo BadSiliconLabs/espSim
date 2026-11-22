@@ -113,6 +113,7 @@ ESP-IDF `idf-hello`, `idf-blink`. An ESP-IDF project has `"framework": "esp-idf"
 | `dht22`, `dht11` | data | Single-wire timing protocol, negative temperatures (DHT22). |
 | `ds18b20` | data | 1-Wire: reset/presence, Search/Read/Match/Skip ROM, conversion, scratchpad with CRC, resolution. |
 | `hcsr04` | trig, echo | Echo pulse width from the distance (2..400 cm; out of range = 38 ms). |
+| `gps` | tx (rx) | NEO-6M style: NMEA (RMC, VTG, GGA, GSA, GSV) once a second on a UART, 9600 baud; position, speed, satellites and fix are live controls; `route` drives along a path. |
 | `xpt2046` | sclk, mosi, miso, cs, (irq) | Resistive touch on the TFT's SPI bus; `display` names the screen it covers. |
 | `ft6206` | sda, scl, (irq) | Capacitive touch (I2C 0x38), glass pixel coordinates. |
 

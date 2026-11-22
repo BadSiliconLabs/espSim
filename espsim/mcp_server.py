@@ -372,7 +372,7 @@ def turn_encoder(part: str, detents: int) -> str:
 def set_sensor(part: str, values: dict[str, float], persist: bool = False) -> str:
     """Set a sensor's physical values while the simulation runs, e.g. part="bme1", values={"temperature": 31.5,
     "humidity": 70}; hcsr04: {"distance": 42}; mpu6050: {"ax": 0, "ay": 0, "az": 1, "gx": 0, ...}; ds18b20/dht22:
-    {"temperature": ..}. persist=true also makes them the start values in espsim.json. The firmware reads them through
+    {"temperature": ..}; gps: {"lat": .., "lon": .., "alt": .., "speed": .., "sats": .., "fix": 0/1}. persist=true also makes them the start values in espsim.json. The firmware reads them through
     its normal driver; get_sim_state shows how often it read the sensor."""
     return _j(B.call("set_sensor", part=part, values=values, persist=persist))
 

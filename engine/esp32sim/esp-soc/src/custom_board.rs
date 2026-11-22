@@ -27,6 +27,7 @@ use crate::board::{BoardEdge, BoardModel, SpiPins, VirtualCycle};
 use crate::devices::{Battery, Max17048I2c, Tca8418, SdCard, Max7219Chain, StepDir, Tm1637, Uln2003, Bme280, DcsPanel, Dht, Ds18b20, Ft5x06, Ft5x06Points, HcSr04, Hd44780, Mpu6050, Oled, OledI2c, OledKind, Pcf8574Lcd,
                      RegI2c, SpiBitBang, Ws2812Chain, Xpt2046};
 use crate::json::{parse_json, Json};
+use crate::devices::serial::{Gps, SerialLine};
 use esp_periph::i2c::I2cDevice;
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -128,6 +129,8 @@ enum Kind {
     Charger { cell: String, usb: bool, charge_ma: f64, chrg: Option<u8>, stdby: Option<u8>, levels: (bool, bool), charging: bool, full: bool },
     /// a MAX17048 fuel gauge on I2C measuring a `lipo` cell (named by `cell`)
     Gauge { cell: String, addr: u8, pins: Option<(u8, u8)> },
+    /// a device on a UART (GPS, radio companion...): `rx`/`tx` are the device's own pins
+    Serial { line: SerialLine },
 }
 
 struct Part { id: String, kind: Kind }
@@ -321,6 +324,7 @@ impl CustomBoard {
             "rotary_encoder" => Kind::Encoder { clk: need("clk")?, dt: need("dt")?, sw: pin_of(p, "sw"), position: 0, pressed: false, next_free: 0 },
             "a4988" => Kind::Stepper { dev: StepDir::new((num("steps_per_rev", 200) * num("microsteps", 1).max(1)) as u32), step: need("step")?, dir: need("dir")?, en: pin_of(p, "en") },
             "uln2003" => Kind::Uln { dev: Uln2003::new(), pins: [need("in1")?, need("in2")?, need("in3")?, need("in4")?] },
+            "gps" => Kind::Serial { line: SerialLine::new(Box::new(Gps::new(p)), pin_of(p, "rx"), Some(need("tx")?), p.i64_or("baud", 9600) as u32) },
             "potentiometer" | "pot" | "ldr" | "analog" | "slide_pot" | "joystick" | "resistor" | "label" => return Ok(None),
             other => return Err(format!("unknown part type '{other}'")),
         }))
@@ -671,6 +675,7 @@ impl BoardModel for CustomBoard {
                 }
                 Kind::Dht { dev, .. } => { if let Some(v) = f("temperature") { dev.temperature = v; } if let Some(v) = f("humidity") { dev.humidity = v; } }
                 Kind::Sonar { dev, .. } => { if let Some(v) = f("distance") { dev.distance_cm = v.max(0.0); } }
+                Kind::Serial { line } => line.dev.input(msg),
                 Kind::OneWire { dev, .. } => { if let Some(v) = f("temperature") { dev.temperature = v; } }
                 Kind::Keypad { keys, pressed, ncols, ctrl, .. } => {
                     let down = !matches!(msg.get("down"), Some(Json::Bool(false)) | Some(Json::Int(0)));
@@ -721,6 +726,26 @@ impl BoardModel for CustomBoard {
     }
 
     fn uses_spi_pins(&self) -> bool { true }
+    fn uses_uart_pins(&self) -> bool { self.parts.iter().any(|p| matches!(p.kind, Kind::Serial { .. })) }
+    fn uart_tx(&mut self, cycle: VirtualCycle, route: crate::uart::UartRoute, byte: u8) {
+        let now = cycle as f64 / (self.cpu * 1e6);
+        for p in &mut self.parts {
+            if let Kind::Serial { line } = &mut p.kind {
+                if line.rx.is_some_and(|r| route.transmits_on(r)) && route.matches_baud(line.baud) { line.from_chip(now, byte); }
+            }
+        }
+    }
+    fn uart_rx(&mut self, cycle: VirtualCycle) -> Vec<crate::uart::UartInput> {
+        let cpu = self.cpu;
+        let mut v = Vec::new();
+        for p in &mut self.parts {
+            if let Kind::Serial { line } = &mut p.kind {
+                let data = line.to_chip(cycle, cpu);
+                if let (Some(tx), false) = (line.tx, data.is_empty()) { v.push(crate::uart::UartInput::new(tx, line.baud, data)); }
+            }
+        }
+        v
+    }
 
     fn spi_transfer_pins(&mut self, _host: u8, pins: SpiPins, tx: &[u8], rx_len: usize) -> Vec<u8> {
         let out = self.out;
@@ -814,6 +839,7 @@ impl BoardModel for CustomBoard {
             Kind::Button { pin, active, pressed } => Some(vec![(*pin, (*active == Active::High) == *pressed)]),
             Kind::Dht { pin, .. } | Kind::OneWire { pin, .. } => Some(vec![(*pin, true)]),      // pulled up
             Kind::Sonar { echo, .. } => Some(vec![(*echo, false)]),
+            Kind::Serial { line } => line.tx.map(|t| vec![(t, true)]),        // an idle UART line is high
             Kind::Xpt { irq: Some(pin), dev, .. } => Some(vec![(*pin, !dev.down)]),
             Kind::Ft { irq: Some(pin), .. } => Some(vec![(*pin, true)]),
             Kind::Keypad { rows, cols, .. } => Some(rows.iter().chain(cols.iter()).map(|&g| (g, true)).collect()),
@@ -924,6 +950,7 @@ impl BoardModel for CustomBoard {
                 }
                 Kind::Dht { dev, .. } => { let _ = write!(s, "{{\"temperature\":{:.2},\"humidity\":{:.2},\"reads\":{}}}", dev.temperature, dev.humidity, dev.reads); }
                 Kind::Sonar { dev, .. } => { let _ = write!(s, "{{\"distance\":{:.1},\"pings\":{}}}", dev.distance_cm, dev.pings); }
+                Kind::Serial { line } => s.push_str(&line.state()),
                 Kind::OneWire { dev, .. } => { let _ = write!(s, "{{\"temperature\":{:.3},\"conversions\":{}}}", dev.temperature, dev.conversions); }
                 Kind::Xpt { dev, .. } => { let _ = write!(s, "{{\"down\":{},\"raw_x\":{},\"raw_y\":{},\"conversions\":{}}}", dev.down, dev.x, dev.y, dev.conversions); }
                 Kind::Ft { points, .. } => {

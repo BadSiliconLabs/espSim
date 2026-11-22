@@ -169,7 +169,7 @@ class Project:
                 "logic_probe": "probe", "xpt2046": "touch", "ft6206": "touch", "bme280": "bme", "bmp280": "bmp",
                 "mpu6050": "imu", "ds18b20": "temp", "hcsr04": "sonar", "max7219": "matrix", "tm1637": "segs",
                 "rotary_encoder": "knob", "a4988": "stepper", "uln2003": "stepper", "sd_card": "sd", "keypad": "keypad",
-                "tca8418": "kbdctl"}.get(type_, type_)
+                "tca8418": "kbdctl", "gps": "gps"}.get(type_, type_)
         used = {p.get("id") for p in self.parts}
         n = 1
         while f"{base}{n}" in used:
@@ -442,6 +442,11 @@ class Project:
             for k, v in list(q.items()):
                 if isinstance(v, str) and re.fullmatch(r"-?\d+", v) and k not in ("id", "type"):
                     q[k] = int(v)
+            if isinstance(q.get("route"), str):              # a GPS route typed as JSON text
+                try:
+                    q["route"] = json.loads(q["route"]) if q["route"].strip() else []
+                except ValueError:
+                    q["route"] = []
             if q.get("type") == "sd_card":
                 q["image"] = str(self.ensure_sd_image(p))
             if q.get("type") == "keypad" and q.get("ctrl"):

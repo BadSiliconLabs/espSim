@@ -95,6 +95,49 @@ def test_other_chips_run_wired_parts(ws, tmp_path, board):
     assert int((np.asarray(ws.display_image("oled"))[:, :, 0] > 128).sum()) > 100
 
 
+GPS_SKETCH = r"""
+#include <Arduino.h>
+HardwareSerial gps(1);
+String line;
+void setup() {
+  Serial.begin(115200);
+  gps.begin(9600, SERIAL_8N1, 18, 17);
+  gps.print("$PMTK220,1000*1F\r\n");               // a configuration sentence, as GPS libraries send
+  Serial.println("gps ready");
+}
+void loop() {
+  while (gps.available()) {
+    char c = gps.read();
+    if (c == '\n') {
+      if (line.startsWith("$GPRMC") || line.startsWith("$GPGGA")) Serial.println(line);
+      line = "";
+    } else if (c != '\r') line += c;
+  }
+}
+"""
+
+
+def test_gps_module_on_a_uart(ws, tmp_path):
+    """A GPS part sends NMEA at 9600 baud to Serial1; position, fix and route changes show up in the sentences."""
+    ws.new_project(str(tmp_path / "gps"), template="blink")
+    ws.add_part("gps", id="gps", pins={"tx": 18, "rx": 17}, props={"lat": 45.5, "lon": -9.25})
+    ws.write_file("sketch/sketch.ino", GPS_SKETCH)
+    ws.start_sim()
+    assert ws.wait_serial("gps ready", 30, since=0)["found"]
+    rmc = ws.wait_serial(r"\$GPRMC,[^\n]*\n", 5)["match"]
+    assert ",A,4530.00000,N,00915.00000,W," in rmc, rmc
+    gga = ws.wait_serial(r"\$GPGGA,[^\n]*\n", 3)["match"]
+    body, _, sum_ = gga.strip()[1:].partition("*")
+    import functools
+    assert int(sum_, 16) == functools.reduce(lambda a, b: a ^ b, body.encode()), "a valid NMEA checksum"
+    ws.set_sensor("gps", {"fix": 0})
+    assert ws.wait_serial(r"\$GPRMC,[0-9.]+,V,", 5)["found"], "no fix: void sentences"
+    ws.set_sensor("gps", {"fix": 1, "lat": -33.8688, "lon": 151.2093})
+    assert ws.wait_serial(r"\$GPRMC,[0-9.]+,A,3352.12800,S,15112.55800,E,", 5)["found"]
+    st = ws.sim_state()["parts"]["gps"]
+    assert st["fix"] and st["bytes_in"] >= 18 and st["fixes"] >= 3
+
+
 def test_motion_parts_with_real_libraries(ws):
     """MAX7219 (MD_MAX72XX), TM1637, rotary encoder on the PCNT (ESP32Encoder), AccelStepper on A4988 and
     ULN2003. AccelStepper as a global object also covers float code in C++ global constructors."""

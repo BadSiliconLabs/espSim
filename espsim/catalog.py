@@ -288,6 +288,24 @@ _add(PartSpec("hcsr04", "HC-SR04 ultrasonic distance", "Sensors", "TRIG pulse in
               (PinSpec("trig", "out"), PinSpec("echo", "in")), (), size=(100, 60),
               controls=(ControlSpec("distance", "Distance", 2, 450, 100.0, "cm", 1),)))
 
+# ---- serial modules ----------------------------------------------------------------------
+_add(PartSpec("gps", "GPS module (NEO-6M, NMEA)", "Sensors",
+              "u-blox NEO-6M style GPS on a UART: NMEA sentences (RMC, VTG, GGA, GSA, GSV) once a second at 9600 baud. "
+              "Wire its TX to the ESP32's RX pin (Serial1/Serial2 begin(9600, SERIAL_8N1, rx, tx)). It stands at "
+              "lat/lon, or drives along `route` ([[lat, lon], ...], round and round) at `speed`. `fix` 0 sends empty "
+              "sentences, as before it finds satellites. UTC time is the PC's clock, or `utc` (Unix seconds).",
+              (PinSpec("tx", "in", desc="module TX: NMEA out, to an ESP32 RX pin"),
+               PinSpec("rx", "out", required=False, desc="module RX: configuration in, from an ESP32 TX pin")),
+              (PropSpec("baud", "int", 9600, "serial speed"), PropSpec("route", "str", "", "[[lat, lon], ...] to drive along"),
+               PropSpec("utc", "int", 0, "start time as Unix seconds; 0 = the PC's clock")),
+              size=(120, 90), arduino_libs=("TinyGPSPlus",),
+              controls=(ControlSpec("lat", "Latitude", -90, 90, 45.4642, "deg", 0.0001),
+                        ControlSpec("lon", "Longitude", -180, 180, 9.19, "deg", 0.0001),
+                        ControlSpec("alt", "Altitude", -100, 9000, 120.0, "m", 1),
+                        ControlSpec("speed", "Speed", 0, 300, 0.0, "km/h", 1),
+                        ControlSpec("sats", "Satellites", 0, 12, 9, "", 1),
+                        ControlSpec("fix", "Fix", 0, 1, 1, "", 1))))
+
 # ---- touch -------------------------------------------------------------------------------
 _add(PartSpec("xpt2046", "XPT2046 resistive touch (TFT modules)", "Touch",
               "Touch controller of the usual ILI9341 modules, on the TFT's SPI bus with its own CS. Clicks on the display "
