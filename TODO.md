@@ -18,8 +18,12 @@ Roughly in order of priority. espOS has its own list in `examples/espos/TODO.md`
 
 ## The app
 
-- [ ] **"Check my circuit" panel:** show the results of `validate_circuit` in the GUI (pin conflicts, missing pull-ups,
-      wrong voltages, parts on the same bus address) with a link to each part.
+- [x] **Circuit check:**
+  - It was already there: the Problems panel and "Circuit check" in the properties.
+  - It covers pin conflicts, bus versus single-wire use, I2C addresses, strapping and USB pins, ADC pins, missing
+    wires and unknown pins.
+  - Added: outputs on input-only pins.
+- [ ] Circuit check, more: missing I2C pull-ups for bare chips, 5 V parts on 3.3 V pins, current per pin.
 - [ ] **I2S speaker part,** with audio out on the PC, for a music player in espOS.
 - [ ] **Analyzer:**
   - UART and 1-Wire decoding.

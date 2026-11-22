@@ -280,3 +280,12 @@ def test_sd_seed_sync_updates_the_card_and_keeps_edits(proj):
     assert "/apps/c.lua" in files and "/apps/a.lua" not in files, done
     assert sdimage.read(img, "/new.txt") == b"mine", "an edited file stays"
     assert proj.sync_sd_seed(part) == []
+
+
+def test_validate_input_only_pins(tmp_path):
+    p = Project.create(tmp_path / "c", board="esp32-devkitc")
+    p.add_part("led", {"a": 34})
+    p.add_part("button", {"io": 35})
+    msgs = [i.message for i in p.validate()]
+    assert any("GPIO34 (a) is input only" in m for m in msgs)
+    assert not any("GPIO35" in m and "input only on" in m for m in msgs), "an input on an input-only pin is fine"

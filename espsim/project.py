@@ -408,9 +408,11 @@ class Project:
                     continue
                 if g not in board.gpios:
                     issues.append(Issue("error", pid, f"GPIO{g} ({name}) is not available on {board.label}"))
+                ps = next((x for x in spec.pins if x.name == name), None)
+                if g in board.reserved and board.reserved[g] == "input only" and ps and ps.role in ("out", "bus"):
+                    issues.append(Issue("error", pid, f"GPIO{g} ({name}) is input only on {board.label}: the chip can't drive it"))
                 elif g in board.reserved:
                     issues.append(Issue("warning", pid, f"GPIO{g} ({name}): {board.reserved[g]}"))
-                ps = next((x for x in spec.pins if x.name == name), None)
                 if ps and ps.role == "analog" and g not in board.adc:
                     issues.append(Issue("error", pid, f"GPIO{g} is not an ADC input on {board.label} (ADC pins: {', '.join(map(str, board.adc))})"))
                 if ps and ps.role == "bus":
