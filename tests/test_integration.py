@@ -836,6 +836,12 @@ def test_espos_pictures(ws, tmp_path):
     proj = tmp_path / "espos"
     shutil.copytree(paths.ROOT / "examples" / "espos", proj, ignore=shutil.ignore_patterns("build", ".espsim", "sd"))
     ws.open_project(str(proj))
+    from PIL import Image
+    import io
+    from espsim import sdimage
+    g = Image.open(proj / "sd_seed" / "pictures" / "shapes.gif")
+    buf = io.BytesIO(); g.save(buf, "GIF", interlace=False)
+    sdimage.write(ws.project.sd_image(None), "/pictures/plain.gif", buf.getvalue())
     ws.start_sim()
     assert ws.wait_serial("espOS ready", 90, since=0)["found"]
     off = ws.sim_state()["serial_offset"]
@@ -847,6 +853,14 @@ def test_espos_pictures(ws, tmp_path):
     tl, br = img[2, 2], img[237, 317]                        # the gradient: (0, 0, 128) .. (255, 255, 128)
     assert tl[0] < 20 and tl[1] < 20 and 100 < tl[2] < 150, tl
     assert br[0] > 230 and br[1] > 230 and 100 < br[2] < 150, br
+    for name in ("shapes.gif", "plain.gif"):                 # GIF: interlaced (Pillow's) and not
+        ws.serial_send(f'lua print("gif", gfx.image("/sd/pictures/{name}"))')
+        assert ws.wait_serial("gif\t320\t240", 10, since=off)["found"], name
+        ws.run_for(0.5)
+        img = np.asarray(ws.display_image("tft").convert("RGB")).astype(int)
+        red, green = img[237, 131], img[237, 184]
+        assert red[0] > 200 and red[1] < 80 and green[1] > 150 and green[0] < 80, (name, red, green)
+        off = ws.sim_state()["serial_offset"]
     ws.serial_send('lua print("bad", gfx.image("/sd/notes.txt"))')
     assert ws.wait_serial(r"bad\tnil\t(can't open|not a BMP)", 5, since=off)["found"]
     ws.serial_send("pics"); ws.run_for(2.5)
