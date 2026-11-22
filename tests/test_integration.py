@@ -1593,3 +1593,23 @@ def test_espos_signed_updates(ws, tmp_path):
     ws.serial_send("ver")
     assert ws.wait_serial(r"running from app1", 5, since=off)["found"]
     assert ws.wait_serial(r"updates: signed only", 5, since=off)["found"]
+
+
+def test_espos_adventure(ws, tmp_path):
+    """The adventure engine plays The Lighthouse to its end; a locked door needs the key."""
+    import shutil
+    proj = tmp_path / "espos"
+    shutil.copytree(paths.ROOT / "examples" / "espos", proj, ignore=shutil.ignore_patterns("build", ".espsim", "sd"))
+    ws.open_project(str(proj))
+    ws.set_sim_config(hostfwd=[])
+    ws.start_sim()
+    assert ws.wait_serial("espOS ready", 90, since=0)["found"]
+    off = ws.sim_state()["serial_offset"]
+    ws.serial_send("adventure"); ws.run_for(1.5)
+    for cmd in ("n", "n", "s", "e", "take matches", "w", "n", "e", "take key", "look logbook", "w", "n", "d", "take oil",
+                "u", "u", "u", "use oil", "use matches"):
+        ws.type_text(cmd + "\n"); ws.run_for(0.4)
+    assert ws.wait_serial("adventure: won The Lighthouse", 5, since=off)["found"], ws.serial_read(off)["text"][-300:]
+    ws.type_text(" "); ws.run_for(1.0)
+    text = ws.serial_read(off)["text"]
+    assert "lua:" not in text and "stack traceback" not in text, text[-400:]
