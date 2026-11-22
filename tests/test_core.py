@@ -160,6 +160,11 @@ def test_keypad_validates(proj):
     assert len(proj.part("keypad1")["pins"]) == 8
 
 
+ESPOS = Path(__file__).parent.parent / "examples" / "espos" / "espsim.json"
+needs_espos = pytest.mark.skipif(not ESPOS.exists(), reason="the espOS submodule is not checked out (git submodule update --init)")
+
+
+@needs_espos
 def test_keyboard_map_uses_the_layers():
     from espsim.service import Workspace
     ws = Workspace(headless=True)
@@ -174,6 +179,7 @@ def test_keyboard_map_uses_the_layers():
         ws.watcher.stop()
 
 
+@needs_espos
 def test_wiring_helpers_nets_links_free_gpio_and_rename_refs():
     from espsim.project import Project
     from espsim.gui import wiring

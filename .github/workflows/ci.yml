@@ -1,0 +1,73 @@
+name: ci
+# Fast checks on every push: the Python core and the engine's device models. The full integration
+# suite (real firmware in the engine, about 15 minutes and a few GB of toolchains) runs by hand:
+# Actions > ci > Run workflow, with "integration" ticked. It needs the espOS submodule, so add a
+# repository secret ESPOS_TOKEN (a token that can read BadSiliconLabs/espOS) for it.
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      integration:
+        description: Run the integration tests too (slow)
+        type: boolean
+        default: false
+
+jobs:
+  fast:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - name: System libraries for Qt (offscreen)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libegl1 libxkbcommon0 libgl1 mtools dosfstools
+      - name: Python packages
+        run: pip install -r requirements.txt pytest
+      - name: Core tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m pytest -q tests/test_core.py
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: engine/esp32sim
+      - name: Engine device-model tests
+        working-directory: engine/esp32sim
+        run: cargo test -q -p esp-soc --lib
+
+  integration:
+    if: github.event_name == 'workflow_dispatch' && inputs.integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+          token: ${{ secrets.ESPOS_TOKEN || github.token }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: System packages
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libegl1 libxkbcommon0 libgl1 mtools dosfstools ffmpeg
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: engine/esp32sim
+      - uses: actions/cache@v4
+        with:
+          path: |
+            tools/arduino15
+            tools/arduino-user
+            tools/roms
+          key: toolchains-${{ hashFiles('tools/setup.sh') }}
+      - name: Setup (engine, ROMs, arduino-cli, ESP32 core, libraries)
+        run: bash tools/setup.sh
+      - name: All tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: .venv/bin/python -m pytest -q tests
