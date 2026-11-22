@@ -121,6 +121,118 @@ impl Chip for Sht31 {
     }
 }
 
+// ---------------------------------------------------------------- MAX30102 / MAX30105 (pulse oximeter)
+/// A finger on the sensor gives a large reflected-light level with a pulse on it at `bpm`; the red/IR ratio of the
+/// pulse follows `spo2` (R = (110 - SpO2) / 25, the usual linear fit). The FIFO fills at the configured sample rate
+/// in emulated time and holds 32 samples, as on the chip.
+pub struct Max30102 {
+    clock: Clock, regs: [u8; 256], ptr: u8, first: bool,
+    pub finger: bool, pub bpm: f64, pub spo2: f64, pub temperature: f64,
+    last_t: f64, frac: f64, seq: u64, unread: u32, rd: u8, byte: usize, cur: [u32; 3], pub samples: u64,
+}
+impl Max30102 {
+    pub fn new(clock: Clock, finger: bool, bpm: f64, spo2: f64, t: f64) -> Self {
+        let now = clock.seconds();
+        let mut m = Self { clock, regs: [0; 256], ptr: 0, first: true, finger, bpm, spo2, temperature: t,
+                           last_t: now, frac: 0.0, seq: 0, unread: 0, rd: 0, byte: 0, cur: [0; 3], samples: 0 };
+        m.reset();
+        m
+    }
+    fn reset(&mut self) { self.regs = [0; 256]; self.regs[0xFF] = 0x15; self.regs[0xFE] = 0x03; self.regs[0x00] = 0x01; self.unread = 0; self.rd = 0; }
+    fn leds(&self) -> usize { match self.regs[0x09] & 7 { 2 => 1, 3 => 2, 7 => 3, _ => 0 } }
+    fn rate(&self) -> f64 {
+        const SR: [f64; 8] = [50.0, 100.0, 200.0, 400.0, 800.0, 1000.0, 1600.0, 3200.0];
+        SR[((self.regs[0x0A] >> 2) & 7) as usize] / (1u32 << ((self.regs[0x08] >> 5) & 7).min(5)) as f64
+    }
+    /// the samples taken since the last look
+    fn sync(&mut self) {
+        let now = self.clock.seconds();
+        let dt = (now - self.last_t).max(0.0);
+        self.last_t = now;
+        if self.leds() == 0 || self.regs[0x09] & 0x80 != 0 { return; }
+        self.frac += dt * self.rate();
+        let n = self.frac.floor();
+        self.frac -= n;
+        let n = n as u64;
+        self.seq += n;
+        self.samples += n;
+        self.unread = (self.unread as u64 + n).min(31) as u32;
+        if n > 0 { self.regs[0x00] |= 0x40; }                    // PPG_RDY
+    }
+    fn wr(&self) -> u8 { ((self.rd as u32 + self.unread) % 32) as u8 }
+    /// one sample (red, IR, green) at sample number `seq`
+    fn sample(&self, seq: u64) -> [u32; 3] {
+        if !self.finger { return [600, 700, 500]; }
+        let t = seq as f64 / self.rate();
+        let p = (t * self.bpm / 60.0).fract();
+        // a pulse: a fast systolic peak and a smaller notch, as light absorbed by the blood (the level dips)
+        let wave = (-((p - 0.15) / 0.07).powi(2)).exp() + 0.35 * (-((p - 0.45) / 0.1).powi(2)).exp();
+        let r = ((110.0 - self.spo2) / 25.0).max(0.1);
+        let (dc_ir, dc_red) = (90000.0, 60000.0);
+        let ac_ir = dc_ir * 0.012;
+        let ac_red = dc_red * 0.012 * r;
+        [(dc_red - ac_red * wave) as u32 & 0x3FFFF, (dc_ir - ac_ir * wave) as u32 & 0x3FFFF, 20000]
+    }
+}
+impl Chip for Max30102 {
+    fn start(&mut self, read: bool) -> bool { if !read { self.first = true; } else { self.byte = 0; } true }
+    fn write(&mut self, b: u8) -> bool {
+        if self.first { self.ptr = b; self.first = false; self.byte = 0; return true; }
+        self.sync();
+        match self.ptr {
+            0x09 if b & 0x40 != 0 => { self.reset(); }
+            0x04 => { self.unread = 0; }
+            0x06 => { let wr = self.wr(); self.rd = b & 31; self.unread = ((wr as i32 - self.rd as i32).rem_euclid(32)) as u32; }
+            0x21 => {
+                if b & 1 != 0 {
+                    let t = self.temperature;
+                    self.regs[0x1F] = t.floor() as i8 as u8;
+                    self.regs[0x20] = ((t - t.floor()) * 16.0) as u8 & 0x0F;
+                    self.regs[0x01] |= 0x02;
+                }
+            }
+            r => { self.regs[r as usize] = b; }
+        }
+        if self.ptr != 0x07 { self.ptr = self.ptr.wrapping_add(1); }
+        true
+    }
+    fn read(&mut self) -> u8 {
+        self.sync();
+        let r = self.ptr;
+        let v = match r {
+            0x00 => { let v = self.regs[0]; self.regs[0] &= !0x41; v }
+            0x01 => { let v = self.regs[1]; self.regs[1] = 0; v }
+            0x04 => self.wr(),
+            0x05 => 0,
+            0x06 => self.rd,
+            0x07 => {
+                // the FIFO: 3 bytes per LED per sample, the oldest sample first
+                let leds = self.leds().max(1);
+                if self.byte == 0 { self.cur = self.sample(self.seq.saturating_sub(self.unread as u64)); }
+                let ch = self.cur[(self.byte / 3).min(2)];
+                let v = (ch >> (8 * (2 - self.byte % 3))) as u8;
+                self.byte += 1;
+                if self.byte == leds * 3 { self.byte = 0; if self.unread > 0 { self.unread -= 1; self.rd = (self.rd + 1) % 32; } }
+                v
+            }
+            0x20 => { self.regs[0x01] &= !0x02; self.regs[0x20] }
+            _ => self.regs[r as usize],
+        };
+        if r != 0x07 { self.ptr = self.ptr.wrapping_add(1); }
+        v
+    }
+    fn state(&self) -> String {
+        format!("\"finger\":{},\"bpm\":{:.0},\"spo2\":{:.1},\"temperature\":{:.2},\"mode\":{},\"rate\":{:.0},\"samples\":{}",
+                self.finger, self.bpm, self.spo2, self.temperature, self.regs[0x09] & 7, self.rate(), self.samples)
+    }
+    fn input(&mut self, m: &Json) {
+        if let Some(v) = m.get("finger") { self.finger = v.as_bool().unwrap_or_else(|| v.as_f64().unwrap_or(0.0) >= 0.5); }
+        if let Some(v) = f(m, "bpm") { self.bpm = v.clamp(30.0, 220.0); }
+        if let Some(v) = f(m, "spo2") { self.spo2 = v.clamp(70.0, 100.0); }
+        if let Some(v) = f(m, "temperature") { self.temperature = v.clamp(-10.0, 60.0); }
+    }
+}
+
 // ---------------------------------------------------------------- SCD40 (CO2, temperature, humidity)
 pub struct Scd40 { pub co2: f64, pub temperature: f64, pub humidity: f64, pub reads: u64, running: bool, cmd: Vec<u8>, out: Out }
 impl Scd40 { pub fn new(co2: f64, t: f64, h: f64) -> Self { Self { co2, temperature: t, humidity: h, reads: 0, running: false, cmd: Vec::new(), out: Out::default() } } }

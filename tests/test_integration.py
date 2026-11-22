@@ -1687,3 +1687,34 @@ void loop() { delay(100); }
     assert c[0] > 200 and c[1] < 60 and c[2] < 60, c
     corners = {(y, x): tuple(img[y, x]) for y in (20, 220) for x in (20, 220)}
     assert k[2] > 200 and k[0] < 60, corners
+
+
+def test_max30102_pulse(ws, tmp_path):
+    """MAX30102 with SparkFun's library: the beat detector finds the set heart rate; no finger, a low level."""
+    ws.new_project(str(tmp_path / "pulse"), template="blink")
+    sda, scl = ws.project.board.i2c_default
+    ws.add_part("max30102", id="ox", pins={"sda": sda, "scl": scl})
+    ws.set_sensor("ox", {"bpm": 90, "finger": 1})
+    ws.write_file("sketch/sketch.ino", f"""#include <Wire.h>
+#include "MAX30105.h"
+#include "heartRate.h"
+MAX30105 s;
+long last = 0; float bpm = 0; int beats = 0;
+void setup() {{ Serial.begin(115200); Wire.begin({sda}, {scl});
+  if (!s.begin(Wire, I2C_SPEED_FAST)) {{ Serial.println("no sensor"); while (1) delay(10); }}
+  s.setup(); s.setPulseAmplitudeRed(0x0A);
+  Serial.printf("temp %.2f\\n", s.readTemperature()); }}
+void loop() {{ long ir = s.getIR();
+  if (checkForBeat(ir)) {{ long d = millis() - last; last = millis(); if (d > 200 && d < 2000) {{ bpm = 60000.0 / d; beats++; }} }}
+  static long t = 0; if (millis() - t > 2000) {{ t = millis(); Serial.printf("ir=%ld bpm=%.0f beats=%d\\n", ir, bpm, beats); }} }}
+""")
+    ws.start_sim()
+    assert ws.wait_serial(r"temp 31\.00", 40, since=0)["found"], ws.serial_read(0)["text"][-300:]
+    r = ws.wait_serial(r"beats=([5-9]|\d\d+)", 20, since=0)
+    assert r["found"], ws.serial_read(0)["text"][-400:]
+    import re
+    last = re.findall(r"bpm=(\d+)", ws.serial_read(0)["text"])[-1]
+    assert 84 <= int(last) <= 96, last
+    ws.set_sensor("ox", {"finger": 0})
+    off = ws.sim_state()["serial_offset"]
+    assert ws.wait_serial(r"ir=[0-9]{1,4} ", 6, since=off)["found"], ws.serial_read(off)["text"][-300:]

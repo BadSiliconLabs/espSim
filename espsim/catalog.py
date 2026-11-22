@@ -300,6 +300,11 @@ _add(PartSpec("bh1750", "BH1750 light sensor (I2C)", "Sensors", "Ambient light i
 _add(PartSpec("sht31", "SHT31 temperature/humidity (I2C)", "Sensors", "Sensirion SHT3x on I2C 0x44, with CRC (Adafruit SHT31).",
               I2C_PINS, (PropSpec("addr", "int", 0x44),), size=(90, 60), arduino_libs=("Adafruit SHT31 Library",),
               controls=(ControlSpec("temperature", "Temperature", -40, 125, 22.0, "C", 0.1), ControlSpec("humidity", "Humidity", 0, 100, 45.0, "%RH", 0.5))))
+_add(PartSpec("max30102", "MAX30102 pulse oximeter (I2C)", "Sensors",
+              "Heart rate and SpO2 sensor on I2C 0x57 (SparkFun MAX3010x library): a finger gives a pulse at the set rate.",
+              I2C_PINS, (), size=(70, 60), arduino_libs=("SparkFun MAX3010x Pulse and Proximity Sensor Library",),
+              controls=(ControlSpec("finger", "Finger on it", 0, 1, 1, "", 1), ControlSpec("bpm", "Heart rate", 30, 220, 72.0, "bpm", 1),
+                        ControlSpec("spo2", "SpO2", 70, 100, 97.0, "%", 0.5), ControlSpec("temperature", "Temperature", -10, 60, 31.0, "C", 0.1))))
 _add(PartSpec("scd40", "SCD40 CO2 sensor (I2C)", "Sensors", "Sensirion SCD40/SCD41 on I2C 0x62: CO2, temperature, humidity with CRC (Sensirion I2C SCD4x).",
               I2C_PINS, (PropSpec("addr", "int", 0x62),), size=(90, 60), arduino_libs=("Sensirion I2C SCD4x",),
               controls=(ControlSpec("co2", "CO2", 400, 5000, 600.0, "ppm", 10), ControlSpec("temperature", "Temperature", -10, 60, 22.0, "C", 0.1),

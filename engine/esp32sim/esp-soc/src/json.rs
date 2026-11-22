@@ -21,6 +21,7 @@ impl Json {
     pub fn as_f64(&self) -> Option<f64> {
         match self { Self::Int(i) => Some(*i as f64), Self::Float(f) => Some(*f), _ => None }
     }
+    pub fn as_bool(&self) -> Option<bool> { match self { Json::Bool(b) => Some(*b), _ => None } }
     pub fn as_str(&self) -> Option<&str> {
         match self { Self::Str(s) => Some(s), _ => None }
     }
