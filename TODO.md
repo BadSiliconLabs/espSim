@@ -28,6 +28,98 @@ Roughly in order of priority. espOS has its own list in `examples/espos/TODO.md`
 - [ ] **More boards:** ESP32-C6 and ESP32-P4. The engine has them, but they aren't offered yet.
 - [ ] **More project types:** PlatformIO projects and MicroPython projects next to Arduino and ESP-IDF.
 
+## New parts
+
+The catalog has 38 parts today. Each new part needs a model in the engine, a picture, properties, tests and an
+example. Roughly by usefulness:
+- **Audio:**
+  - I2S DAC and amplifier (MAX98357A, PCM5102), with sound on the PC speakers.
+  - I2S microphone (INMP441), fed from a WAV file or the PC microphone.
+  - A passive speaker on a DAC pin.
+  - A DFPlayer Mini on UART.
+- **Radio and position:**
+  - GPS module: NEO-6M or M8N, NMEA on UART, along a route you draw.
+  - LoRa: SX1276/SX1262 on SPI, with two simulated boards able to talk.
+  - A Meshtastic companion that speaks the serial API.
+  - nRF24L01.
+  - CC1101 (sub-GHz).
+  - PN532 and RC522 NFC/RFID readers with virtual tags.
+  - IR receiver and IR LED, with a virtual remote.
+- **Displays:**
+  - ILI9488 and ST7796 (480x320), GC9A01 (round), SSD1351 (colour OLED).
+  - E-paper (SSD1680, 2.9" and 4.2") with its slow refresh shown.
+  - 8x8 and 16x16 LED matrices (WS2812).
+  - HUB75 RGB panels.
+  - Nokia 5110 (PCD8544).
+- **Input:**
+  - Joystick (two pots and a button), capacitive touch pads (the ESP32's touch pins), membrane keypads already exist.
+  - M5 Cardputer keyboard matrix (74HC138).
+  - Trackball (T-Deck style).
+  - PS/2 keyboard.
+  - USB HID keyboard on the S3's USB host.
+  - GT911 and CST816 touch controllers.
+- **Sensors:**
+  - SHT31 / SHT4x / AHT20 (humidity), BH1750 / VEML7700 (light), VL53L0X / VL53L1X (distance), MPU9250 / BNO055 /
+    ICM-20948 (IMU with compass).
+  - HX711 (load cell), INA219 / INA226 (current and power), MAX30102 (pulse), MQ gas sensors (analog), PIR motion,
+    soil moisture, rain, sound level, hall sensor, reed switch, flow meter (pulses).
+  - SCD40 (CO2).
+  - DS3231 RTC (I2C, with its own battery).
+- **Motors and output:**
+  - DC motors on L298N / TB6612 / DRV8833 with an encoder.
+  - Brushless ESC (servo pulses).
+  - TMC2209 steppers on UART.
+  - Solenoid.
+  - Vibration motor.
+- **Storage and buses:**
+  - 24Cxx I2C EEPROM, W25Qxx SPI flash, FRAM.
+  - MCP23017 / PCF8574 I/O expanders, PCA9685 PWM driver, TCA9548A I2C mux.
+  - ADS1115 ADC, MCP4725 DAC.
+  - 74HC595 shift register, CD4051 analog mux.
+  - CAN (TWAI) with a transceiver and a CAN bus monitor; RS-485 (MAX485) with Modbus devices.
+- **Power:**
+  - Solar panel with a charge controller.
+  - Buck/boost converters with efficiency.
+  - A bench supply with current limit.
+  - USB-C power delivery trigger.
+- **Passives and simple parts:** resistor, capacitor and diode values that the circuit check uses; a voltage divider
+  part; a buzzer with tones (exists) heard on the PC.
+
+## Radios in the simulation
+
+- [ ] **Wi-Fi access points to see:** several simulated APs with names, channels, signal and security for scanners.
+      Monitor mode and raw frames for packet tools.
+- [ ] **BLE:** scanning, advertising and GATT, with simulated BLE devices (sensors, beacons, a phone).
+- [ ] **ESP-NOW between two simulated boards.**
+- [ ] **Several boards in one project,** wired to each other (UART, I2C, SPI) and on the same Wi-Fi, LoRa or ESP-NOW
+      network. This is what the Meshtastic companion and two-player games need.
+
+## Boards and devices
+
+- [ ] **Board presets:** ready-made projects for M5Stack Cardputer (and ADV), LilyGO T-Deck, T-Display S3, CYD (cheap
+      yellow display), Heltec LoRa V3, XIAO ESP32-S3 and the ESP32-S3-Box. Each has the board's parts already placed
+      and wired.
+- [ ] **Board pictures:** the boards as they look, not just the DevKit.
+
+## The app, more
+
+- [ ] **Breadboard view:** next to the schematic-like view, with wires you can drag.
+- [ ] **Import a circuit:** read a Wokwi `diagram.json`, a Fritzing file or a KiCad netlist.
+- [ ] **Serial plotter:** graph numbers printed on the serial port.
+- [ ] **Speed control:** a time slider (0.1x to 10x) and stepping one frame or one millisecond.
+- [ ] **Saved states:** snapshot and restore the whole simulation, with a "rewind" of the last seconds.
+- [ ] **Faults to inject:** brown-out, a loose wire, noise on an ADC, a sensor that stops answering, a full SD card,
+      a weak Wi-Fi signal or dropped packets.
+- [ ] **Power estimate:** current per part and per sleep state, with battery life.
+- [ ] **Debugging:** a GDB server for the simulated chip (breakpoints in VS Code), and crash backtraces decoded with
+      source lines.
+- [ ] **Coverage and profiling:** which functions run and how long they take.
+- [ ] **Recorded tests:** record a session (key presses, sensor changes) and play it back as a test, with screen
+      checks.
+- [ ] **VS Code extension** that opens a project in espSim and shows the board in a panel.
+- [ ] **Share a project:** export a zip with the circuit, the sketch and an SD seed.
+- [ ] **Dark and light themes;** high-DPI icons.
+
 ## Engine
 
 - [ ] Send espSim's engine changes upstream to mikroverk/esp32sim as pull requests. These are the custom board from
