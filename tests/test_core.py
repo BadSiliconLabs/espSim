@@ -266,3 +266,11 @@ def test_sd_seed_sync_updates_the_card_and_keeps_edits(proj):
     assert sdimage.read(img, "/new.txt") == b"n"
     assert not any(e["path"] == "/gone.txt" for e in sdimage.listing(img, "/")), "deleted stays deleted"
     assert any("backup" in d for d in done) and len(done) == 3
+    (seed / "apps" / "a.lua").rename(seed / "apps" / "c.lua")     # espOS renames one and drops one the user edited
+    (seed / "new.txt").unlink()
+    sdimage.write(img, "/new.txt", b"mine")
+    done = proj.sync_sd_seed(part)
+    files = {e["path"] for e in sdimage.listing(img, "/") if not e["dir"]}
+    assert "/apps/c.lua" in files and "/apps/a.lua" not in files, done
+    assert sdimage.read(img, "/new.txt") == b"mine", "an edited file stays"
+    assert proj.sync_sd_seed(part) == []

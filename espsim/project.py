@@ -473,7 +473,8 @@ class Project:
         .espsim/seed-<id>.json remembers what each seed file was when it was last copied in, so only
         the seed files changed since then are looked at. A card file that someone changed (it is
         neither the old seed nor the new one) is kept as /backup/<path> before the new one goes in;
-        a seed file deleted from the card stays deleted. Returns what was done, one line per file."""
+        a seed file deleted from the card stays deleted. A file taken out of the seed folder (or renamed)
+        leaves the card too, unless the card's copy was changed. Returns what was done, one line per file."""
         seed = part.get("seed")
         if not seed or not (self.root / seed).is_dir():
             return []
@@ -493,7 +494,8 @@ class Project:
                 data = f.read_bytes()
                 if manifest.get(rel) != h(data):
                     todo.append((rel, data))
-        if not todo:
+        removed = [rel for rel in manifest if not (self.root / seed / rel.lstrip("/")).is_file()]
+        if not todo and not removed:
             return []
         on_card = {e["path"]: e for e in sdimage.listing(img, "/") if not e["dir"]}
         done = []
@@ -511,6 +513,10 @@ class Project:
                         done.append(f"updated {rel}")
                     sdimage.write(img, rel, data)
             manifest[rel] = h(data)
+        for rel in removed:
+            if rel in on_card and h(sdimage.read(img, rel)) == manifest[rel]:
+                sdimage.delete(img, rel); done.append(f"removed {rel}")
+            del manifest[rel]
         man_path.parent.mkdir(parents=True, exist_ok=True)
         man_path.write_text(json.dumps(manifest, indent=1, sort_keys=True))
         return done
