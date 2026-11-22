@@ -8,6 +8,8 @@ TEMPLATES = {
     "tft": "ILI9341 TFT on SPI with graphics",
     "neopixel": "8 NeoPixels and a potentiometer for speed",
     "webserver": "Wi-Fi web server that toggles an LED (open it in the Browser tab)",
+    "heltec-v3": "Board preset: Heltec WiFi LoRa 32 V3 (ESP32-S3) - its 0.96\" OLED, PRG button and LED",
+    "cyd": "Board preset: ESP32-2432S028 \"cheap yellow display\" (classic ESP32) - 2.8\" TFT, touch, RGB LED, light sensor",
     "idf-hello": "ESP-IDF: chip information and a counter (CMake project, main/main.c)",
     "idf-blink": "ESP-IDF: LED on GPIO5 and a button on GPIO0 with the GPIO driver",
 }
@@ -237,9 +239,84 @@ void loop() {
 """
 
 
+HELTEC_V3 = r"""// Heltec WiFi LoRa 32 V3: ESP32-S3, SSD1306 OLED on I2C 17/18 (reset 21), Vext on 36 powers the OLED (LOW = on),
+// the PRG button on 0, the white LED on 35. The SX1262 LoRa radio (SPI 8-14) is not simulated yet.
+#include <Wire.h>
+#include <Adafruit_SSD1306.h>
+Adafruit_SSD1306 oled(128, 64, &Wire, 21);
+int presses = 0;
+void setup() {
+  Serial.begin(115200);
+  pinMode(36, OUTPUT); digitalWrite(36, LOW);            // Vext on: power for the OLED
+  pinMode(35, OUTPUT);
+  pinMode(0, INPUT_PULLUP);
+  Wire.begin(17, 18);
+  oled.begin(SSD1306_SWITCHCAPVCC, 0x3C);
+  Serial.println("heltec v3 ready");
+}
+void loop() {
+  static bool last = true;
+  bool b = digitalRead(0);
+  if (!b && last) { presses++; Serial.printf("PRG %d\n", presses); }
+  last = b;
+  digitalWrite(35, (millis() / 500) % 2);
+  oled.clearDisplay();
+  oled.setTextColor(SSD1306_WHITE);
+  oled.setTextSize(1); oled.setCursor(0, 0); oled.println("Heltec WiFi LoRa 32");
+  oled.setTextSize(2); oled.setCursor(0, 20); oled.printf("PRG %d", presses);
+  oled.setTextSize(1); oled.setCursor(0, 48); oled.printf("up %lus", millis() / 1000);
+  oled.display();
+  delay(50);
+}
+"""
+
+CYD = r"""// ESP32-2432S028 "cheap yellow display": ILI9341 on HSPI (14/13/12, CS 15, DC 2, backlight 21),
+// XPT2046 touch on its own SPI (25/32/39, CS 33, IRQ 36), RGB LED on 4/16/17 (LOW = on), light sensor on 34.
+#include <SPI.h>
+#include <Adafruit_ILI9341.h>
+#include <XPT2046_Touchscreen.h>
+SPIClass hspi(HSPI), vspi(VSPI);
+Adafruit_ILI9341 tft(&hspi, 2, 15, -1);
+XPT2046_Touchscreen ts(33, 36);
+void setup() {
+  Serial.begin(115200);
+  pinMode(21, OUTPUT); digitalWrite(21, HIGH);
+  for (int p : {4, 16, 17}) { pinMode(p, OUTPUT); digitalWrite(p, HIGH); }
+  hspi.begin(14, 12, 13, 15);
+  tft.begin();
+  tft.setRotation(1);
+  tft.fillScreen(ILI9341_BLACK);
+  tft.setTextColor(ILI9341_YELLOW); tft.setTextSize(2);
+  tft.setCursor(10, 10); tft.print("Cheap Yellow Display");
+  tft.setTextSize(1); tft.setTextColor(ILI9341_WHITE);
+  tft.setCursor(10, 34); tft.print("touch the screen to draw");
+  vspi.begin(25, 39, 32, 33);
+  ts.begin(vspi);
+  ts.setRotation(1);
+  Serial.println("cyd ready");
+}
+void loop() {
+  if (ts.touched()) {
+    TS_Point p = ts.getPoint();
+    int x = map(p.x, 200, 3900, 0, 320), y = map(p.y, 200, 3900, 0, 240);
+    tft.fillCircle(x, y, 3, ILI9341_CYAN);
+    digitalWrite(4, LOW);
+    Serial.printf("touch %d %d\n", x, y);
+  } else digitalWrite(4, HIGH);
+  static uint32_t t = 0;
+  if (millis() - t > 1000) { t = millis(); tft.fillRect(10, 220, 120, 10, ILI9341_BLACK); tft.setCursor(10, 220); tft.printf("light %d", analogRead(34)); }
+  delay(20);
+}
+"""
+
+
 def apply_template(proj, name: str) -> None:
     if name not in TEMPLATES:
         raise ValueError(f"unknown template '{name}'. Known: {', '.join(TEMPLATES)}")
+    if name == "heltec-v3":
+        proj.data["board"] = "esp32s3-devkitc-1"
+    elif name == "cyd":
+        proj.data["board"] = "esp32-devkitc"
     b = proj.board
     sda, scl = b.i2c_default
     spi = b.spi_default
@@ -263,6 +340,20 @@ def apply_template(proj, name: str) -> None:
         proj.add_part("ws2812", {"din": din}, "pixels", x=420, y=40)
         proj.add_part("potentiometer", {"sig": adc}, "pot1", x=420, y=120)
         code = NEOPIXEL.replace("DIN_PIN", str(din)).replace("SIG_PIN", str(adc))
+    elif name == "heltec-v3":
+        proj.add_part("ssd1306", {"sda": 17, "scl": 18}, "oled", x=420, y=40)
+        proj.add_part("button", {"io": 0}, "prg", x=420, y=180)
+        proj.add_part("led", {"a": 35}, "led", x=560, y=180)
+        proj.part("led")["color"] = "#ffffff"
+        code = HELTEC_V3
+    elif name == "cyd":
+        proj.add_part("ili9341", {"sclk": 14, "mosi": 13, "miso": 12, "cs": 15, "dc": 2, "bl": 21}, "tft", x=420, y=40)
+        proj.add_part("xpt2046", {"sclk": 25, "mosi": 32, "miso": 39, "cs": 33, "irq": 36}, "touch", x=740, y=40)
+        proj.part("touch")["display"] = "tft"
+        proj.add_part("rgb_led", {"r": 4, "g": 16, "b": 17}, "rgb", x=740, y=160)
+        proj.part("rgb")["common"] = "anode"
+        proj.add_part("ldr", {"sig": 34}, "light", x=740, y=260)
+        code = CYD
     elif name == "webserver":
         proj.add_part("led", {"a": 5}, "led1", x=420, y=40)
         proj.data["sim"]["wifi"] = [{"ssid": "espsim", "psk": "espsim-pass"}]

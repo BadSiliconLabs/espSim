@@ -111,9 +111,11 @@ Done so far from this list: `gps`, `meshtastic`, `max98357a`, and the I2C chips 
 
 ## Boards and devices
 
-- [ ] **Board presets:** ready-made projects for M5Stack Cardputer (and ADV), LilyGO T-Deck, T-Display S3, CYD (cheap
-      yellow display), Heltec LoRa V3, XIAO ESP32-S3 and the ESP32-S3-Box. Each has the board's parts already placed
-      and wired.
+- [x] **Board presets** (templates): Heltec WiFi LoRa 32 V3 (`heltec-v3`: OLED, PRG button, LED) and the cheap
+      yellow display (`cyd`: TFT, touch, RGB LED, light sensor).
+- [ ] More presets: M5Stack Cardputer (needs its 74HC138 keyboard matrix as a part), LilyGO T-Deck (its I2C keyboard
+      and trackball), T-Display S3 (an 8-bit parallel display), XIAO ESP32-S3, ESP32-S3-Box.
+- [ ] The SX1262 LoRa radio as a part (for the Heltec preset running real Meshtastic).
 - [ ] **Board pictures:** the boards as they look, not just the DevKit.
 
 ## The app, more

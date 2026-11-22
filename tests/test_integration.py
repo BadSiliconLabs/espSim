@@ -1207,3 +1207,22 @@ def test_espos_lock_pin(ws, tmp_path):
     assert ws.wait_serial("unlocked", 5, since=off)["found"]
     ws.serial_send("lock off 4321")
     assert ws.wait_serial("lock off", 5, since=off)["found"]
+
+
+@pytest.mark.parametrize("preset", ["heltec-v3", "cyd"])
+def test_board_presets(ws, tmp_path, preset):
+    """The board presets build and run: Heltec V3 (OLED, PRG button) and the cheap yellow display (TFT, touch)."""
+    ws.new_project(str(tmp_path / preset), template=preset)
+    assert not [i for i in ws.validate() if i["level"] == "error"], ws.validate()
+    ws.start_sim()
+    import numpy as np
+    if preset == "heltec-v3":
+        assert ws.wait_serial("heltec v3 ready", 40, since=0)["found"]
+        ws.press("prg", 150)
+        assert ws.wait_serial("PRG 1", 5, since=0)["found"]
+        ws.run_for(0.5)
+        assert int((np.asarray(ws.display_image("oled"))[:, :, 0] > 128).sum()) > 200
+    else:
+        assert ws.wait_serial("cyd ready", 60, since=0)["found"]
+        ws.touch("tft", 160, 120, True); ws.run_for(0.3); ws.touch("tft", 160, 120, False)
+        assert ws.wait_serial(r"touch \d+ \d+", 5, since=0)["found"]
