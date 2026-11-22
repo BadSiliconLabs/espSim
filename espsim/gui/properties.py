@@ -130,6 +130,11 @@ class Inspector(QScrollArea):
                 self.lay.addWidget(props)
             if spec.controls:
                 self.lay.addWidget(self._controls_box(part, spec))
+            if any(ps.name == "sda" for ps in spec.pins):
+                fault = QCheckBox("Stops answering on I2C (a fault, while running)")
+                fault.setToolTip("Test how the firmware copes with a loose wire or a dead sensor")
+                fault.toggled.connect(lambda on: self.partText.emit(part["id"], "fault", "nack" if on else "none"))
+                self.lay.addWidget(fault)
             if spec.type in ("tdeck_keyboard", "meshtastic"):
                 box = QGroupBox("Type on it" if spec.type == "tdeck_keyboard" else "A node says")
                 bl = QVBoxLayout(box)

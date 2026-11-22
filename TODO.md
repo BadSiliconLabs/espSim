@@ -135,7 +135,8 @@ Done so far from this list: `gps`, `meshtastic`, `max98357a`, and the I2C chips 
 - [ ] Stepping one frame or one millisecond at a time.
 - [ ] **Saved states:** snapshot and restore the whole simulation, with a "rewind" of the last seconds.
 - [x] **Faults:** an I2C part that stops answering (`inject_fault part nack/none` over MCP).
-- [ ] More faults: brown-out, noise on an ADC, a full SD card, a weak Wi-Fi signal or dropped packets, and a GUI menu.
+- [x] The I2C fault from the GUI (a checkbox in the part's properties).
+- [ ] More faults: brown-out, noise on an ADC, a full SD card, a weak Wi-Fi signal or dropped packets.
 - [ ] **Power estimate:** current per part and per sleep state, with battery life.
 - [ ] **Debugging:** a GDB server for the simulated chip (breakpoints in VS Code), and crash backtraces decoded with
       source lines.
