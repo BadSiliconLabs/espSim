@@ -215,5 +215,7 @@ Tools: `get_status`, `list_catalog`, `open_project`, `new_project`, `add_part`, 
 - Flashing is implemented with esptool and tested against its error paths; it has not yet been run against a
   physical board in this setup.
 
-Third-party: esp32sim (MIT), Tabler Icons (MIT, `espsim/gui/icons/LICENSE.txt`), Qt for Python (LGPL),
-pyqtgraph (MIT), esptool (GPL-2.0, run as a separate program), Espressif mask ROMs (Apache-2.0, downloaded).
+Credits: espSim includes the esp32sim engine (MIT; Joakim Eriksson, Alice, Mattia Fiumara and contributors),
+Lua 5.4.7 (MIT, Lua.org, PUC-Rio), Tabler Icons (MIT, Paweł Kuna) and glyphs from the X11 misc-fixed font
+(public domain), and builds on Qt for Python, pyqtgraph, esptool, the Arduino-ESP32 core, ESP-IDF and many
+Arduino libraries. [CREDITS.md](CREDITS.md) lists them all with their authors and licences.
