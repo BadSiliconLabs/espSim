@@ -134,8 +134,8 @@ Done so far from this list: `gps`, `meshtastic`, `max98357a`, and the I2C chips 
 - [x] **Speed control:** x0.1 to x10 in the toolbar (`set_speed` over MCP); the engine paces to the chosen factor.
 - [ ] Stepping one frame or one millisecond at a time.
 - [ ] **Saved states:** snapshot and restore the whole simulation, with a "rewind" of the last seconds.
-- [ ] **Faults to inject:** brown-out, a loose wire, noise on an ADC, a sensor that stops answering, a full SD card,
-      a weak Wi-Fi signal or dropped packets.
+- [x] **Faults:** an I2C part that stops answering (`inject_fault part nack/none` over MCP).
+- [ ] More faults: brown-out, noise on an ADC, a full SD card, a weak Wi-Fi signal or dropped packets, and a GUI menu.
 - [ ] **Power estimate:** current per part and per sleep state, with battery life.
 - [ ] **Debugging:** a GDB server for the simulated chip (breakpoints in VS Code), and crash backtraces decoded with
       source lines.

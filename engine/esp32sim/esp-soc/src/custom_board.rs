@@ -62,7 +62,9 @@ fn log_bus(log: &BusLog, e: BusEvent) {
 
 /// Records the transactions of an I2C device it wraps: START with the address the device
 /// acknowledged, the bytes either way, STOP or a repeated START ends it.
-struct Tap { inner: Box<dyn I2cDevice>, id: String, log: BusLog, clock: Arc<AtomicU64>, cur: Option<BusEvent> }
+struct Tap { inner: Box<dyn I2cDevice>, id: String, log: BusLog, clock: Arc<AtomicU64>, cur: Option<BusEvent>,
+             /// a fault the host injected: the part stops answering (no ACK), as with a loose wire
+             dead: Arc<std::sync::atomic::AtomicBool> }
 impl Tap {
     fn flush(&mut self) { if let Some(e) = self.cur.take() { log_bus(&self.log, e); } }
     fn note(&mut self, b: u8) {
@@ -73,6 +75,7 @@ impl I2cDevice for Tap {
     fn address(&self, configured: u8) -> u8 { self.inner.address(configured) }
     fn start_address(&mut self, configured: u8, address: u8, read: bool) -> bool {
         self.flush();
+        if self.dead.load(Ordering::Relaxed) { return false; }
         let ack = self.inner.start_address(configured, address, read);
         if ack {
             self.cur = Some(BusEvent { cycle: self.clock.load(Ordering::Relaxed), bus: "i2c", dev: self.id.clone(), addr: address as i32,
@@ -164,6 +167,8 @@ pub struct CustomBoard {
     /// open-drain lines (1-Wire, DHT): the level the chip leaves on each, recorded for the analyzer as the
     /// line's level, low only while it drives low; libraries release these lines by turning the output off
     od_pins: u64, od_level: u64,
+    /// injected faults by part id: true = the part doesn't answer on its bus
+    faults: std::collections::HashMap<String, Arc<std::sync::atomic::AtomicBool>>,
 }
 
 /// the Cardputer's keycaps, top row first (M5Cardputer's Keyboard.h order)
@@ -201,7 +206,7 @@ impl CustomBoard {
                                   probe_mask: u64::MAX, gpio_events: 0, spi_bytes: 0, errors: Vec::new(),
                                   cpu: root.get("cpu_hz").and_then(Json::as_f64).unwrap_or(240e6) / 1e6, pending: Vec::new(), now: 0,
                                   bus_log: Default::default(), clock: Default::default(), keypad_applied: Vec::new(),
-                                  od_pins: 0, od_level: u64::MAX };
+                                  od_pins: 0, od_level: u64::MAX, faults: Default::default() };
         for p in root.get("parts").and_then(Json::as_arr).unwrap_or(&[]) {
             let id = p.str_or("id", "?").to_string();
             let ty = p.str_or("type", "");
@@ -737,6 +742,10 @@ impl BoardModel for CustomBoard {
             self.touch_at_display(cycle, id, x.max(0.0) as u16, y.max(0.0) as u16, down);
             return;
         }
+        // {"fault": "nack" | "none"}: the part stops (or starts again) answering on I2C
+        if let Some(f) = msg.get("fault").and_then(Json::as_str) {
+            self.faults.entry(id.to_string()).or_default().store(f != "none", Ordering::Relaxed);
+        }
         for p in &mut self.parts {
             if p.id != id { continue; }
             match &mut p.kind {
@@ -899,8 +908,10 @@ impl BoardModel for CustomBoard {
     fn i2c_devices(&mut self) -> Vec<(u8, u8, Box<dyn I2cDevice>)> {
         // every device behind a tap that records its transactions for the analyzer
         let (log, clock) = (self.bus_log.clone(), self.clock.clone());
-        self.i2c_parts().into_iter().map(|(bus, addr, id, dev)| {
-            (bus, addr, Box::new(Tap { inner: dev, id, log: log.clone(), clock: clock.clone(), cur: None }) as Box<dyn I2cDevice>)
+        let parts = self.i2c_parts();
+        parts.into_iter().map(|(bus, addr, id, dev)| {
+            let dead = self.faults.entry(id.clone()).or_default().clone();
+            (bus, addr, Box::new(Tap { inner: dev, id, log: log.clone(), clock: clock.clone(), cur: None, dead }) as Box<dyn I2cDevice>)
         }).collect()
     }
 

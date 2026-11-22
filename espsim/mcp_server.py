@@ -490,6 +490,13 @@ def export_vcd(path: str | None = None) -> str:
 
 # ---------------------------------------------------------------------- SD card image
 @mcp.tool()
+def inject_fault(part: str, fault: str = "nack") -> str:
+    """Test how the firmware copes with a failing part: fault="nack" makes an I2C part stop answering (as a loose wire
+    or a dead sensor would), "none" brings it back."""
+    return _j(B.call("inject_fault", part=part, fault=fault))
+
+
+@mcp.tool()
 def set_speed(speed: float) -> str:
     """Run the simulation faster or slower than real time: emulated seconds per wall second (0.1 slow motion, 1 real
     time, 10 ten times faster if the PC keeps up; get_sim_state's stat shows the speed reached)."""

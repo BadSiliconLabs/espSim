@@ -992,6 +992,16 @@ class Workspace:
         self.session.signals.to_vcd(out, names)
         return {"path": str(out)}
 
+    def inject_fault(self, part: str, fault: str = "nack", origin: str = "user") -> dict:
+        """Make a part misbehave while the simulation runs: "nack" = it stops answering on I2C (a loose wire, a dead
+        sensor), "none" = it works again."""
+        if fault not in ("nack", "none"):
+            raise WorkspaceError("fault: nack or none")
+        self._need_project().part(part)
+        self._sess().send({"t": "part", "id": part, "fault": fault})
+        self.log(origin, "fault", f"{part}: {fault}")
+        return {"part": part, "fault": fault}
+
     def set_speed(self, speed: float, origin: str = "user") -> dict:
         """How fast the simulation runs: emulated seconds per wall second (0.01..100; 1 = real time)."""
         s = self._sess()

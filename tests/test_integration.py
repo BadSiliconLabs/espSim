@@ -1290,3 +1290,22 @@ def test_speed_control_and_wifi_pcap(ws, tmp_path):
     incl = struct.unpack_from("<IIII", data, 24)[2]
     ethertype = struct.unpack_from(">H", data, 40 + 12)[0]
     assert incl >= 42 and ethertype in (0x0800, 0x0806, 0x86DD), hex(ethertype)
+
+
+def test_inject_an_i2c_fault(ws, tmp_path):
+    """inject_fault: an I2C part stops answering (NACK) and comes back."""
+    ws.new_project(str(tmp_path / "fault"), template="blink")
+    sda, scl = ws.project.board.i2c_default
+    ws.add_part("bme280", id="bme", pins={"sda": sda, "scl": scl})
+    ws.write_file("sketch/sketch.ino", f"""#include <Wire.h>
+void setup() {{ Serial.begin(115200); Wire.begin({sda}, {scl}); Serial.println("probe ready"); }}
+void loop() {{ Wire.beginTransmission(0x76); Serial.printf("bme ack %d\\n", Wire.endTransmission()); delay(200); }}
+""")
+    ws.start_sim()
+    assert ws.wait_serial("bme ack 0", 40, since=0)["found"]
+    off = ws.sim_state()["serial_offset"]
+    ws.inject_fault("bme", "nack")
+    assert ws.wait_serial(r"bme ack [1-9]", 3, since=off)["found"]
+    off = ws.sim_state()["serial_offset"]
+    ws.inject_fault("bme", "none")
+    assert ws.wait_serial("bme ack 0", 3, since=off)["found"]
