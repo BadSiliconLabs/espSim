@@ -1267,3 +1267,26 @@ def test_espos_alarm_and_today(ws, tmp_path):
     assert ws.wait_serial(r"2 07:30 wake up", 5, since=off)["found"]
     ws.serial_send("reboot")
     assert ws.wait_serial(r"today:\s*\n\s*18:00 dinner at Anna's", 120, since=off)["found"]
+
+
+def test_speed_control_and_wifi_pcap(ws, tmp_path):
+    """set_speed runs the emulated clock faster than the wall clock; save_pcap writes the firmware's Wi-Fi frames."""
+    import struct
+    ws.new_project(str(tmp_path / "web"), template="webserver")
+    ws.set_sim_config(hostfwd=[])                   # no port on this machine
+    ws.start_sim()
+    assert ws.wait_serial(r"\d+\.\d+\.\d+\.\d+", 60, since=0)["found"], ws.serial_read(0)["text"][-300:]
+    ws.set_speed(4)
+    t0, w0 = ws.sim_state()["sim_time"], time.time()
+    time.sleep(3.0)
+    rate = (ws.sim_state()["sim_time"] - t0) / (time.time() - w0)
+    assert rate > 2.0, rate
+    ws.set_speed(1)
+    r = ws.save_pcap(str(tmp_path / "wifi.pcap"))
+    assert r["frames"] >= 3, r
+    data = (tmp_path / "wifi.pcap").read_bytes()
+    magic, _, _, _, _, _, link = struct.unpack_from("<IHHiIII", data, 0)
+    assert magic == 0xA1B2C3D4 and link == 1
+    incl = struct.unpack_from("<IIII", data, 24)[2]
+    ethertype = struct.unpack_from(">H", data, 40 + 12)[0]
+    assert incl >= 42 and ethertype in (0x0800, 0x0806, 0x86DD), hex(ethertype)

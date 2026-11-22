@@ -490,6 +490,20 @@ def export_vcd(path: str | None = None) -> str:
 
 # ---------------------------------------------------------------------- SD card image
 @mcp.tool()
+def set_speed(speed: float) -> str:
+    """Run the simulation faster or slower than real time: emulated seconds per wall second (0.1 slow motion, 1 real
+    time, 10 ten times faster if the PC keeps up; get_sim_state's stat shows the speed reached)."""
+    return _j(B.call("set_speed", speed=speed))
+
+
+@mcp.tool()
+def save_pcap(path: str = "") -> str:
+    """Save the firmware's Wi-Fi traffic so far (Ethernet frames of the virtual network) as a pcap file for
+    Wireshark. Returns the path and the number of frames."""
+    return _j(B.call("save_pcap", path=path or None))
+
+
+@mcp.tool()
 def save_audio(path: str = "", seconds: float | None = None) -> str:
     """Save what the firmware played over I2S (a speaker part such as max98357a) as a 16-bit mono WAV; `seconds`: only
     the last part. get_sim_state shows the audio's rate, sample count and peak."""

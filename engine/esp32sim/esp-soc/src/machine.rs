@@ -43,6 +43,8 @@ pub struct Script { pub events: Vec<(u64, ScriptAction)>, pub pos: usize, pub lo
 
 pub struct Realtime {
     pub enabled: bool,
+    /// espSim: emulated seconds per wall second to aim for (1 = real time; 0.1 slow motion; 10 fast)
+    pub factor: f64,
     wall_start: Option<std::time::Instant>,
     last_check: u64,
     pub behind: f64,
@@ -161,7 +163,7 @@ impl<S: Soc> Machine<S> {
             script: Script { events: Vec::new(), pos: 0, log: true, knob_next: 0, uart0_seen: Vec::new(), wait_mark: None }, max_cycles: u64::MAX,
             console: Console { all: Vec::new(), usb: Vec::new(), uart0: Vec::new(), mask: 3, prefix: false, capture: false },
             camera_input: None, net_tap: None, web: None, ws: WebState { last_push_cycles: 0, push_interval: 0, audio_sent: 0, ring_updates: 0, grid_updates: Vec::new(), px_pending: 0, px_sent: 0, px_deferred: false, cam_pushed: u64::MAX, cam_sent: false, disp_sent: Vec::new(), parts_last: String::new(), paused: false },
-            rt: Realtime { enabled: false, wall_start: None, last_check: 0, behind: 0.0, resyncs: 0, speed: None, speed_mark: None, log: false, log_last: None, log_insns: (0, 0) },
+            rt: Realtime { enabled: false, factor: 1.0, wall_start: None, last_check: 0, behind: 0.0, resyncs: 0, speed: None, speed_mark: None, log: false, log_last: None, log_insns: (0, 0) },
             debug_rom: false, cost: None, model_accesses: Vec::new(), approximate_jit_timing: None, approximate_jit_frontiers: false, model_ready_at: vec![0; S::CORES], model_stop: None, model_attach_error: None,
         }
     }
@@ -1098,7 +1100,7 @@ impl<S: Soc> Machine<S> {
     /// espSim: restart the real-time clock from now (after a pause), without counting a resync.
     pub(super) fn rt_resync(&mut self) {
         if self.rt.wall_start.is_some() {
-            let emulated = std::time::Duration::from_secs_f64(self.bus.cycles() as f64 / S::CPU_HZ as f64);
+            let emulated = std::time::Duration::from_secs_f64(self.bus.cycles() as f64 / S::CPU_HZ as f64 / self.rt.factor.max(0.001));
             self.rt.wall_start = Some(std::time::Instant::now() - emulated);
         }
         self.rt.speed_mark = None; self.rt.behind = 0.0;
@@ -1112,7 +1114,8 @@ impl<S: Soc> Machine<S> {
         {
             self.rt.last_check = self.bus.cycles();
             let start = *self.rt.wall_start.get_or_insert_with(std::time::Instant::now);
-            let emulated = std::time::Duration::from_secs_f64(self.bus.cycles() as f64 / S::CPU_HZ as f64);
+            // the wall time this much emulated time should take at the chosen speed
+            let emulated = std::time::Duration::from_secs_f64(self.bus.cycles() as f64 / S::CPU_HZ as f64 / self.rt.factor.max(0.001));
             let wall = start.elapsed();
             let (now, cycles) = (std::time::Instant::now(), self.bus.cycles());
             match self.rt.speed_mark {

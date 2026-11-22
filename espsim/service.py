@@ -605,6 +605,8 @@ class Workspace:
             return {"running": False}
         st = self.session.snapshot()
         st["serial_offset"] = self.session.serial_total
+        st["speed"] = self.session.speed
+        st["frames"] = len(self.session.frames)
         st["audio"] = {"rate": self.session.audio_rate, "samples": self.session.audio_total, "peak": self.session.audio_peak}
         return st
 
@@ -989,6 +991,21 @@ class Workspace:
         names = {g: f"GPIO{g}_" + v.replace(", ", "_").replace(".", "_") for g, v in self.session.pin_names.items()}
         self.session.signals.to_vcd(out, names)
         return {"path": str(out)}
+
+    def set_speed(self, speed: float, origin: str = "user") -> dict:
+        """How fast the simulation runs: emulated seconds per wall second (0.01..100; 1 = real time)."""
+        s = self._sess()
+        s.set_speed(speed)
+        self.log(origin, "speed", f"x{s.speed:g}")
+        return {"speed": s.speed}
+
+    def save_pcap(self, path: str | None = None) -> dict:
+        """The firmware's Wi-Fi traffic (Ethernet frames through the virtual network) as a pcap for Wireshark."""
+        if not self.session:
+            raise WorkspaceError("no simulation has run")
+        out = Path(path) if path else (self._need_project().root / "captures" / f"wifi-{time.strftime('%Y%m%d-%H%M%S')}.pcap")
+        out.parent.mkdir(parents=True, exist_ok=True)
+        return self.session.save_pcap(out)
 
     def save_audio(self, path: str | None = None, seconds: float | None = None) -> dict:
         """The sound the firmware played over I2S, as a WAV file."""

@@ -101,7 +101,8 @@ Done so far from this list: `gps`, `meshtastic`, `max98357a`, and the I2C chips 
 
 - [x] **Wi-Fi access points to see:** `wifi_nearby` in the project's sim settings (and `set_sim_config`), passed
       to the engine's `--wifi-nearby`.
-- [ ] Wi-Fi monitor mode and raw frames for packet tools (the engine would need promiscuous mode).
+- [x] The firmware's Wi-Fi traffic as a pcap for Wireshark (Simulation > Save Wi-Fi capture, `save_pcap`).
+- [ ] Wi-Fi monitor mode and raw 802.11 frames for packet tools (the engine would need promiscuous mode).
 - [x] **BLE scanning:** `ble` and `ble_nearby` in the sim settings turn on the engine's virtual controller with
       devices to hear.
 - [ ] BLE advertising and GATT servers to connect to (the engine has one virtual central on the C3 only).
@@ -130,7 +131,8 @@ Done so far from this list: `gps`, `meshtastic`, `max98357a`, and the I2C chips 
       30 Wokwi part types, wires followed as nets (through resistors), unknown parts listed.
 - [ ] Import a Fritzing file or a KiCad netlist.
 - [x] **Serial plotter:** the Plotter tab graphs numbers printed on the serial port (Arduino plotter format).
-- [ ] **Speed control:** a time slider (0.1x to 10x) and stepping one frame or one millisecond.
+- [x] **Speed control:** x0.1 to x10 in the toolbar (`set_speed` over MCP); the engine paces to the chosen factor.
+- [ ] Stepping one frame or one millisecond at a time.
 - [ ] **Saved states:** snapshot and restore the whole simulation, with a "rewind" of the last seconds.
 - [ ] **Faults to inject:** brown-out, a loose wire, noise on an ADC, a sensor that stops answering, a full SD card,
       a weak Wi-Fi signal or dropped packets.

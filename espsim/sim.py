@@ -114,6 +114,9 @@ class SimSession:
         self.audio_rate = 0
         self.audio_total = 0                       # samples ever received
         self.audio_peak = 0                        # loudest sample in the last chunk (0..32767)
+        # the station's Ethernet frames (Wi-Fi): (emulated µs, 0 sent / 1 received, bytes), the last 20000
+        self.frames: deque = deque(maxlen=20000)
+        self.speed = 1.0
         self.analog_in: dict[int, float] = {}
         self.part_values: dict[str, dict] = {}    # live sensor values, re-applied after a restart
         self._recorders: list = []
@@ -328,6 +331,21 @@ class SimSession:
         else:
             self._emit("message", j)
 
+    def set_speed(self, x: float) -> None:
+        """Emulated seconds per wall second: 1 real time, 0.1 slow motion, 10 as fast as the PC allows up to 10x."""
+        self.speed = max(0.01, min(100.0, float(x)))
+        self.send({"t": "speed", "x": self.speed})
+
+    def save_pcap(self, path) -> dict:
+        """The Wi-Fi traffic so far as a pcap file (Ethernet) for Wireshark."""
+        frames = list(self.frames)
+        with open(path, "wb") as f:
+            f.write(struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
+            for us, _dir, data in frames:
+                f.write(struct.pack("<IIII", us // 1_000_000, us % 1_000_000, len(data), len(data)))
+                f.write(data)
+        return {"path": str(path), "frames": len(frames)}
+
     def save_wav(self, path, seconds: float | None = None) -> dict:
         """The captured audio (or its last `seconds`) as a 16-bit mono WAV."""
         import wave
@@ -342,6 +360,9 @@ class SimSession:
 
     def _on_binary(self, m: bytes) -> None:
         kind = m[0]
+        if kind == 5 and len(m) >= 10:                # a network frame: direction, emulated µs, the Ethernet frame
+            self.frames.append((struct.unpack_from("<Q", m, 2)[0], m[1], bytes(m[10:])))
+            return
         if kind == 2 and len(m) >= 5:                 # audio: rate (u32), then 16-bit samples
             rate = struct.unpack_from("<I", m, 1)[0]
             chunk = m[5:]

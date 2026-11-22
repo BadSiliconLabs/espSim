@@ -9,7 +9,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QSettings, Qt, QTimer, QUrl
 from PySide6.QtGui import QAction, QDesktopServices, QIcon, QKeySequence
-from PySide6.QtWidgets import (QApplication, QDockWidget, QFileDialog, QLabel, QMainWindow, QMenu, QMessageBox,
+from PySide6.QtWidgets import (QApplication, QComboBox, QDockWidget, QFileDialog, QLabel, QMainWindow, QMenu, QMessageBox,
                                QTabWidget, QToolBar, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from .. import __version__, catalog, flasher
@@ -267,6 +267,7 @@ class MainWindow(QMainWindow):
         s.addSeparator()
         s.addAction(self.a_shot)
         s.addAction(self.a_rec)
+        s.addAction(A("Save Wi-Fi capture (pcap)...", "download", None, self.save_pcap, "The firmware's network traffic, for Wireshark"))
         lu = s.addMenu("Live update")
         lu.addAction(self.a_auto_restart)
         lu.addAction(self.a_auto_rebuild)
@@ -289,6 +290,13 @@ class MainWindow(QMainWindow):
         for a in (self.a_new, self.a_open, self.a_save, None, self.a_build, self.a_run, self.a_pause, self.a_stop,
                   self.a_restart, self.a_reset, None, self.a_shot, self.a_rec, None, self.a_flash, self.a_agent):
             tb.addSeparator() if a is None else tb.addAction(a)
+        self.speed_box = QComboBox()
+        for v in (0.1, 0.25, 0.5, 1, 2, 5, 10):
+            self.speed_box.addItem(f"x{v:g}", v)
+        self.speed_box.setCurrentIndex(3)
+        self.speed_box.setToolTip("Simulation speed: emulated time per real second")
+        self.speed_box.currentIndexChanged.connect(lambda _: self.ws.session and self._safe(lambda: self.ws.set_speed(self.speed_box.currentData())))
+        tb.addWidget(self.speed_box)
         cb = self.circuit_bar
         cb.addAction(A("Zoom in", "zoom-in", "Ctrl+=", lambda: self.circuit.zoom(1.2)))
         cb.addAction(A("Zoom out", "zoom-out", "Ctrl+-", lambda: self.circuit.zoom(1 / 1.2)))
@@ -385,6 +393,8 @@ class MainWindow(QMainWindow):
         elif kind == "sim_started":
             s = self.ws.session
             self._serial_off = 0
+            if self.speed_box.currentData() != 1:                 # a restart keeps the chosen speed
+                self._safe(lambda: self.ws.set_speed(self.speed_box.currentData()))
             self.console.note(f"simulation started ({self.ws.project.board.label})")
             self.circuit.clear_live()
             self.circuit.set_running(True)
@@ -825,6 +835,17 @@ class MainWindow(QMainWindow):
             r = self._safe(lambda: self.ws.export_vcd(path))
             if r:
                 self.statusBar().showMessage(f"Exported {r['path']}", 6000)
+
+    def save_pcap(self) -> None:
+        if not self.ws.session:
+            return
+        default = str(self.ws.project.root / "captures" / "wifi.pcap")
+        Path(default).parent.mkdir(exist_ok=True)
+        path, _ = QFileDialog.getSaveFileName(self, "Save the Wi-Fi capture", default, "pcap (*.pcap)")
+        if path:
+            r = self._safe(lambda: self.ws.save_pcap(path))
+            if r:
+                self.statusBar().showMessage(f"Saved {r['frames']} frames to {r['path']}", 8000)
 
     def export_sigrok(self) -> None:
         if not self.ws.session:
