@@ -1474,3 +1474,32 @@ void loop() { Serial.printf("pir=%d soil=%d joy=%d,%d sw=%d\\n", digitalRead(4),
     line = ws.wait_serial(r"pir=1.*\n", 5, since=off)["match"]
     m = re.search(r"joy=(\d+),(\d+) sw=(\d)", line)
     assert int(m.group(1)) > 3000 and int(m.group(2)) < 200 and m.group(3) == "0", line
+
+
+def test_ir_receiver_and_hx711_with_libraries(ws, tmp_path):
+    """An NEC frame from the IR receiver part decodes in IRremote; the HX711 reading follows the weight (HX711 library)."""
+    ws.new_project(str(tmp_path / "irhx"), template="blink")
+    ws.add_part("ir_receiver", id="ir", pins={"out": 4})
+    ws.add_part("hx711", id="scale", pins={"dout": 6, "sck": 7})
+    ws.write_file("sketch/sketch.ino", """#include <IRremote.hpp>
+#include <HX711.h>
+HX711 hx;
+void setup() { Serial.begin(115200); IrReceiver.begin(4); hx.begin(6, 7, true); Serial.println("irhx ready"); }
+void loop() {
+  if (IrReceiver.decode()) {
+    if (IrReceiver.decodedIRData.protocol == NEC) Serial.printf("ir addr=%u cmd=%u\\n", IrReceiver.decodedIRData.address, IrReceiver.decodedIRData.command);
+    IrReceiver.resume();
+  }
+  static uint32_t t = 0;
+  if (millis() - t > 300 && hx.is_ready()) { t = millis(); Serial.printf("hx=%ld\\n", (long)hx.read()); }
+}
+""")
+    ws.set_sensor("scale", {"grams": 100})
+    ws.start_sim()
+    assert ws.wait_serial("irhx ready", 60, since=0)["found"]
+    assert ws.wait_serial(r"hx=50000", 5, since=0)["found"]          # 100 g * 420 + 8000
+    ws.set_sensor("ir", {"code": 0x07 * 256 + 0x45})
+    assert ws.wait_serial(r"ir addr=7 cmd=69", 5, since=0)["found"], ws.serial_read(0)["text"][-300:]
+    off = ws.sim_state()["serial_offset"]
+    ws.set_sensor("scale", {"grams": 250.5})
+    assert ws.wait_serial(r"hx=113210", 5, since=off)["found"]

@@ -124,6 +124,8 @@ ESP-IDF `idf-hello`, `idf-blink`. An ESP-IDF project has `"framework": "esp-idf"
 | `ds18b20` | data | 1-Wire: reset/presence, Search/Read/Match/Skip ROM, conversion, scratchpad with CRC, resolution. |
 | `hcsr04` | trig, echo | Echo pulse width from the distance (2..400 cm; out of range = 38 ms). |
 | `max98357a` | bclk, lrc, din | I2S speaker: what the firmware plays comes out of the PC's speakers; `save_audio` writes a WAV. |
+| `ir_receiver` | out | NEC frames from a remote (set `code`); works with IRremote. |
+| `hx711` | dout, sck | Load cell reading from the weight (`grams`); works with the HX711 library (`begin(dout, sck, true)` on the ESP32). |
 | `gps` | tx (rx) | NEO-6M style: NMEA (RMC, VTG, GGA, GSA, GSV) once a second on a UART, 9600 baud; position, speed, satellites and fix are live controls; `route` drives along a path. |
 | `xpt2046` | sclk, mosi, miso, cs, (irq) | Resistive touch on the TFT's SPI bus; `display` names the screen it covers. |
 | `ft6206` | sda, scl, (irq) | Capacitive touch (I2C 0x38), glass pixel coordinates. |

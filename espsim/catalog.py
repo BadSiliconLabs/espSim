@@ -363,6 +363,19 @@ _add(PartSpec("joystick", "Analog joystick (KY-023)", "Input", "Two analog axes 
               controls=(ControlSpec("axis_x", "X", -1, 1, 0.0, "", 0.05), ControlSpec("axis_y", "Y", -1, 1, 0.0, "", 0.05),
                         ControlSpec("pressed", "Button", 0, 1, 0, "", 1))))
 
+_add(PartSpec("ir_receiver", "IR receiver (VS1838B / TSOP, 38 kHz)", "Input",
+              "The demodulated output of an IR remote receiver: HIGH when idle, LOW in the light pulses. Setting code "
+              "sends one NEC frame (code = address * 256 + command), as a TV remote's button would (IRremote library).",
+              (PinSpec("out", "in", desc="to any GPIO"),), (), size=(80, 50), arduino_libs=("IRremote",),
+              controls=(ControlSpec("code", "NEC code", 0, 65535, 0, "", 1),)))
+_add(PartSpec("hx711", "HX711 load cell amplifier", "Sensors",
+              "A load cell's weight as the HX711's 24-bit reading (HX711 library): grams * scale + offset. DOUT is LOW "
+              "when a reading is ready; the firmware clocks it out on SCK.",
+              (PinSpec("dout", "in"), PinSpec("sck", "out")),
+              (PropSpec("scale", "float", 420.0, "counts per gram"), PropSpec("offset", "float", 8000.0, "the reading with nothing on it")),
+              size=(90, 60), arduino_libs=("HX711",),
+              controls=(ControlSpec("grams", "Weight", -1000, 20000, 0.0, "g", 1),)))
+
 # ---- serial modules ----------------------------------------------------------------------
 _add(PartSpec("gps", "GPS module (NEO-6M, NMEA)", "Sensors",
               "u-blox NEO-6M style GPS on a UART: NMEA sentences (RMC, VTG, GGA, GSA, GSV) once a second at 9600 baud. "

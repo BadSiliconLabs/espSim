@@ -137,6 +137,12 @@ enum Kind {
     /// the M5Stack Cardputer keyboard: a 74HC138 decodes three address pins into 8 row lines, 7 inputs read them
     /// (pulled up, low for a pressed key on the selected line). Keys are named as on the keycaps, 4 rows of 14.
     Hc138Kbd { addr: [u8; 3], ins: [u8; 7], keys: Vec<String>, pressed: Vec<bool>, applied: [Option<bool>; 7] },
+    /// an IR receiver module (VS1838B, TSOP): its output is HIGH when idle and LOW while it sees the 38 kHz light;
+    /// {"code": N} sends an NEC frame (N = address << 8 | command)
+    IrRx { pin: u8, next_free: u64, sent: u64 },
+    /// an HX711 load-cell amplifier: DOUT low = a reading is ready; 24 SCK pulses clock it out MSB first,
+    /// 1..3 more set the gain for the next one. `grams` * `scale` + `offset` is the reading.
+    Hx711 { dout: u8, sck: u8, grams: f64, scale: f64, offset: f64, count: u32, last_sck: bool, value: i32, reads: u64, last_rise: u64 },
     /// an I2C chip from devices::i2c_chips (sensors, RTC, ADC, DAC, EEPROM, expander)
     Chip { chip: crate::devices::i2c_chips::Shared, addr: u8, pins: Option<(u8, u8)> },
 }
@@ -371,6 +377,9 @@ impl CustomBoard {
                 Kind::Tca { state: Arc::new(Mutex::new(Tca8418::new())), addr: p.i64_or("addr", 0x34) as u8,
                             pins: pin_of(p, "sda").zip(pin_of(p, "scl")), irq: pin_of(p, "int"), irq_low: false }
             }
+            "ir_receiver" => Kind::IrRx { pin: need("out")?, next_free: 0, sent: 0 },
+            "hx711" => Kind::Hx711 { dout: need("dout")?, sck: need("sck")?, grams: fnum("grams", 0.0), scale: fnum("scale", 420.0),
+                                     offset: fnum("offset", 8000.0), count: 0, last_sck: false, value: 0, reads: 0, last_rise: 0 },
             "cardputer_keyboard" => {
                 let keys: Vec<String> = CARDPUTER_KEYS.split_whitespace().map(str::to_string).collect();
                 let n = keys.len();
@@ -716,6 +725,28 @@ impl BoardModel for CustomBoard {
             if !out.is_empty() { sched.push((pin, out)); }
         }
         for (pin, edges) in sched { self.schedule(pin, &edges); }
+        // HX711: a bit out on each SCK rise; after the last pulse, busy until the next reading is ready (80 per s)
+        let mut hx: Vec<(u8, Vec<(u64, bool)>)> = Vec::new();
+        for p in &mut self.parts {
+            if let Kind::Hx711 { dout, sck, grams, scale, offset, count, last_sck, value, reads, last_rise } = &mut p.kind {
+                let level = (output >> *sck) & 1 != 0 && (enabled >> *sck) & 1 != 0;
+                if level && !*last_sck {
+                    // a read's pulses come microseconds apart: a rise long after the last one starts a new read
+                    // (a stray pulse while the pin is set up is not the start of one)
+                    if *count < 24 && cycle.saturating_sub(*last_rise) > (cpu * 100.0) as u64 { *count = 0; }
+                    *last_rise = cycle;
+                    if *count == 0 { *value = ((*grams * *scale + *offset).round() as i64).clamp(-8388608, 8388607) as i32; }
+                    if *count < 24 { hx.push((*dout, vec![(cycle, (*value >> (23 - *count)) & 1 != 0)])); }
+                    else { hx.push((*dout, vec![(cycle, true)])); }
+                    *count += 1;
+                } else if !level && *last_sck && *count >= 25 {
+                    *count = 0; *reads += 1;
+                    hx.push((*dout, vec![(cycle, true), (cycle + (cpu * 12_500.0) as u64, false)]));
+                }
+                *last_sck = level;
+            }
+        }
+        for (pin, edges) in hx { self.schedule(pin, &edges); }
     }
 
     fn next_deadline(&self) -> Option<VirtualCycle> { self.pending.first().map(|e| e.cycle) }
@@ -739,6 +770,7 @@ impl BoardModel for CustomBoard {
         let mut sched_enc: Vec<(u8, u64, bool)> = Vec::new();
         let mut keypad_changed = false;
         let mut hc138_changed = false;
+        let mut ir_frames: Vec<(u8, Vec<(u64, bool)>)> = Vec::new();
         let mut ctrl_events: Vec<(String, u8, u8, bool)> = Vec::new();
         if let (Some(x), Some(y)) = (f("x"), f("y")) {
             let down = matches!(msg.get("down"), Some(Json::Bool(true)) | Some(Json::Int(1)));
@@ -776,6 +808,31 @@ impl BoardModel for CustomBoard {
                 Kind::Sonar { dev, .. } => { if let Some(v) = f("distance") { dev.distance_cm = v.max(0.0); } }
                 Kind::Serial { line, .. } => line.dev.input(msg),
                 Kind::Chip { chip, .. } => chip.lock().unwrap().input(msg),
+                Kind::Hx711 { grams, scale, offset, .. } => {
+                    if let Some(v) = f("grams") { *grams = v; }
+                    if let Some(v) = f("scale") { *scale = v; }
+                    if let Some(v) = f("offset") { *offset = v; }
+                }
+                Kind::IrRx { pin, next_free, sent } => {
+                    if let Some(code) = f("code") {
+                        // NEC: 9 ms mark, 4.5 ms space, 32 bits LSB first (address, ~address, command, ~command),
+                        // each a 562 us mark and a 562 us (0) or 1687 us (1) space, then a final mark
+                        let code = code as u32;
+                        let (addr, cmd) = (((code >> 8) & 0xFF) as u8, (code & 0xFF) as u8);
+                        let bytes = [addr, !addr, cmd, !cmd];
+                        let us = |u: f64| (self.cpu * u) as u64;
+                        let mut t = cycle.max(*next_free) + us(1000.0);
+                        let mut e = vec![(t, false)]; t += us(9000.0); e.push((t, true)); t += us(4500.0);
+                        for b in bytes { for i in 0..8 {
+                            e.push((t, false)); t += us(562.5); e.push((t, true)); t += us(if (b >> i) & 1 != 0 { 1687.5 } else { 562.5 });
+                        } }
+                        e.push((t, false)); t += us(562.5); e.push((t, true));
+                        *next_free = t + us(40_000.0);
+                        *sent += 1;
+                        let pin = *pin;
+                        ir_frames.push((pin, e));
+                    }
+                }
                 Kind::Hc138Kbd { keys, pressed, .. } => {
                     let down = !matches!(msg.get("down"), Some(Json::Bool(false)) | Some(Json::Int(0)));
                     if let Some(k) = msg.get("key").and_then(Json::as_str) {
@@ -826,6 +883,7 @@ impl BoardModel for CustomBoard {
         self.tca_irq_sync();
         if keypad_changed { let (oe, out) = (self.oe, self.out); self.keypad_update(cycle, oe, out); }
         if hc138_changed { let out = self.out; self.hc138_update(cycle, out); }
+        for (pin, e) in ir_frames { self.schedule(pin, &e); }
     }
 
     fn rmt_frame(&mut self, pin: u8, bits: &[bool]) {
@@ -953,6 +1011,8 @@ impl BoardModel for CustomBoard {
             Kind::Ft { irq: Some(pin), .. } => Some(vec![(*pin, true)]),
             Kind::Keypad { rows, cols, .. } => Some(rows.iter().chain(cols.iter()).map(|&g| (g, true)).collect()),
             Kind::Hc138Kbd { ins, .. } => Some(ins.iter().map(|&g| (g, true)).collect()),
+            Kind::IrRx { pin, .. } => Some(vec![(*pin, true)]),
+            Kind::Hx711 { dout, .. } => Some(vec![(*dout, false)]),          // a reading is ready
             Kind::Tca { irq: Some(pin), .. } => Some(vec![(*pin, true)]),
             Kind::Battery { chrg, stdby, .. } | Kind::Charger { chrg, stdby, .. } => Some(chrg.iter().chain(stdby.iter()).map(|&g| (g, true)).collect()),   // released
             Kind::Encoder { clk, dt, sw, pressed, .. } => Some([(*clk, true), (*dt, true)].into_iter().chain(sw.map(|s| (s, !*pressed))).collect()),
@@ -1062,6 +1122,8 @@ impl BoardModel for CustomBoard {
                 Kind::Sonar { dev, .. } => { let _ = write!(s, "{{\"distance\":{:.1},\"pings\":{}}}", dev.distance_cm, dev.pings); }
                 Kind::Serial { line, .. } => s.push_str(&line.state()),
                 Kind::Chip { chip, .. } => { let _ = write!(s, "{{{}}}", chip.lock().unwrap().state()); }
+                Kind::IrRx { sent, .. } => { let _ = write!(s, "{{\"sent\":{sent}}}"); }
+                Kind::Hx711 { grams, reads, .. } => { let _ = write!(s, "{{\"grams\":{grams:.1},\"reads\":{reads}}}"); }
                 Kind::Hc138Kbd { keys, pressed, .. } => {
                     let down: Vec<String> = keys.iter().zip(pressed).filter(|(_, &d)| d).map(|(k, _)| format!("\"{}\"", Self::json_str(k))).collect();
                     let _ = write!(s, "{{\"pressed\":[{}]}}", down.join(","));
