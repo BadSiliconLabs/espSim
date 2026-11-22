@@ -928,3 +928,37 @@ def test_espos_network_tools(ws, tmp_path):
         assert "lua:" not in text and "stack traceback" not in text, text[-400:]
     finally:
         srv.shutdown()
+
+
+def test_espos_sound(ws, tmp_path):
+    """The speaker: beep makes a tone of the asked frequency; play streams a WAV from the card at its own rate;
+    the music app plays and quits."""
+    import shutil, wave
+    import numpy as np
+    proj = tmp_path / "espos"
+    shutil.copytree(paths.ROOT / "examples" / "espos", proj, ignore=shutil.ignore_patterns("build", ".espsim", "sd"))
+    ws.open_project(str(proj))
+    ws.set_sim_config(hostfwd=[])
+    ws.start_sim()
+    assert ws.wait_serial("espOS ready", 90, since=0)["found"]
+    off = ws.sim_state()["serial_offset"]
+    ws.serial_send("beep 660 600"); ws.run_for(1.5)
+    r = ws.save_audio(str(tmp_path / "beep.wav"))
+    with wave.open(r["path"]) as w:
+        rate = w.getframerate()
+        x = np.frombuffer(w.readframes(w.getnframes()), dtype="<i2").astype(float)
+    assert rate == 16000
+    x = x[np.abs(x) > 0]
+    f = np.argmax(np.abs(np.fft.rfft(x * np.hanning(len(x))))) * rate / len(x)
+    assert abs(f - 660) < 8 and len(x) > 0.5 * rate, (f, len(x))
+    ws.serial_send("play /sd/music/morning-walk.wav")
+    assert ws.wait_serial(r"11025 Hz, 8 bit, mono, \d+\.\d s", 5, since=off)["found"]
+    ws.run_for(3.0)
+    a = ws.sim_state()["audio"]
+    assert a["rate"] == 11025 and a["peak"] > 3000, a
+    ws.type_text("{ESC}"); ws.run_for(1.0)
+    ws.serial_send("music"); ws.run_for(1.5)
+    ws.type_text("\n"); ws.run_for(2.0); ws.type_text(" "); ws.run_for(0.5)
+    ws.type_text("{ESC}"); ws.run_for(0.8); ws.type_text("{ESC}"); ws.run_for(1.0)
+    text = ws.serial_read(off)["text"]
+    assert "lua:" not in text and "stack traceback" not in text, text[-400:]
