@@ -639,3 +639,43 @@ def test_espos_lora_companion(ws, tmp_path):
     ws.serial_send('lua print("unread", mesh.unread())')
     assert ws.wait_serial(r"unread\t0", 5, since=off)["found"], "the app showed the messages"
     assert not ws.wait_serial("unknown command", 0.5, since=0)["found"]
+
+
+def test_espos_gps(ws, tmp_path):
+    """The GPS module on UART2: found at boot, the clock from the satellites, position, GPX tracks, waypoints,
+    gps.* in Lua and the app."""
+    import shutil
+    proj = tmp_path / "espos"
+    shutil.copytree(paths.ROOT / "examples" / "espos", proj, ignore=shutil.ignore_patterns("build", ".espsim", "sd"))
+    ws.open_project(str(proj))
+    ws.set_sensor("gps", {"lat": 46.0, "lon": 8.95})
+    ws.start_sim()
+    assert ws.wait_serial("gps: module found", 90, since=0)["found"]
+    assert ws.wait_serial("gps: clock set from the satellites", 10, since=0)["found"]
+    assert ws.wait_serial("espOS ready", 60, since=0)["found"]
+    off = ws.sim_state()["serial_offset"]
+    ws.serial_send("gps info")
+    assert ws.wait_serial(r"position\s+46\.00000 N\s+8\.95000 E", 5, since=off)["found"]
+    ws.serial_send("gps mark home")
+    assert ws.wait_serial("waypoint home at 46.00000, 8.95000", 5, since=off)["found"]
+    ws.serial_send("gps track start walk")
+    assert ws.wait_serial("recording /sd/tracks/walk.gpx", 5, since=off)["found"]
+    ws.set_sensor("gps", {"lat": 46.001, "speed": 5})
+    ws.run_for(12)
+    ws.serial_send("gps track stop")
+    assert ws.wait_serial(r"saved /sd/tracks/walk.gpx, [2-9] points", 5, since=off)["found"]
+    ws.serial_send("gps goto home")
+    assert ws.wait_serial(r"home: 11[01] m at 180 deg", 5, since=off)["found"]
+    ws.serial_send('lua print("lua", gps.status().fix, gps.status().sats, #gps.satellites())')
+    assert ws.wait_serial(r"lua\ttrue\t9\t9", 5, since=off)["found"]
+    ws.set_sensor("gps", {"fix": 0})
+    ws.run_for(4)
+    ws.serial_send("gps info")
+    assert ws.wait_serial("no fix yet", 5, since=off)["found"]
+    ws.serial_send("gps"); ws.run_for(1.5)                     # the app, then quit
+    ws.type_text("{ESC}"); ws.run_for(0.8)
+    assert not ws.wait_serial("unknown command|error", 0.5, since=off)["found"]
+    ws.stop_sim()
+    gpx = ws.sd_read("/tracks/walk.gpx")
+    assert gpx.startswith("<?xml") and gpx.count("<trkpt") >= 2 and gpx.rstrip().endswith("</gpx>")
+    assert 'lat="46.0010000" lon="8.9500000"' in gpx
