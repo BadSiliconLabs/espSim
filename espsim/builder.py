@@ -79,7 +79,11 @@ class IdfBuilder:
         """The environment export.sh sets up, captured once."""
         if self._env is None:
             import os
-            base = {**os.environ, "IDF_PATH": str(self.idf_path), "IDF_TOOLS_PATH": str(self.tools_path)}
+            # a temporary folder of our own: export.sh's activation writes to $TMPDIR/esp_idf_activate_$USER,
+            # which another user (root, a CI runner) may already own in a shared /tmp
+            tmp = self.tools_path / "tmp"
+            tmp.mkdir(parents=True, exist_ok=True)
+            base = {**os.environ, "IDF_PATH": str(self.idf_path), "IDF_TOOLS_PATH": str(self.tools_path), "TMPDIR": str(tmp)}
             r = subprocess.run(["bash", "-c", f'. "{self.idf_path}/export.sh" >/dev/null 2>&1 && env -0'],
                                capture_output=True, env=base, timeout=300)
             if r.returncode != 0:

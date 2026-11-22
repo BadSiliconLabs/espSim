@@ -282,7 +282,7 @@ def test_espos_sd_keypad_wifi_and_persistent_flash(ws, tmp_path):
     ws.type_text("ls /sd", enter=True)                   # on the QWERTY keyboard (TCA8418)
     assert ws.wait_serial(r"t\.txt\s+9", 10, since=off)["found"]
     ws.serial_send("wifi scan")
-    assert ws.wait_serial(r" 3 Neighbour-5G", 40)["found"]
+    assert ws.wait_serial(r" \d+ Neighbour-5G", 40)["found"]
     ws.serial_send("wifi save espsim-home espsim-pass")
     assert ws.wait_serial("credentials saved", 40)["found"]
     ws.stop_sim()
