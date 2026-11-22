@@ -165,7 +165,7 @@ class Project:
 
     def new_part_id(self, type_: str) -> str:
         base = {"potentiometer": "pot", "ws2812": "pixels", "rgb_led": "rgb", "ssd1306": "oled", "sh1106": "oled",
-                "ili9341": "tft", "st7789": "tft", "st7735": "tft", "lcd1602": "lcd", "lcd2004": "lcd", "button": "btn",
+                "ili9341": "tft", "st7789": "tft", "gc9a01": "round", "st7735": "tft", "lcd1602": "lcd", "lcd2004": "lcd", "button": "btn",
                 "logic_probe": "probe", "xpt2046": "touch", "ft6206": "touch", "bme280": "bme", "bmp280": "bmp",
                 "mpu6050": "imu", "ds18b20": "temp", "hcsr04": "sonar", "max7219": "matrix", "tm1637": "segs",
                 "rotary_encoder": "knob", "a4988": "stepper", "uln2003": "stepper", "sd_card": "sd", "keypad": "keypad",

@@ -1650,3 +1650,26 @@ void loop() {{ bool ready = false; scd.getDataReadyStatus(ready);
     ws.start_sim()
     assert ws.wait_serial("start 0", 40, since=0)["found"], ws.serial_read(0)["text"][-300:]
     assert ws.wait_serial(r"co2=1234 t=23\.5 h=51\.0 e=0", 10, since=0)["found"], ws.serial_read(0)["text"][-300:]
+
+
+def test_gc9a01_round_display(ws, tmp_path):
+    """A GC9A01 round display with Adafruit's library: a red disc in the middle shows red."""
+    import numpy as np
+    ws.new_project(str(tmp_path / "round"), template="blink")
+    ws.add_part("gc9a01", id="round", pins={"sclk": 12, "mosi": 11, "cs": 10, "dc": 14, "rst": 21})
+    ws.write_file("sketch/sketch.ino", """#include <SPI.h>
+#include <Adafruit_GC9A01A.h>
+Adafruit_GC9A01A tft(10, 14, 21);
+void setup() { Serial.begin(115200); SPI.begin(12, 13, 11, 10); tft.begin(); tft.fillScreen(GC9A01A_BLACK);
+  tft.fillCircle(120, 120, 60, GC9A01A_RED); tft.fillRect(0, 0, 40, 40, GC9A01A_BLUE); Serial.println("round ready"); }
+void loop() { delay(100); }
+""")
+    ws.start_sim()
+    assert ws.wait_serial("round ready", 40, since=0)["found"]
+    ws.run_for(0.5)
+    img = np.asarray(ws.display_image("round").convert("RGB")).astype(int)
+    assert img.shape[:2] == (240, 240), img.shape
+    c, k = img[120, 120], img[20, 20]
+    assert c[0] > 200 and c[1] < 60 and c[2] < 60, c
+    corners = {(y, x): tuple(img[y, x]) for y in (20, 220) for x in (20, 220)}
+    assert k[2] > 200 and k[0] < 60, corners

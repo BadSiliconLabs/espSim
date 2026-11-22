@@ -284,12 +284,13 @@ impl CustomBoard {
                 let chain = Ws2812Chain::new(count);
                 Kind::Ws2812 { pin: need("din")?, chain, w, h }
             }
-            "ili9341" | "st7789" | "st7735" | "ili9488" => {
+            "ili9341" | "st7789" | "st7735" | "ili9488" | "gc9a01" => {
                 let s = spi();
                 if s.dc.is_none() { return Err("missing pin 'dc'".into()); }
                 let (panel, dw, dh, mirror, bgr, inv) = match ty {
                     "ili9341" => (DcsPanel::new(240, 320), 240, 320, (true, false), true, false),
                     "ili9488" => (DcsPanel::new(320, 480), 320, 480, (true, false), true, false),
+                    "gc9a01" => (DcsPanel::new(240, 240), 240, 240, (false, true), true, true),
                     "st7735" => (DcsPanel::st7735(), 128, 160, (false, false), false, false),
                     _ => (DcsPanel::st7789(), 240, 320, (false, false), false, true),
                 };

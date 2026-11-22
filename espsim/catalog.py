@@ -105,6 +105,11 @@ _add(PartSpec("st7789", "ST7789 TFT (240x240, 135x240, 170x320...)", "Displays",
                PropSpec("x_offset", "int", 0), PropSpec("y_offset", "int", 0),
                PropSpec("bgr", "bool", False), PropSpec("ips", "bool", True)),
               size=(160, 160), display=True, arduino_libs=("Adafruit ST7735 and ST7789 Library", "Adafruit GFX Library")))
+_add(PartSpec("gc9a01", "GC9A01 round TFT 1.28\" 240x240", "Displays",
+              "A round 240x240 SPI display (Adafruit GC9A01A); the corners outside the circle are not on the glass.",
+              SPI_DISPLAY_PINS, (PropSpec("rotation", "choice", "auto", "", ("auto", "0", "90", "180", "270")),
+                                 PropSpec("bgr", "bool", True), PropSpec("ips", "bool", True)), size=(260, 260), display=True,
+              arduino_libs=("Adafruit GC9A01A", "Adafruit GFX Library")))
 _add(PartSpec("st7735", "ST7735 TFT 1.8\" 128x160", "Displays",
               "SPI colour TFT.", SPI_DISPLAY_PINS,
               (PropSpec("rotation", "choice", "auto", "", ("auto", "0", "90", "180", "270")),
