@@ -800,3 +800,32 @@ def test_espos_text_tools(ws, tmp_path):
     assert ws.wait_serial(r"/sd/apps/mines\.lua:\d+:", 10, since=off)["found"] or ws.wait_serial(r"/sd/apps/lib/game\.lua:\d+:", 1, since=off)["found"]
     ws.serial_send("grep -rc  ESC /sd/man/apps")
     assert ws.wait_serial(r"/sd/man/apps/snake\.txt: \d+", 10, since=off)["found"]
+
+
+def test_espos_ble_scan_and_wifi_nearby(ws, tmp_path):
+    """BLE scanning against the engine's virtual controller and nearby devices: names, signal, the Find My and Tile
+    trackers; nearby Wi-Fi networks in a scan; the mesh link keeps its node list through a blocking scan."""
+    import shutil
+    proj = tmp_path / "espos"
+    shutil.copytree(paths.ROOT / "examples" / "espos", proj, ignore=shutil.ignore_patterns("build", ".espsim", "sd"))
+    ws.open_project(str(proj))
+    ws.set_sim_config(hostfwd=[])
+    ws.start_sim()
+    assert ws.wait_serial("espOS ready", 90, since=0)["found"]
+    off = ws.sim_state()["serial_offset"]
+    ws.serial_send("ble scan 3")
+    assert ws.wait_serial(r"5 devices, 2 possible trackers", 15, since=off)["found"]
+    out = ws.serial_read(off)["text"]
+    assert "Thermo-Kitchen" in out and "Find My" in out and "Tile tracker" in out, out[-600:]
+    assert ws.wait_serial(r"mesh: companion ready, 4 nodes", 20, since=0)["found"], "the node list survives the scan"
+    ws.serial_send("ble trackers 2")
+    assert ws.wait_serial(r"Tile tracker", 10, since=off)["found"]
+    ws.serial_send('lua print("lua", #ble.scan(2), ble.scan(2)[1].rssi)')
+    assert ws.wait_serial(r"lua\t5\t-\d+", 15, since=off)["found"]
+    ws.serial_send("wifi scan")
+    assert ws.wait_serial(r"Library-Free\s+-77 dBm ch  1 open", 15, since=off)["found"]
+    ws.serial_send("ble"); ws.run_for(7)
+    ws.type_text("t"); ws.run_for(0.8); ws.type_text("\n"); ws.run_for(0.8)
+    ws.type_text("{ESC}"); ws.run_for(0.5); ws.type_text("{ESC}"); ws.run_for(1.0)
+    text = ws.serial_read(off)["text"]
+    assert "lua:" not in text and "stack traceback" not in text, text[-400:]

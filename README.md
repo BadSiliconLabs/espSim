@@ -140,6 +140,11 @@ SD card images can be seeded from a project folder (`seed` on the `sd_card` part
 (Properties of the card: *Files on the card...*) and over MCP (`sd_list`, `sd_read`, `sd_write`, `sd_delete`); writes
 during a run stop and restart the simulation, as the firmware caches the card's FAT.
 
+The project's `sim` settings (also `set_sim_config` over MCP) describe the radio world:
+- `wifi`: access points the firmware can join.
+- `wifi_nearby`: networks a scan sees but can't join, `{"ssid": "Office", "chan": 6, "rssi": -71, "secure": 1}`.
+- `ble` with `ble_nearby`: the engine's virtual Bluetooth LE controller, and the devices a scan hears, `{"name": "Thermo", "rssi": -60}` or `{"adv": "hex", "rssi": -64}`.
+
 The simulated board keeps its flash between runs like a real one (`.espsim/flash.bin`: NVS, LittleFS, saved Wi-Fi);
 each run writes the new bootloader, partition table and app over it. Simulation > Erase simulated flash (or
 `erase_sim_flash`) starts blank. On the virtual network, 10.0.2.2 is the host itself (as in QEMU), so firmware can

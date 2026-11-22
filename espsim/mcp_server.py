@@ -187,10 +187,15 @@ def set_board(board: str) -> str:
 
 @mcp.tool()
 def set_sim_config(wifi: list[dict] | None = None, hostfwd: list[str] | None = None, flash_mb: int | None = None,
-                   psram_mb: int | None = None) -> str:
+                   psram_mb: int | None = None, wifi_nearby: list[dict] | None = None, ble: bool | None = None,
+                   ble_nearby: list[dict] | None = None) -> str:
     """Simulation settings. wifi: access points the firmware can join, e.g. [{"ssid": "espsim", "psk": "espsim-pass"}]
-    (DHCP, DNS, NTP and NAT to the real network). hostfwd: ["8080:80"] exposes the firmware's port 80 on localhost:8080."""
-    return _j(B.call("set_sim_config", wifi=wifi, hostfwd=hostfwd, flash_mb=flash_mb, psram_mb=psram_mb))
+    (DHCP, DNS, NTP and NAT to the real network). hostfwd: ["8080:80"] exposes the firmware's port 80 on localhost:8080.
+    wifi_nearby: networks a scan sees but can't join, [{"ssid": "Home", "chan": 6, "rssi": -70, "secure": 1}].
+    ble: the virtual Bluetooth LE controller (S3, C3, C6); ble_nearby: devices a BLE scan hears,
+    [{"name": "Thermo", "rssi": -60}] or [{"adv": "hex advertising data", "rssi": -50}]."""
+    return _j(B.call("set_sim_config", wifi=wifi, hostfwd=hostfwd, flash_mb=flash_mb, psram_mb=psram_mb,
+                     wifi_nearby=wifi_nearby, ble=ble, ble_nearby=ble_nearby))
 
 
 @mcp.tool()

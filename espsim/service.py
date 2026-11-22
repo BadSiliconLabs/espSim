@@ -319,12 +319,14 @@ class Workspace:
 
     def set_sim_config(self, wifi: list | None = None, hostfwd: list | None = None, console: str | None = None,
                        flash_mb: int | None = None, psram_mb: int | None = None, extra_args: list | None = None,
+                       ble: bool | None = None, ble_nearby: list | None = None, wifi_nearby: list | None = None,
                        origin: str = "user") -> dict:
         with self.lock:
             p = self._need_project()
             s = p.data["sim"]
             for k, v in (("wifi", wifi), ("hostfwd", hostfwd), ("console", console), ("flash_mb", flash_mb),
-                         ("psram_mb", psram_mb), ("extra_args", extra_args)):
+                         ("psram_mb", psram_mb), ("extra_args", extra_args), ("ble", ble), ("ble_nearby", ble_nearby),
+                         ("wifi_nearby", wifi_nearby)):
                 if v is not None:
                     s[k] = v
             self.save_project(origin, "circuit")
@@ -438,7 +440,8 @@ class Workspace:
         flash_mb = s.get("flash_mb") or p.board.flash_mb
         flash_image = self._compose_flash(fw, flash_mb)
         opt = SimOptions(chip=p.board.chip, flash_mb=flash_mb, flash_image=flash_image, psram_mb=s.get("psram_mb") if s.get("psram_mb") is not None else p.board.psram_mb,
-                         console=s.get("console", "both"), wifi=s.get("wifi", []), hostfwd=s.get("hostfwd", []), extra_args=s.get("extra_args", []))
+                         console=s.get("console", "both"), wifi=s.get("wifi", []), hostfwd=s.get("hostfwd", []), extra_args=s.get("extra_args", []),
+                         ble=bool(s.get("ble")), ble_nearby=s.get("ble_nearby", []), wifi_nearby=s.get("wifi_nearby", []))
         names = {g: ", ".join(v) for g, v in p.pin_map().items()}
         sess = SimSession(fw, circuit, opt, names)
         old = self.session

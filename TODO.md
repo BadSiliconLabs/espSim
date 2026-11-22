@@ -95,9 +95,12 @@ example. Roughly by usefulness:
 
 ## Radios in the simulation
 
-- [ ] **Wi-Fi access points to see:** several simulated APs with names, channels, signal and security for scanners.
-      Monitor mode and raw frames for packet tools.
-- [ ] **BLE:** scanning, advertising and GATT, with simulated BLE devices (sensors, beacons, a phone).
+- [x] **Wi-Fi access points to see:** `wifi_nearby` in the project's sim settings (and `set_sim_config`), passed
+      to the engine's `--wifi-nearby`.
+- [ ] Wi-Fi monitor mode and raw frames for packet tools (the engine would need promiscuous mode).
+- [x] **BLE scanning:** `ble` and `ble_nearby` in the sim settings turn on the engine's virtual controller with
+      devices to hear.
+- [ ] BLE advertising and GATT servers to connect to (the engine has one virtual central on the C3 only).
 - [ ] **ESP-NOW between two simulated boards.**
 - [ ] **Several boards in one project,** wired to each other (UART, I2C, SPI) and on the same Wi-Fi, LoRa or ESP-NOW
       network. This is what the Meshtastic companion and two-player games need.

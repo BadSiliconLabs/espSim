@@ -65,6 +65,9 @@ class SimOptions:
     console: str = "both"
     wifi: list = field(default_factory=list)          # [{"ssid": .., "psk": ..}]
     hostfwd: list = field(default_factory=list)       # ["8080:80"]
+    ble: bool = False                                  # the engine's virtual BLE controller (needs the app ELF)
+    ble_nearby: list = field(default_factory=list)    # [{"name": "Thermo", "rssi": -60}, {"adv": "hex", ...}]
+    wifi_nearby: list = field(default_factory=list)   # [{"ssid": "Home", "chan": 1, "rssi": -60, "secure": 1}]
     realtime: bool = True
     max_seconds: float | None = None
     extra_args: list = field(default_factory=list)
@@ -137,6 +140,12 @@ class SimSession:
             if w.get("psk"):
                 spec += f",psk={w['psk']}"
             cmd += ["--wifi", spec]
+        for n in o.wifi_nearby:
+            cmd += ["--wifi-nearby", ",".join(f"{k}={v}" for k, v in n.items())]
+        if o.ble and self.fw.elf:
+            cmd += ["--ble"]
+            for n in o.ble_nearby:
+                cmd += ["--ble-nearby", ",".join(f"{k}={v}" for k, v in n.items())]
         for fwd in o.hostfwd:
             host, _, guest = str(fwd).partition(":")
             cmd += ["--hostfwd", f"tcp:127.0.0.1:{host}-:{guest or host}"]
