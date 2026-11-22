@@ -460,3 +460,104 @@ def test_espos_nano_selection_colours_buffers(ws, tmp_path):
     assert "lua:" not in text, text[-2000:]
     ws.stop_sim()
     assert sdimage.read(ws.project.sd_image(None), "/b.txt") == b"world hello \n"
+
+
+def test_espos_webdav(ws, tmp_path):
+    """serve on: /dav is a WebDAV drive (list, upload, download, folders, move, copy, delete), UTF-8 names and text."""
+    import shutil, socket, threading, time, urllib.request
+    import xml.etree.ElementTree as ET
+    proj = tmp_path / "espos"
+    shutil.copytree(paths.ROOT / "examples" / "espos", proj, ignore=shutil.ignore_patterns("build", ".espsim", "sd"))
+    ws.open_project(str(proj))
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]
+    ws.set_sim_config(hostfwd=[f"{port}:80"])
+    ws.start_sim()
+    assert ws.wait_serial("espOS ready", 90, since=0)["found"]
+    ws.serial_send("wifi connect espsim-home espsim-pass"); ws.run_for(6)
+    ws.serial_send("serve on"); ws.run_for(2)
+    base = f"http://127.0.0.1:{port}/dav"
+
+    def call(method, path, data=None, headers=None):
+        res = {}
+        def go():
+            req = urllib.request.Request(base + path, data=data, method=method, headers=headers or {})
+            try:
+                with urllib.request.urlopen(req, timeout=20) as r:
+                    res["r"] = (r.status, r.read(), dict(r.headers))
+            except urllib.error.HTTPError as e:
+                res["r"] = (e.code, e.read(), dict(e.headers))
+        th = threading.Thread(target=go); th.start()
+        t0 = time.time()
+        while th.is_alive() and time.time() - t0 < 30:
+            ws.run_for(0.2)
+        return res["r"]
+
+    def names(body):
+        ns = {"D": "DAV:"}
+        return [r.find("D:href", ns).text for r in ET.fromstring(body).findall("D:response", ns)]
+
+    st, _, h = call("OPTIONS", "/")
+    assert st == 200 and "2" in h.get("DAV", "")
+    st, body, _ = call("PROPFIND", "/", headers={"Depth": "1"})
+    assert st == 207 and names(body) == ["/dav/", "/dav/sd/", "/dav/flash/"]
+    st, body, _ = call("PROPFIND", "/sd/apps/", headers={"Depth": "1"})
+    assert st == 207 and "/dav/sd/apps/calc.lua" in names(body) and b"<D:getcontentlength>" in body
+    text = "caffè, perché più: €5 — ΩЖ\n".encode()
+    assert call("MKCOL", "/sd/pc")[0] == 201
+    assert call("MKCOL", "/sd/pc")[0] == 405
+    assert call("PUT", "/sd/pc/n%C3%B6te.txt", data=text, headers={"Content-Type": "text/plain"})[0] == 201
+    assert call("PUT", "/sd/pc/n%C3%B6te.txt", data=text, headers={"Content-Type": "text/plain"})[0] == 204
+    assert call("PUT", "/sd/nowhere/x.txt", data=b"x")[0] == 409
+    assert call("GET", "/sd/pc/n%C3%B6te.txt")[:2] == (200, text)
+    assert call("COPY", "/sd/pc/n%C3%B6te.txt", headers={"Destination": base + "/flash/copy.txt"})[0] == 201
+    assert call("GET", "/flash/copy.txt")[:2] == (200, text)
+    assert call("MOVE", "/flash/copy.txt", headers={"Destination": base + "/sd/pc/moved.txt", "Overwrite": "F"})[0] == 201
+    assert call("GET", "/flash/copy.txt")[0] == 404
+    st, body, h = call("LOCK", "/sd/pc/moved.txt", data=b"<?xml version='1.0'?><D:lockinfo xmlns:D='DAV:'/>")
+    assert st == 200 and "Lock-Token" in h
+    assert call("UNLOCK", "/sd/pc/moved.txt", headers={"Lock-Token": h["Lock-Token"]})[0] == 204
+    # the device shows the UTF-8 text
+    off = ws.sim_state()["serial_offset"]
+    ws.serial_send("cat /sd/pc/moved.txt"); ws.run_for(1.5)
+    assert "caffè, perché più: €5 — ΩЖ" in ws.serial_read(since=off)["text"]
+    assert call("DELETE", "/sd/pc")[0] == 204
+    assert call("PROPFIND", "/sd/pc", headers={"Depth": "0"})[0] == 404
+
+
+def test_espos_utf8_typing_and_editing(ws, tmp_path):
+    """FN+SPACE then a key picks an accented letter; the shell and nano edit UTF-8 by characters."""
+    import shutil
+    from espsim import sdimage
+    proj = tmp_path / "espos"
+    shutil.copytree(paths.ROOT / "examples" / "espos", proj, ignore=shutil.ignore_patterns("build", ".espsim", "sd"))
+    ws.open_project(str(proj))
+    ws.set_sim_config(hostfwd=[])
+    ws.start_sim()
+    assert ws.wait_serial("espOS ready", 90, since=0)["found"]
+
+    def variant(key, steps=0):
+        ws.type_text("{FN}"); ws.run_for(0.2); ws.type_text(" "); ws.run_for(0.2)   # FN+SPACE
+        ws.type_text(key); ws.run_for(0.2)
+        for _ in range(steps):
+            ws.type_text(" "); ws.run_for(0.15)
+        ws.type_text("{ENTER}"); ws.run_for(0.3)
+    off = ws.sim_state()["serial_offset"]
+    ws.type_text("echo perch"); variant("e", 1)               # è, then SPACE: é
+    ws.type_text(" caff"); variant("e")                       # è
+    ws.type_text("x{BKSP}"); ws.run_for(0.3)                  # BKSP removes x, not half of the è
+    ws.type_text("{SHIFT}{LEFT}"); ws.run_for(0.2)            # HOME, then step over "echo perché" (11 characters)
+    for _ in range(11):
+        ws.type_text("{RIGHT}"); ws.run_for(0.1)
+    ws.type_text("!\n"); ws.run_for(1.5)
+    assert "perché! caffè" in ws.serial_read(since=off)["text"]
+    ws.type_text("nano /sd/u.txt\n"); ws.run_for(2.5)
+    ws.type_text("citt"); variant("a")                        # à
+    ws.type_text("{LEFT}{LEFT}"); ws.run_for(0.3)             # before the second t
+    ws.type_text("{BKSP}"); ws.run_for(0.3)                   # cit|tà -> ci|tà
+    ws.type_text("{SHIFT}{RIGHT}"); ws.run_for(0.2)           # END
+    ws.type_text("{BKSP}"); ws.run_for(0.2); variant("u")     # ù in place of à
+    ws.type_text("{ESC}s"); ws.run_for(1); ws.type_text("{ESC}x"); ws.run_for(1.5)
+    assert "lua:" not in ws.serial_read(since=0)["text"]
+    ws.stop_sim()
+    assert sdimage.read(ws.project.sd_image(None), "/u.txt") == "citù\n".encode()
