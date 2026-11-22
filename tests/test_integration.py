@@ -822,13 +822,16 @@ def test_espos_games(ws, tmp_path):
     plays = {"snake": ["{RIGHT}", "{DOWN}"], "mines": [" ", "{RIGHT}", "f"], "2048": ["{LEFT}", "{UP}", "u"],
              "breakout": [" ", "{LEFT}"], "boxes": ["{RIGHT}", "u"], "sudoku easy": ["{RIGHT}", "5", "h"],
              "solitaire": ["d", "d", "{UP}", "{RIGHT}", " ", "{DOWN}", " ", "f", "u"],
-             "rocks": ["{LEFT}", "{UP}", " ", " ", "{RIGHT}"]}
+             "rocks": ["{LEFT}", "{UP}", " ", " ", "{RIGHT}"],
+             "chess": [" ", "{UP}", "{UP}", " "]}
     for app, keys in plays.items():
         off = ws.sim_state()["serial_offset"]
         ws.serial_send("run " + app)
         ws.run_for(6.0 if app.startswith("sudoku") else 1.5)      # sudoku makes its puzzle first
         for k in keys:
             ws.type_text(k); ws.run_for(0.3)
+        if app == "chess":
+            assert ws.wait_serial(r"chess: \S+", 10, since=off)["found"], "the engine answers"
         lit = int((np.asarray(ws.display_image("tft").convert("L")) > 60).sum())
         assert lit > (500 if app == "rocks" else 1200), f"{app} draws"      # rocks is outlines
         ws.type_text("{ESC}"); ws.run_for(1.0)
