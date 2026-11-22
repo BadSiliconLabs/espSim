@@ -190,6 +190,68 @@ def test_i2s_speaker_audio(ws, tmp_path):
     assert abs(f - 440) < 5, f
 
 
+CHIPS_SKETCH = r"""
+#include <Wire.h>
+#include <BH1750.h>
+#include <Adafruit_SHT31.h>
+#include <Adafruit_AHTX0.h>
+#include <RTClib.h>
+#include <Adafruit_INA219.h>
+#include <Adafruit_ADS1X15.h>
+#include <Adafruit_MCP4725.h>
+#include <Adafruit_PCF8574.h>
+BH1750 light; Adafruit_SHT31 sht; Adafruit_AHTX0 aht; RTC_DS3231 rtc; Adafruit_INA219 ina; Adafruit_ADS1115 ads;
+Adafruit_MCP4725 dac; Adafruit_PCF8574 pcf;
+void setup() {
+  Serial.begin(115200);
+  Wire.begin(SDA_PIN, SCL_PIN);
+  Serial.printf("begin %d %d %d %d %d %d %d %d\n", light.begin(), sht.begin(0x44), aht.begin(), rtc.begin(), ina.begin(), ads.begin(),
+                dac.begin(0x60), pcf.begin(0x20, &Wire));
+  rtc.adjust(DateTime(2026, 12, 24, 18, 30, 0));
+  dac.setVoltage(2048, false);
+  pcf.pinMode(0, OUTPUT); pcf.digitalWrite(0, LOW); pcf.pinMode(5, INPUT);
+  uint8_t w[] = {0x00, 0x10, 'h', 'i', '!'};                       // AT24C32: write 3 bytes at 0x0010
+  Wire.beginTransmission(0x50); Wire.write(w, 5); Wire.endTransmission(); delay(10);
+  Wire.beginTransmission(0x50); Wire.write(0x00); Wire.write(0x10); Wire.endTransmission();
+  Wire.requestFrom(0x50, 3); char e[4] = {0}; for (int i = 0; i < 3; i++) e[i] = Wire.read();
+  Serial.printf("eeprom %s\n", e);
+  Serial.println("chips ready");
+}
+void loop() {
+  sensors_event_t hum, temp; aht.getEvent(&hum, &temp);
+  DateTime now = rtc.now();
+  Serial.printf("lux=%.1f sht=%.2f/%.1f aht=%.2f/%.1f rtc=%02d:%02d ina=%.2fV/%.1fmA ads=%.3f pcf5=%d\n", light.readLightLevel(),
+                sht.readTemperature(), sht.readHumidity(), temp.temperature, hum.relative_humidity, now.hour(), now.minute(),
+                ina.getBusVoltage_V(), ina.getCurrent_mA(), ads.computeVolts(ads.readADC_SingleEnded(2)), pcf.digitalRead(5));
+  delay(500);
+}
+"""
+
+
+def test_i2c_chips_with_real_libraries(ws, tmp_path):
+    """BH1750, SHT31, AHT20, DS3231, INA219, ADS1115, MCP4725, PCF8574 and an AT24C32 through their usual libraries."""
+    ws.new_project(str(tmp_path / "chips"), template="blink")
+    sda, scl = ws.project.board.i2c_default
+    for ty in ("bh1750", "sht31", "aht20", "ds3231", "ina219", "ads1115", "at24c32", "mcp4725", "pcf8574"):
+        ws.add_part(ty, id=ty, pins={"sda": sda, "scl": scl})
+    ws.write_file("sketch/sketch.ino", CHIPS_SKETCH.replace("SDA_PIN", str(sda)).replace("SCL_PIN", str(scl)))
+    ws.set_sensor("bh1750", {"lux": 523})
+    ws.set_sensor("sht31", {"temperature": 21.5, "humidity": 55})
+    ws.set_sensor("aht20", {"temperature": 19.25, "humidity": 62})
+    ws.set_sensor("ina219", {"volts": 4.98, "current_ma": 250})
+    ws.set_sensor("ads1115", {"a2": 1.234})
+    ws.set_sensor("pcf8574", {"p5": 0})
+    ws.start_sim()
+    assert ws.wait_serial(r"begin 1 1 1 1 1 1 1 1", 40, since=0)["found"], ws.serial_read(0)["text"][-500:]
+    assert ws.wait_serial("eeprom hi!", 5, since=0)["found"]
+    line = ws.wait_serial(r"lux=.*\n", 10)["match"]
+    assert re.search(r"lux=52[23]\.\d sht=21\.[45]\d/55\.0 aht=19\.2\d/62\.0", line), line
+    assert "rtc=18:30" in line and "ina=4.98V/250.0mA" in line and "ads=1.234" in line and "pcf5=0" in line, line
+    st = ws.sim_state()["parts"]
+    assert st["mcp4725"]["value"] == 2048 and abs(st["mcp4725"]["volts"] - 1.65) < 0.01
+    assert st["pcf8574"]["outputs"] & 1 == 0 and st["at24c32"]["used"] == 3
+
+
 def test_motion_parts_with_real_libraries(ws):
     """MAX7219 (MD_MAX72XX), TM1637, rotary encoder on the PCNT (ESP32Encoder), AccelStepper on A4988 and
     ULN2003. AccelStepper as a global object also covers float code in C++ global constructors."""

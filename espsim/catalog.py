@@ -288,6 +288,41 @@ _add(PartSpec("hcsr04", "HC-SR04 ultrasonic distance", "Sensors", "TRIG pulse in
               (PinSpec("trig", "out"), PinSpec("echo", "in")), (), size=(100, 60),
               controls=(ControlSpec("distance", "Distance", 2, 450, 100.0, "cm", 1),)))
 
+# ---- more I2C chips ----------------------------------------------------------------------
+_add(PartSpec("bh1750", "BH1750 light sensor (I2C)", "Sensors", "Ambient light in lux on I2C 0x23 (BH1750 library).",
+              I2C_PINS, (PropSpec("addr", "int", 0x23),), size=(90, 50), arduino_libs=("BH1750",),
+              controls=(ControlSpec("lux", "Light", 0, 65000, 300.0, "lx", 1),)))
+_add(PartSpec("sht31", "SHT31 temperature/humidity (I2C)", "Sensors", "Sensirion SHT3x on I2C 0x44, with CRC (Adafruit SHT31).",
+              I2C_PINS, (PropSpec("addr", "int", 0x44),), size=(90, 60), arduino_libs=("Adafruit SHT31 Library",),
+              controls=(ControlSpec("temperature", "Temperature", -40, 125, 22.0, "C", 0.1), ControlSpec("humidity", "Humidity", 0, 100, 45.0, "%RH", 0.5))))
+_add(PartSpec("aht20", "AHT20 temperature/humidity (I2C)", "Sensors", "ASAIR AHT20 on I2C 0x38 (Adafruit AHTX0).",
+              I2C_PINS, (PropSpec("addr", "int", 0x38),), size=(90, 60), arduino_libs=("Adafruit AHTX0",),
+              controls=(ControlSpec("temperature", "Temperature", -40, 85, 22.0, "C", 0.1), ControlSpec("humidity", "Humidity", 0, 100, 45.0, "%RH", 0.5))))
+_add(PartSpec("ds3231", "DS3231 real-time clock (I2C)", "Sensors",
+              "Battery-backed RTC on I2C 0x68 (RTClib). It runs on emulated time from the PC's clock (or `utc`); "
+              "the firmware can set it. Its temperature is a control.",
+              I2C_PINS, (PropSpec("addr", "int", 0x68), PropSpec("utc", "int", 0, "start time as Unix seconds; 0 = the PC's clock")),
+              size=(90, 60), arduino_libs=("RTClib",),
+              controls=(ControlSpec("temperature", "Temperature", -40, 85, 24.0, "C", 0.25),)))
+_add(PartSpec("ina219", "INA219 current/power monitor (I2C)", "Power",
+              "High-side current, bus voltage and power on I2C 0x40 with a 0.1 ohm shunt (Adafruit INA219).",
+              I2C_PINS, (PropSpec("addr", "int", 0x40), PropSpec("shunt_ohm", "float", 0.1, "shunt resistor")), size=(90, 60),
+              arduino_libs=("Adafruit INA219",),
+              controls=(ControlSpec("volts", "Bus voltage", 0, 26, 5.0, "V", 0.01), ControlSpec("current_ma", "Current", -3200, 3200, 120.0, "mA", 1))))
+_add(PartSpec("ads1115", "ADS1115 16-bit ADC (I2C)", "Sensors",
+              "Four analog inputs (single-ended or differential), programmable gain, on I2C 0x48 (Adafruit ADS1X15).",
+              I2C_PINS, (PropSpec("addr", "int", 0x48),), size=(100, 70), arduino_libs=("Adafruit ADS1X15",),
+              controls=tuple(ControlSpec(f"a{i}", f"A{i}", 0, 5.0, 0.0, "V", 0.001) for i in range(4))))
+_add(PartSpec("at24c32", "AT24C32 EEPROM 4 KB (I2C)", "Storage", "4 KB EEPROM on I2C 0x50: 2-byte addresses, 32-byte pages (Wire, RTClib boards).",
+              I2C_PINS, (PropSpec("addr", "int", 0x50), PropSpec("size", "int", 4096, "bytes")), size=(90, 50)))
+_add(PartSpec("mcp4725", "MCP4725 12-bit DAC (I2C)", "Basic I/O", "A 12-bit analog output on I2C 0x60 (Adafruit MCP4725); its voltage shows on the part.",
+              I2C_PINS, (PropSpec("addr", "int", 0x60), PropSpec("vref", "float", 3.3, "supply = full scale, V")), size=(90, 50),
+              arduino_libs=("Adafruit MCP4725",)))
+_add(PartSpec("pcf8574", "PCF8574 8-bit I/O expander (I2C)", "Basic I/O",
+              "Eight quasi-bidirectional pins on I2C 0x20 (Adafruit PCF8574): outputs show on the part, p0..p7 are inputs.",
+              I2C_PINS, (PropSpec("addr", "int", 0x20),), size=(110, 60), arduino_libs=("Adafruit PCF8574",),
+              controls=tuple(ControlSpec(f"p{i}", f"P{i} input", 0, 1, 1, "", 1) for i in range(8))))
+
 # ---- serial modules ----------------------------------------------------------------------
 _add(PartSpec("gps", "GPS module (NEO-6M, NMEA)", "Sensors",
               "u-blox NEO-6M style GPS on a UART: NMEA sentences (RMC, VTG, GGA, GSA, GSV) once a second at 9600 baud. "

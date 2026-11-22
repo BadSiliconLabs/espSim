@@ -14,6 +14,7 @@ pub mod imu_motion;
 pub mod sdcard;
 pub mod sensors;
 pub mod serial;
+pub mod i2c_chips;
 pub mod meshtastic;
 pub mod spi_bitbang;
 pub mod ssd1306;

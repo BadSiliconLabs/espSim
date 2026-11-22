@@ -131,6 +131,8 @@ enum Kind {
     Gauge { cell: String, addr: u8, pins: Option<(u8, u8)> },
     /// a device on a UART (GPS, radio companion...): `rx`/`tx` are the device's own pins
     Serial { line: SerialLine, detect: Option<u8> },
+    /// an I2C chip from devices::i2c_chips (sensors, RTC, ADC, DAC, EEPROM, expander)
+    Chip { chip: crate::devices::i2c_chips::Shared, addr: u8, pins: Option<(u8, u8)> },
 }
 
 struct Part { id: String, kind: Kind }
@@ -187,7 +189,8 @@ impl CustomBoard {
         for p in root.get("parts").and_then(Json::as_arr).unwrap_or(&[]) {
             let id = p.str_or("id", "?").to_string();
             let ty = p.str_or("type", "");
-            match Self::part(p, ty) {
+            let made = match Self::chip(p, ty, &b.clock, b.cpu) { Some(k) => Ok(Some(k)), None => Self::part(p, ty) };
+            match made {
                 Ok(Some(kind)) => b.parts.push(Part { id, kind }),
                 Ok(None) => {}                                   // host-only part (pot, ldr, ...)
                 Err(e) => b.errors.push(format!("{id} ({ty}): {e}")),
@@ -197,6 +200,29 @@ impl CustomBoard {
         if let Some(m) = root.get("probe_mask").and_then(Json::as_str) { b.probe_mask = u64::from_str_radix(m, 16).unwrap_or(u64::MAX); }
         for e in &b.errors { eprintln!("[custom] {e}"); }
         Ok(b)
+    }
+
+    /// the I2C chips of devices::i2c_chips (they need the board's clock)
+    fn chip(p: &Json, ty: &str, clock: &Arc<AtomicU64>, cpu: f64) -> Option<Kind> {
+        use crate::devices::i2c_chips::*;
+        let fv = |k: &str, d: f64| p.get(k).and_then(Json::as_f64).unwrap_or(d);
+        let (chip, addr): (Box<dyn Chip>, i64) = match ty {
+            "bh1750" => (Box::new(Bh1750::new(fv("lux", 300.0))), 0x23),
+            "sht31" => (Box::new(Sht31::new(fv("temperature", 22.0), fv("humidity", 45.0))), 0x44),
+            "aht20" => (Box::new(Aht20::new(fv("temperature", 22.0), fv("humidity", 45.0))), 0x38),
+            "ds3231" => (Box::new(Ds3231::new(Clock { cycles: clock.clone(), hz: cpu * 1e6 }, p.get("utc").and_then(Json::as_f64).filter(|v| *v > 0.0), fv("temperature", 24.0))), 0x68),
+            "ina219" => (Box::new(Ina219::new(fv("volts", 5.0), fv("current_ma", 120.0), fv("shunt_ohm", 0.1))), 0x40),
+            "ads1115" => (Box::new(Ads1115::new([fv("a0", 0.0), fv("a1", 0.0), fv("a2", 0.0), fv("a3", 0.0)])), 0x48),
+            "at24c32" => (Box::new(At24::new(p.i64_or("size", 4096) as usize)), 0x50),
+            "mcp4725" => (Box::new(Mcp4725::new(fv("vref", 3.3))), 0x60),
+            "pcf8574" => {
+                let mut x = Pcf8574::new();
+                for i in 0..8 { if fv(&format!("p{i}"), 1.0) < 0.5 { x.inputs &= !(1 << i); } }
+                (Box::new(x), 0x20)
+            }
+            _ => return None,
+        };
+        Some(Kind::Chip { chip: Arc::new(Mutex::new(chip)), addr: p.i64_or("addr", addr) as u8, pins: pin_of(p, "sda").zip(pin_of(p, "scl")) })
     }
 
     fn part(p: &Json, ty: &str) -> Result<Option<Kind>, String> {
@@ -694,6 +720,7 @@ impl BoardModel for CustomBoard {
                 Kind::Dht { dev, .. } => { if let Some(v) = f("temperature") { dev.temperature = v; } if let Some(v) = f("humidity") { dev.humidity = v; } }
                 Kind::Sonar { dev, .. } => { if let Some(v) = f("distance") { dev.distance_cm = v.max(0.0); } }
                 Kind::Serial { line, .. } => line.dev.input(msg),
+                Kind::Chip { chip, .. } => chip.lock().unwrap().input(msg),
                 Kind::OneWire { dev, .. } => { if let Some(v) = f("temperature") { dev.temperature = v; } }
                 Kind::Keypad { keys, pressed, ncols, ctrl, .. } => {
                     let down = !matches!(msg.get("down"), Some(Json::Bool(false)) | Some(Json::Int(0)));
@@ -969,6 +996,7 @@ impl BoardModel for CustomBoard {
                 Kind::Dht { dev, .. } => { let _ = write!(s, "{{\"temperature\":{:.2},\"humidity\":{:.2},\"reads\":{}}}", dev.temperature, dev.humidity, dev.reads); }
                 Kind::Sonar { dev, .. } => { let _ = write!(s, "{{\"distance\":{:.1},\"pings\":{}}}", dev.distance_cm, dev.pings); }
                 Kind::Serial { line, .. } => s.push_str(&line.state()),
+                Kind::Chip { chip, .. } => { let _ = write!(s, "{{{}}}", chip.lock().unwrap().state()); }
                 Kind::OneWire { dev, .. } => { let _ = write!(s, "{{\"temperature\":{:.3},\"conversions\":{}}}", dev.temperature, dev.conversions); }
                 Kind::Xpt { dev, .. } => { let _ = write!(s, "{{\"down\":{},\"raw_x\":{},\"raw_y\":{},\"conversions\":{}}}", dev.down, dev.x, dev.y, dev.conversions); }
                 Kind::Ft { points, .. } => {
@@ -1144,6 +1172,10 @@ impl CustomBoard {
                         d.start(false); d.write(0xa8); d.write(0x11);       // FocalTech
                         v.push((bus, *addr, p.id.clone(), Box::new(PinnedFt { inner: d, pins: *pins })));
                     }
+                }
+                Kind::Chip { chip, addr, pins } => {
+                    let buses: &[u8] = if pins.is_some() { &[0, 1] } else { &[0] };
+                    for &bus in buses { v.push((bus, *addr, p.id.clone(), Box::new(crate::devices::i2c_chips::ChipI2c { chip: chip.clone(), pins: *pins }))); }
                 }
                 Kind::Lcd { state, addr, pins } => {
                     let buses: &[u8] = if pins.is_some() { &[0, 1] } else { &[0] };

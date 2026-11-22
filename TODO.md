@@ -94,6 +94,9 @@ example. Roughly by usefulness:
 - **Passives and simple parts:** resistor, capacitor and diode values that the circuit check uses; a voltage divider
   part; a buzzer with tones (exists) heard on the PC.
 
+Done so far from this list: `gps`, `meshtastic`, `max98357a`, and the I2C chips `bh1750`, `sht31`, `aht20`,
+`ds3231`, `ina219`, `ads1115`, `at24c32`, `mcp4725` and `pcf8574` (each tested with its usual Arduino library).
+
 ## Radios in the simulation
 
 - [x] **Wi-Fi access points to see:** `wifi_nearby` in the project's sim settings (and `set_sim_config`), passed
