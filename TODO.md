@@ -38,10 +38,10 @@ example. Roughly by usefulness:
   - A passive speaker on a DAC pin.
   - A DFPlayer Mini on UART.
 - **Radio and position:**
-  - GPS module: NEO-6M or M8N, NMEA on UART, along a route you draw.
+  - [x] GPS module: NEO-6M style, NMEA on a UART, along a route (`gps`).
   - LoRa: SX1276/SX1262 on SPI, with two simulated boards able to talk.
-  - A Meshtastic companion that speaks the serial API: a part for espOS's companion port (see espOS
-    `docs/companion.md`), with made-up nodes and messages.
+  - [x] A Meshtastic companion that speaks the serial API: a part for espOS's companion port (see espOS
+    `docs/companion.md`), with made-up nodes and messages (`meshtastic`; `radio_say` over MCP).
   - A Heltec WiFi LoRa 32 V3 board preset (ESP32-S3, SX1262, SSD1306), so the real Meshtastic `heltec-v3` firmware
     can run as a second board.
   - nRF24L01.

@@ -306,6 +306,20 @@ _add(PartSpec("gps", "GPS module (NEO-6M, NMEA)", "Sensors",
                         ControlSpec("sats", "Satellites", 0, 12, 9, "", 1),
                         ControlSpec("fix", "Fix", 0, 1, 1, "", 1))))
 
+_add(PartSpec("meshtastic", "LoRa companion (Meshtastic, Heltec V3)", "Radio",
+              "A Heltec WiFi LoRa 32 V3 running Meshtastic with the Serial module in PROTO mode: the Meshtastic client API "
+              "(0x94 0xC3 frames with protobufs) at 115200 baud. It stands in for a small mesh: four made-up nodes send "
+              "messages, positions and telemetry, answer direct messages and acknowledge what is sent. DETECT is tied low "
+              "while it is plugged in. Live input: {\"say\": \"text\", \"from\": \"BASE\"} makes a node speak.",
+              (PinSpec("tx", "in", desc="companion TX: API frames out, to an ESP32 RX pin"),
+               PinSpec("rx", "out", desc="companion RX: API frames in, from an ESP32 TX pin"),
+               PinSpec("detect", "in", required=False, desc="tied to GND on the adapter: low while plugged in")),
+              (PropSpec("baud", "int", 115200, "serial speed"), PropSpec("channel", "str", "LongFast", "primary channel name"),
+               PropSpec("name", "str", "espOS companion", "the companion's long name"),
+               PropSpec("lat", "float", 45.4642, "where the mesh is"), PropSpec("lon", "float", 9.19, "where the mesh is")),
+              size=(130, 70),
+              controls=(ControlSpec("chatter", "Chatter every", 1, 600, 45.0, "s", 1),)))
+
 # ---- touch -------------------------------------------------------------------------------
 _add(PartSpec("xpt2046", "XPT2046 resistive touch (TFT modules)", "Touch",
               "Touch controller of the usual ILI9341 modules, on the TFT's SPI bus with its own CS. Clicks on the display "

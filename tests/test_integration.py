@@ -604,3 +604,38 @@ def test_espos_utf8_typing_and_editing(ws, tmp_path):
     assert "lua:" not in ws.serial_read(since=0)["text"]
     ws.stop_sim()
     assert sdimage.read(ws.project.sd_image(None), "/u.txt") == "citù\n".encode()
+
+
+def test_espos_lora_companion(ws, tmp_path):
+    """The Meshtastic companion on UART1: plugged in (DETECT), config handshake, node list, messages both ways
+    with acknowledgements, the mesh.* Lua API."""
+    import shutil
+    proj = tmp_path / "espos"
+    shutil.copytree(paths.ROOT / "examples" / "espos", proj, ignore=shutil.ignore_patterns("build", ".espsim", "sd"))
+    ws.open_project(str(proj))
+    ws.start_sim()
+    assert ws.wait_serial("espOS ready", 90, since=0)["found"]
+    assert ws.wait_serial(r"mesh: companion ready, 4 nodes", 20, since=0)["found"]
+    assert ws.sim_state()["parts"]["lora"]["connected"]
+    off = ws.sim_state()["serial_offset"]
+    ws.serial_send("mesh nodes")
+    assert ws.wait_serial(r"HTR1\s+Hilltop relay", 5, since=off)["found"]
+    ws.serial_send("mesh dm BASE ciao è")
+    assert ws.wait_serial("sent to Base camp", 5, since=off)["found"]
+    assert ws.wait_serial("mesh: Base camp: Got it: ciao è", 15, since=off)["found"]
+    ws.serial_send("mesh log 3")
+    assert ws.wait_serial(r"me > Base camp: ciao è \+", 5, since=off)["found"], "delivered (ACK)"
+    ws.radio_say("lora", "storm coming", "WX01")
+    assert ws.wait_serial("mesh: Weather station: storm coming", 10, since=off)["found"]
+    ws.serial_send('lua print("lua", mesh.status().ready, mesh.status().nodes, mesh.unread(), #mesh.nodes(), mesh.nodes()[1].short)')
+    assert ws.wait_serial(r"lua\ttrue\t4\t[1-9]\d*\t4\tWX01", 5, since=off)["found"], ws.serial_read(off)["text"][-600:]
+    st = ws.sim_state()["parts"]["lora"]
+    assert st["sent"] == 1 and st["last_text"] == "ciao è"
+    ws.serial_send("mesh")                                   # the app: chat (marks them read), then the node list
+    ws.run_for(1.5)
+    ws.type_text("n"); ws.run_for(1.0)
+    ws.type_text("{ESC}"); ws.run_for(0.5); ws.type_text("{ESC}"); ws.run_for(1.0)
+    off = ws.sim_state()["serial_offset"]
+    ws.serial_send('lua print("unread", mesh.unread())')
+    assert ws.wait_serial(r"unread\t0", 5, since=off)["found"], "the app showed the messages"
+    assert not ws.wait_serial("unknown command", 0.5, since=0)["found"]

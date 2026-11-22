@@ -795,6 +795,17 @@ class Workspace:
         self.log(origin, "set sensor", f"{part}: " + ", ".join(f"{k}={v:g}" for k, v in vals.items()))
         return {"part": part, "values": vals}
 
+    def radio_say(self, part: str, text: str, sender: str = "", origin: str = "user") -> dict:
+        """A made-up node of a LoRa companion part (meshtastic) sends `text` to the channel now."""
+        p = self._need_project()
+        if p.part(part)["type"] != "meshtastic":
+            raise WorkspaceError(f"{part} is not a LoRa companion (meshtastic)")
+        if not (self.session and self.session.running):
+            raise WorkspaceError("the simulation is not running")
+        self.session.send({"t": "part", "id": part, "say": text, "from": sender})
+        self.log(origin, "radio", f"{part}: {sender or 'a node'} says {text!r}")
+        return {"part": part, "sent": text}
+
     def serial_read(self, since: int = 0, limit: int = 20000) -> dict:
         if not self.session:
             raise WorkspaceError("no simulation has run")

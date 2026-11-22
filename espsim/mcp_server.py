@@ -377,6 +377,14 @@ def set_sensor(part: str, values: dict[str, float], persist: bool = False) -> st
     return _j(B.call("set_sensor", part=part, values=values, persist=persist))
 
 
+@mcp.tool()
+def radio_say(part: str, text: str, sender: str = "") -> str:
+    """Make a made-up node of a LoRa companion part (type meshtastic) send `text` to the channel now, e.g.
+    part="lora", text="hello", sender="BASE" (short or long name; empty = the first node). The firmware receives it
+    as a Meshtastic text message from that node."""
+    return _j(B.call("radio_say", part=part, text=text, sender=sender))
+
+
 # ---------------------------------------------------------------------- observation
 @mcp.tool()
 def read_serial(since: int = 0, limit: int = 8000) -> str:

@@ -563,6 +563,25 @@ class PartItem(QGraphicsObject):
             p.drawText(QRectF(r.x(), r.bottom() - 12, r.width(), 12), Qt.AlignCenter,
                        f"{ang:6.1f} deg  pos {st.get('position', 0) if st else 0}")
             return
+        if ty == "meshtastic":
+            # the Heltec board: blue PCB, the little OLED, the antenna lead; link state and traffic below
+            st = self.state or {}
+            p.setPen(QPen(QColor("#222"), 1)); p.setBrush(QColor("#1f3f7a"))
+            board = QRectF(r.x() + 2, r.y() + 2, r.width() - 30, 40)
+            p.drawRoundedRect(board, 3, 3)
+            p.setBrush(QColor("#0a0a0a")); p.drawRect(QRectF(board.x() + 8, board.y() + 8, 44, 24))
+            p.setPen(QColor("#7fd3ff")); p.setFont(QFont(MONO, 6))
+            p.drawText(QRectF(board.x() + 8, board.y() + 8, 44, 24), Qt.AlignCenter, "LoRa\n868")
+            p.setPen(QPen(QColor("#c9a227"), 2))
+            p.drawLine(QPointF(board.right(), board.y() + 10), QPointF(r.right() - 4, r.y() + 2))
+            p.setPen(QColor("#333")); p.setFont(QFont(MONO, 7))
+            if st:
+                link = "linked" if st.get("connected") else "waiting for the client"
+                p.drawText(QRectF(r.x() + 2, r.y() + 44, r.width() - 4, 12), Qt.AlignLeft, f"{link}  {len(st.get('nodes', []))} nodes")
+                p.drawText(QRectF(r.x() + 2, r.y() + 56, r.width() - 4, 12), Qt.AlignLeft, f"sent {st.get('sent', 0)}  heard {st.get('received', 0)}")
+            else:
+                p.drawText(QRectF(r.x() + 2, r.y() + 44, r.width() - 4, 24), Qt.AlignLeft, f"Meshtastic\n{self.part.get('channel', 'LongFast')}")
+            return
         if self.spec and self.spec.controls:
             lines = []
             for c in self.spec.controls:

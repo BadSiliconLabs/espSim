@@ -169,7 +169,7 @@ class Project:
                 "logic_probe": "probe", "xpt2046": "touch", "ft6206": "touch", "bme280": "bme", "bmp280": "bmp",
                 "mpu6050": "imu", "ds18b20": "temp", "hcsr04": "sonar", "max7219": "matrix", "tm1637": "segs",
                 "rotary_encoder": "knob", "a4988": "stepper", "uln2003": "stepper", "sd_card": "sd", "keypad": "keypad",
-                "tca8418": "kbdctl", "gps": "gps"}.get(type_, type_)
+                "tca8418": "kbdctl", "gps": "gps", "meshtastic": "lora"}.get(type_, type_)
         used = {p.get("id") for p in self.parts}
         n = 1
         while f"{base}{n}" in used:
