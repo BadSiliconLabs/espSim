@@ -134,7 +134,7 @@ it was, read from the display over MISO), screenshots to the SD card (`shot`, FN
 types accented letters), a file server for a PC browser that is also a WebDAV network drive (`/dav`: Windows, macOS, Linux, rclone) (`serve on`; espSim forwards http://localhost:8088/), files on the SD card (`/sd`) and in flash (`/flash`, LittleFS), Wi-Fi with NTP time, and
 **apps**: Lua 5.4 scripts in `/sd/apps` with an API for the screen, keyboard, files and network
 (`examples/espos/APPS.md`). It ships a launcher, file manager, text editor, graphing calculator, Wi-Fi manager, web
-browser, notes, clock, paint, tet (falling blocks), a Lua console, a hex viewer, a system monitor, a nano-style editor and a pager.
+browser, notes, clock, paint, games (tet, snake, breakout, mines, 2048, boxes, sudoku), LoRa mesh messages, GPS, a Lua console, a hex viewer, a system monitor, a nano-style editor and a pager.
 
 SD card images can be seeded from a project folder (`seed` on the `sd_card` part), browsed and changed in the app
 (Properties of the card: *Files on the card...*) and over MCP (`sd_list`, `sd_read`, `sd_write`, `sd_delete`); writes

@@ -688,3 +688,27 @@ def test_espos_gps(ws, tmp_path):
     gpx = ws.sd_read("/tracks/walk.gpx")
     assert gpx.startswith("<?xml") and gpx.count("<trkpt") >= 2 and gpx.rstrip().endswith("</gpx>")
     assert 'lat="46.0010000" lon="8.9500000"' in gpx
+
+
+def test_espos_games(ws, tmp_path):
+    """The games start, take keys, draw and quit without a Lua error: snake, mines, 2048, breakout, boxes, sudoku."""
+    import shutil
+    import numpy as np
+    proj = tmp_path / "espos"
+    shutil.copytree(paths.ROOT / "examples" / "espos", proj, ignore=shutil.ignore_patterns("build", ".espsim", "sd"))
+    ws.open_project(str(proj))
+    ws.start_sim()
+    assert ws.wait_serial("espOS ready", 90, since=0)["found"]
+    plays = {"snake": ["{RIGHT}", "{DOWN}"], "mines": [" ", "{RIGHT}", "f"], "2048": ["{LEFT}", "{UP}", "u"],
+             "breakout": [" ", "{LEFT}"], "boxes": ["{RIGHT}", "u"], "sudoku easy": ["{RIGHT}", "5", "h"]}
+    for app, keys in plays.items():
+        off = ws.sim_state()["serial_offset"]
+        ws.serial_send("run " + app)
+        ws.run_for(6.0 if app.startswith("sudoku") else 1.5)      # sudoku makes its puzzle first
+        for k in keys:
+            ws.type_text(k); ws.run_for(0.3)
+        lit = int((np.asarray(ws.display_image("tft").convert("L")) > 60).sum())
+        assert lit > 1200, f"{app} draws"
+        ws.type_text("{ESC}"); ws.run_for(1.0)
+        text = ws.serial_read(off)["text"]
+        assert "lua:" not in text and "stack traceback" not in text, f"{app}: {text[-400:]}"
