@@ -131,6 +131,9 @@ enum Kind {
     Gauge { cell: String, addr: u8, pins: Option<(u8, u8)> },
     /// a device on a UART (GPS, radio companion...): `rx`/`tx` are the device's own pins
     Serial { line: SerialLine, detect: Option<u8> },
+    /// the M5Stack Cardputer keyboard: a 74HC138 decodes three address pins into 8 row lines, 7 inputs read them
+    /// (pulled up, low for a pressed key on the selected line). Keys are named as on the keycaps, 4 rows of 14.
+    Hc138Kbd { addr: [u8; 3], ins: [u8; 7], keys: Vec<String>, pressed: Vec<bool>, applied: [Option<bool>; 7] },
     /// an I2C chip from devices::i2c_chips (sensors, RTC, ADC, DAC, EEPROM, expander)
     Chip { chip: crate::devices::i2c_chips::Shared, addr: u8, pins: Option<(u8, u8)> },
 }
@@ -161,6 +164,19 @@ pub struct CustomBoard {
     /// open-drain lines (1-Wire, DHT): the level the chip leaves on each, recorded for the analyzer as the
     /// line's level, low only while it drives low; libraries release these lines by turning the output off
     od_pins: u64, od_level: u64,
+}
+
+/// the Cardputer's keycaps, top row first (M5Cardputer's Keyboard.h order)
+const CARDPUTER_KEYS: &str = "` 1 2 3 4 5 6 7 8 9 0 - = BKSP \
+                              TAB q w e r t y u i o p [ ] \\ \
+                              FN SHIFT a s d f g h j k l ; ' ENTER \
+                              CTRL OPT ALT z x c v b n m , . / SPACE";
+/// key number (y * 14 + x) -> (decoder line 0..7, input 0..6), as the M5Cardputer library scans them
+fn cardputer_line(idx: usize) -> (u8, usize) {
+    let (y, x) = (idx / 14, idx % 14);
+    let j = x / 2;
+    let line = if x % 2 == 0 { 4 + (3 - y) } else { 3 - y };
+    (line as u8, j)
 }
 
 fn pin_of(p: &Json, k: &str) -> Option<u8> { p.get("pins").and_then(|m| m.get(k)).and_then(Json::as_i64).and_then(|v| u8::try_from(v).ok()) }
@@ -350,6 +366,13 @@ impl CustomBoard {
                 Kind::Tca { state: Arc::new(Mutex::new(Tca8418::new())), addr: p.i64_or("addr", 0x34) as u8,
                             pins: pin_of(p, "sda").zip(pin_of(p, "scl")), irq: pin_of(p, "int"), irq_low: false }
             }
+            "cardputer_keyboard" => {
+                let keys: Vec<String> = CARDPUTER_KEYS.split_whitespace().map(str::to_string).collect();
+                let n = keys.len();
+                Kind::Hc138Kbd { addr: [need("a0")?, need("a1")?, need("a2")?],
+                                 ins: [need("c0")?, need("c1")?, need("c2")?, need("c3")?, need("c4")?, need("c5")?, need("c6")?],
+                                 keys, pressed: vec![false; n], applied: [None; 7] }
+            }
             "max7219" => Kind::Max { chain: Max7219Chain::new(num("chain", 1).max(1)), din: need("din")?, clk: need("clk")?, cs: need("cs")?,
                                      last_clk: false, last_cs: true },
             "tm1637" => Kind::Tm { dev: Tm1637::new(), clk: need("clk")?, dio: need("dio")? },
@@ -430,6 +453,23 @@ impl CustomBoard {
 
     /// A pressed key connects its row and column: a side the MCU drives sets the other side's
     /// input; undriven lines read high (pull-ups). Changed levels go out as edges at `cycle`.
+    fn hc138_update(&mut self, cycle: u64, output: u64) {
+        let mut sched = Vec::new();
+        for p in &mut self.parts {
+            let Kind::Hc138Kbd { addr, ins, pressed, applied, .. } = &mut p.kind else { continue };
+            let line = addr.iter().enumerate().fold(0u8, |m, (i, &g)| m | ((((output >> g) & 1) as u8) << i));
+            let mut low = [false; 7];
+            for (idx, &down) in pressed.iter().enumerate() {
+                if down { let (l, j) = cardputer_line(idx); if l == line { low[j] = true; } }
+            }
+            for j in 0..7 {
+                let level = !low[j];
+                if applied[j] != Some(level) { applied[j] = Some(level); sched.push((ins[j], level)); }
+            }
+        }
+        for (g, v) in sched { self.schedule(g, &[(cycle, v)]); }
+    }
+
     fn keypad_update(&mut self, cycle: u64, enabled: u64, output: u64) {
         // All keypads together: modules often share their row (or column) wires, so the level of
         // a wire is the AND of every pressed contact on it. Pull-ups keep undriven wires high.
@@ -647,6 +687,7 @@ impl BoardModel for CustomBoard {
         self.now = self.now.max(cycle);
         self.clock.store(self.now, Ordering::Relaxed);
         self.keypad_update(cycle, enabled, output);
+        self.hc138_update(cycle, output);
         for p in &mut self.parts {
             if let Kind::Tm { dev, clk, dio } = &mut p.kind {
                 let line = |g: u8| !((enabled >> g) & 1 != 0 && (output >> g) & 1 == 0);
@@ -689,6 +730,7 @@ impl BoardModel for CustomBoard {
         let f = |k: &str| msg.get(k).and_then(Json::as_f64);
         let mut sched_enc: Vec<(u8, u64, bool)> = Vec::new();
         let mut keypad_changed = false;
+        let mut hc138_changed = false;
         let mut ctrl_events: Vec<(String, u8, u8, bool)> = Vec::new();
         if let (Some(x), Some(y)) = (f("x"), f("y")) {
             let down = matches!(msg.get("down"), Some(Json::Bool(true)) | Some(Json::Int(1)));
@@ -722,6 +764,12 @@ impl BoardModel for CustomBoard {
                 Kind::Sonar { dev, .. } => { if let Some(v) = f("distance") { dev.distance_cm = v.max(0.0); } }
                 Kind::Serial { line, .. } => line.dev.input(msg),
                 Kind::Chip { chip, .. } => chip.lock().unwrap().input(msg),
+                Kind::Hc138Kbd { keys, pressed, .. } => {
+                    let down = !matches!(msg.get("down"), Some(Json::Bool(false)) | Some(Json::Int(0)));
+                    if let Some(k) = msg.get("key").and_then(Json::as_str) {
+                        if let Some(i) = keys.iter().position(|x| x == k) { pressed[i] = down; hc138_changed = true; }
+                    }
+                }
                 Kind::OneWire { dev, .. } => { if let Some(v) = f("temperature") { dev.temperature = v; } }
                 Kind::Keypad { keys, pressed, ncols, ctrl, .. } => {
                     let down = !matches!(msg.get("down"), Some(Json::Bool(false)) | Some(Json::Int(0)));
@@ -765,6 +813,7 @@ impl BoardModel for CustomBoard {
         }
         self.tca_irq_sync();
         if keypad_changed { let (oe, out) = (self.oe, self.out); self.keypad_update(cycle, oe, out); }
+        if hc138_changed { let out = self.out; self.hc138_update(cycle, out); }
     }
 
     fn rmt_frame(&mut self, pin: u8, bits: &[bool]) {
@@ -889,6 +938,7 @@ impl BoardModel for CustomBoard {
             Kind::Xpt { irq: Some(pin), dev, .. } => Some(vec![(*pin, !dev.down)]),
             Kind::Ft { irq: Some(pin), .. } => Some(vec![(*pin, true)]),
             Kind::Keypad { rows, cols, .. } => Some(rows.iter().chain(cols.iter()).map(|&g| (g, true)).collect()),
+            Kind::Hc138Kbd { ins, .. } => Some(ins.iter().map(|&g| (g, true)).collect()),
             Kind::Tca { irq: Some(pin), .. } => Some(vec![(*pin, true)]),
             Kind::Battery { chrg, stdby, .. } | Kind::Charger { chrg, stdby, .. } => Some(chrg.iter().chain(stdby.iter()).map(|&g| (g, true)).collect()),   // released
             Kind::Encoder { clk, dt, sw, pressed, .. } => Some([(*clk, true), (*dt, true)].into_iter().chain(sw.map(|s| (s, !*pressed))).collect()),
@@ -998,6 +1048,10 @@ impl BoardModel for CustomBoard {
                 Kind::Sonar { dev, .. } => { let _ = write!(s, "{{\"distance\":{:.1},\"pings\":{}}}", dev.distance_cm, dev.pings); }
                 Kind::Serial { line, .. } => s.push_str(&line.state()),
                 Kind::Chip { chip, .. } => { let _ = write!(s, "{{{}}}", chip.lock().unwrap().state()); }
+                Kind::Hc138Kbd { keys, pressed, .. } => {
+                    let down: Vec<String> = keys.iter().zip(pressed).filter(|(_, &d)| d).map(|(k, _)| format!("\"{}\"", Self::json_str(k))).collect();
+                    let _ = write!(s, "{{\"pressed\":[{}]}}", down.join(","));
+                }
                 Kind::OneWire { dev, .. } => { let _ = write!(s, "{{\"temperature\":{:.3},\"conversions\":{}}}", dev.temperature, dev.conversions); }
                 Kind::Xpt { dev, .. } => { let _ = write!(s, "{{\"down\":{},\"raw_x\":{},\"raw_y\":{},\"conversions\":{}}}", dev.down, dev.x, dev.y, dev.conversions); }
                 Kind::Ft { points, .. } => {

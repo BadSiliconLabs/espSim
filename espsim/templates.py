@@ -10,6 +10,7 @@ TEMPLATES = {
     "webserver": "Wi-Fi web server that toggles an LED (open it in the Browser tab)",
     "heltec-v3": "Board preset: Heltec WiFi LoRa 32 V3 (ESP32-S3) - its 0.96\" OLED, PRG button and LED",
     "t-deck": "Board preset: LilyGO T-Deck (ESP32-S3) - 2.8\" ST7789 screen, I2C keyboard, trackball",
+    "cardputer": "Board preset: M5Stack Cardputer (StampS3) - 1.14\" ST7789 screen and its 56-key keyboard",
     "cyd": "Board preset: ESP32-2432S028 \"cheap yellow display\" (classic ESP32) - 2.8\" TFT, touch, RGB LED, light sensor",
     "idf-hello": "ESP-IDF: chip information and a counter (CMake project, main/main.c)",
     "idf-blink": "ESP-IDF: LED on GPIO5 and a button on GPIO0 with the GPIO driver",
@@ -310,6 +311,58 @@ void loop() {
 }
 """
 
+CARDPUTER = r"""// M5Stack Cardputer: StampS3, ST7789 135x240 on SPI (MOSI 35, SCK 36, CS 37, DC 34, RST 33, backlight 38),
+// the keyboard: GPIO 8, 9, 11 select one of 8 lines through a 74HC138, GPIO 13, 15, 3, 4, 5, 6, 7 read it
+// (low = pressed). The scan and the key layout are the ones M5Cardputer's Keyboard library uses.
+#include <SPI.h>
+#include <Adafruit_ST7789.h>
+Adafruit_ST7789 tft(&SPI, 37, 34, 33);
+const int OUT[3] = {8, 9, 11}, IN[7] = {13, 15, 3, 4, 5, 6, 7};
+const char *KEYS[4][14] = {
+  {"`", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "=", "BKSP"},
+  {"TAB", "q", "w", "e", "r", "t", "y", "u", "i", "o", "p", "[", "]", "\\"},
+  {"FN", "SHIFT", "a", "s", "d", "f", "g", "h", "j", "k", "l", ";", "'", "ENTER"},
+  {"CTRL", "OPT", "ALT", "z", "x", "c", "v", "b", "n", "m", ",", ".", "/", "SPACE"}};
+String line;
+bool was[4][14];
+void setup() {
+  Serial.begin(115200);
+  for (int p : OUT) pinMode(p, OUTPUT);
+  for (int p : IN) pinMode(p, INPUT_PULLUP);
+  pinMode(38, OUTPUT); digitalWrite(38, HIGH);
+  SPI.begin(36, 39, 35, 37);
+  tft.init(135, 240);
+  tft.setRotation(1);
+  tft.fillScreen(ST77XX_BLACK);
+  tft.setTextColor(ST77XX_ORANGE); tft.setTextSize(2);
+  tft.setCursor(6, 6); tft.print("Cardputer");
+  Serial.println("cardputer ready");
+}
+void loop() {
+  bool now[4][14] = {};
+  for (int i = 0; i < 8; i++) {
+    for (int b = 0; b < 3; b++) digitalWrite(OUT[b], (i >> b) & 1);
+    delayMicroseconds(5);
+    for (int j = 0; j < 7; j++) if (!digitalRead(IN[j])) {
+      int x = i > 3 ? 2 * j : 2 * j + 1, y = 3 - (i > 3 ? i - 4 : i);
+      now[y][x] = true;
+    }
+  }
+  for (int y = 0; y < 4; y++) for (int x = 0; x < 14; x++) {
+    if (now[y][x] && !was[y][x]) {
+      String k = KEYS[y][x];
+      if (k == "ENTER") { Serial.printf("line: %s\n", line.c_str()); line = ""; }
+      else if (k == "BKSP") { if (line.length()) line.remove(line.length() - 1); }
+      else if (k == "SPACE") line += ' ';
+      else if (k.length() == 1) line += k;
+      tft.fillRect(0, 40, 240, 20, ST77XX_BLACK); tft.setTextColor(ST77XX_WHITE); tft.setCursor(6, 40); tft.print(line);
+    }
+    was[y][x] = now[y][x];
+  }
+  delay(10);
+}
+"""
+
 CYD = r"""// ESP32-2432S028 "cheap yellow display": ILI9341 on HSPI (14/13/12, CS 15, DC 2, backlight 21),
 // XPT2046 touch on its own SPI (25/32/39, CS 33, IRQ 36), RGB LED on 4/16/17 (LOW = on), light sensor on 34.
 #include <SPI.h>
@@ -359,6 +412,8 @@ def apply_template(proj, name: str) -> None:
         proj.data["board"] = "esp32-devkitc"
     elif name == "t-deck":
         proj.data["board"] = "esp32s3-devkitc-1-n16r8"
+    elif name == "cardputer":
+        proj.data["board"] = "m5stamp-s3"
     b = proj.board
     sda, scl = b.i2c_default
     spi = b.spi_default
@@ -394,6 +449,14 @@ def apply_template(proj, name: str) -> None:
         for i, (n, g) in enumerate((("ball_up", 3), ("ball_down", 15), ("ball_left", 1), ("ball_right", 2), ("ball_click", 0))):
             proj.add_part("button", {"io": g}, n, x=740 + (i % 3) * 90, y=140 + (i // 3) * 80)
         code = TDECK
+    elif name == "cardputer":
+        proj.add_part("st7789", {"sclk": 36, "mosi": 35, "cs": 37, "dc": 34, "rst": 33, "bl": 38}, "tft", x=420, y=40)
+        for k, v in {"width": 135, "height": 240, "x_offset": 52, "y_offset": 40}.items():
+            proj.part("tft")[k] = v
+        pins = {"a0": 8, "a1": 9, "a2": 11}
+        pins.update({f"c{i}": g for i, g in enumerate((13, 15, 3, 4, 5, 6, 7))})
+        proj.add_part("cardputer_keyboard", pins, "keyboard", x=420, y=320)
+        code = CARDPUTER
     elif name == "cyd":
         proj.add_part("ili9341", {"sclk": 14, "mosi": 13, "miso": 12, "cs": 15, "dc": 2, "bl": 21}, "tft", x=420, y=40)
         proj.add_part("xpt2046", {"sclk": 25, "mosi": 32, "miso": 39, "cs": 33, "irq": 36}, "touch", x=740, y=40)

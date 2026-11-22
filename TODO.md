@@ -62,7 +62,7 @@ example. Roughly by usefulness:
   - Nokia 5110 (PCD8544).
 - **Input:**
   - Joystick (two pots and a button), capacitive touch pads (the ESP32's touch pins), membrane keypads already exist.
-  - M5 Cardputer keyboard matrix (74HC138).
+  - [x] M5 Cardputer keyboard matrix (74HC138).
   - Trackball (T-Deck style).
   - PS/2 keyboard.
   - USB HID keyboard on the S3's USB host.
@@ -115,8 +115,10 @@ Done so far from this list: `gps`, `meshtastic`, `max98357a`, and the I2C chips 
       yellow display (`cyd`: TFT, touch, RGB LED, light sensor).
 - [x] LilyGO T-Deck preset (`t-deck`: ST7789, its I2C keyboard as the `tdeck_keyboard` part, the trackball as
       buttons; `type_on_part` over MCP).
-- [ ] More presets: M5Stack Cardputer (needs its 74HC138 keyboard matrix as a part), T-Display S3 (an 8-bit
-      parallel display), XIAO ESP32-S3, ESP32-S3-Box.
+- [x] M5Stack Cardputer preset (`cardputer`): the StampS3 board, the 135x240 ST7789 and the 56-key keyboard as the
+      `cardputer_keyboard` part (74HC138 matrix, the M5Cardputer library's layout and scan).
+- [ ] More presets: Cardputer ADV (TCA8418 keyboard), T-Display S3 (an 8-bit parallel display), XIAO ESP32-S3,
+      ESP32-S3-Box.
 - [x] Typing on a `tdeck_keyboard` from the GUI, and making a mesh node speak (a text box in the properties).
 - [ ] The SX1262 LoRa radio as a part (for the Heltec preset running real Meshtastic).
 - [ ] **Board pictures:** the boards as they look, not just the DevKit.

@@ -328,6 +328,15 @@ _add(PartSpec("tdeck_keyboard", "T-Deck keyboard (I2C 0x55)", "Input",
               "with type_on_part over MCP.",
               I2C_PINS, (PropSpec("addr", "int", 0x55),), size=(110, 50)))
 
+CARDPUTER_KEYS = ("` 1 2 3 4 5 6 7 8 9 0 - = BKSP TAB q w e r t y u i o p [ ] \\ "
+                  "FN SHIFT a s d f g h j k l ; ' ENTER CTRL OPT ALT z x c v b n m , . / SPACE")
+_add(PartSpec("cardputer_keyboard", "M5Stack Cardputer keyboard (74HC138 matrix)", "Input",
+              "The Cardputer's 56 keys: three address pins drive a 74HC138 that selects one of 8 lines, seven inputs (pulled up) "
+              "read it, low for a pressed key. On the Cardputer: a0..a2 = GPIO 8, 9, 11; c0..c6 = 13, 15, 3, 4, 5, 6, 7 "
+              "(M5Cardputer's Keyboard library). press_key with the keycap's name (q, ENTER, FN, SPACE...).",
+              (PinSpec("a0", "out"), PinSpec("a1", "out"), PinSpec("a2", "out")) + tuple(PinSpec(f"c{i}", "in") for i in range(7)),
+              (), size=(200, 70)))
+
 # ---- serial modules ----------------------------------------------------------------------
 _add(PartSpec("gps", "GPS module (NEO-6M, NMEA)", "Sensors",
               "u-blox NEO-6M style GPS on a UART: NMEA sentences (RMC, VTG, GGA, GSA, GSV) once a second at 9600 baud. "
@@ -426,6 +435,12 @@ BOARDS["esp32s3-devkitc-1-n16r8"] = BoardSpec(
     reserved={0: "strapping pin (BOOT button)", 3: "strapping pin", 45: "strapping pin", 46: "strapping pin",
               19: "native USB D-", 20: "native USB D+", 43: "UART0 TX", 44: "UART0 RX", 48: "on-board RGB LED"},
     header=BOARDS["esp32s3-devkitc-1"].header, i2c_default=(8, 9), spi_default={"sclk": 12, "mosi": 11, "miso": 13, "cs": 10})
+BOARDS["m5stamp-s3"] = BoardSpec(
+    "m5stamp-s3", "M5Stack StampS3 (Cardputer; 8 MB flash, no PSRAM)", "s3", "esp32:esp32:esp32s3", 8, 0,
+    gpios=tuple(list(range(0, 22)) + list(range(33, 49))), adc=tuple(range(1, 21)),
+    reserved={0: "strapping pin (BOOT button)", 3: "strapping pin", 45: "strapping pin", 46: "strapping pin",
+              19: "native USB D-", 20: "native USB D+", 43: "UART0 TX", 44: "UART0 RX"},
+    header=BOARDS["esp32s3-devkitc-1"].header, i2c_default=(2, 1), spi_default={"sclk": 36, "mosi": 35, "miso": 39, "cs": 37})
 # groundwork for the other chips: the engine runs them, but they are less mature
 BOARDS["esp32-devkitc"] = BoardSpec(
     "esp32-devkitc", "ESP32-DevKitC (classic ESP32) [beta]", "esp32", "esp32:esp32:esp32", 4, 0,

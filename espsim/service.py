@@ -638,10 +638,13 @@ class Workspace:
         """Press a keypad key: down=True/False holds or releases it; otherwise a press of `ms` emulated ms."""
         p = self._need_project()
         q = p.part(part)
-        if q["type"] != "keypad":
+        if q["type"] not in ("keypad", "cardputer_keyboard"):
             raise WorkspaceError(f"{part} is not a keypad")
-        k = q.get("keys", "123A456B789C*0#D")
-        labels = [str(x) for x in k] if isinstance(k, list) else (str(k).split() if " " in str(k) else list(str(k)))
+        if q["type"] == "cardputer_keyboard":
+            labels = catalog.CARDPUTER_KEYS.split()
+        else:
+            k = q.get("keys", "123A456B789C*0#D")
+            labels = [str(x) for x in k] if isinstance(k, list) else (str(k).split() if " " in str(k) else list(str(k)))
         if key not in labels:
             raise WorkspaceError(f"{part} has no key '{key}' (keys: {' '.join(labels)})")
         s = self._sess()

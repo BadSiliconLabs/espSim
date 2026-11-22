@@ -1209,7 +1209,7 @@ def test_espos_lock_pin(ws, tmp_path):
     assert ws.wait_serial("lock off", 5, since=off)["found"]
 
 
-@pytest.mark.parametrize("preset", ["heltec-v3", "cyd", "t-deck"])
+@pytest.mark.parametrize("preset", ["heltec-v3", "cyd", "t-deck", "cardputer"])
 def test_board_presets(ws, tmp_path, preset):
     """The board presets build and run: Heltec V3 (OLED, PRG button) and the cheap yellow display (TFT, touch)."""
     ws.new_project(str(tmp_path / preset), template=preset)
@@ -1222,6 +1222,13 @@ def test_board_presets(ws, tmp_path, preset):
         assert ws.wait_serial("PRG 1", 5, since=0)["found"]
         ws.run_for(0.5)
         assert int((np.asarray(ws.display_image("oled"))[:, :, 0] > 128).sum()) > 200
+    elif preset == "cardputer":
+        assert ws.wait_serial("cardputer ready", 40, since=0)["found"]
+        for k in ("h", "i", "SPACE", "\\", "1", "ENTER"):
+            ws.press_key("keyboard", k, ms=60); ws.run_for(0.1)
+        assert ws.wait_serial(r"line: hi \\1", 5, since=0)["found"], ws.serial_read(0)["text"][-300:]
+        ws.run_for(0.3)
+        assert int((np.asarray(ws.display_image("tft"))[:, :, 0] > 128).sum()) > 300
     elif preset == "t-deck":
         assert ws.wait_serial("t-deck ready", 40, since=0)["found"]
         ws.type_on_part("keyboard", "hello deck\n")
