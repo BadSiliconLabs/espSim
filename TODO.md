@@ -126,7 +126,9 @@ Done so far from this list: `gps`, `meshtastic`, `max98357a`, and the I2C chips 
 ## The app, more
 
 - [ ] **Breadboard view:** next to the schematic-like view, with wires you can drag.
-- [ ] **Import a circuit:** read a Wokwi `diagram.json`, a Fritzing file or a KiCad netlist.
+- [x] **Import a Wokwi project:** `diagram.json` and its sketch (File > Import a Wokwi project, `import_wokwi`):
+      30 Wokwi part types, wires followed as nets (through resistors), unknown parts listed.
+- [ ] Import a Fritzing file or a KiCad netlist.
 - [ ] **Serial plotter:** graph numbers printed on the serial port.
 - [ ] **Speed control:** a time slider (0.1x to 10x) and stepping one frame or one millisecond.
 - [ ] **Saved states:** snapshot and restore the whole simulation, with a "rewind" of the last seconds.

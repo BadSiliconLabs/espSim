@@ -193,6 +193,7 @@ class MainWindow(QMainWindow):
         self.a_close = A("Close project", None, None, self.close_project)
         self.a_export = A("Share as zip...", "download", None, self.export_project, "The project in one zip file to share")
         self.a_import = A("Open a shared zip...", "folder-open", None, self.import_project)
+        self.a_wokwi = A("Import a Wokwi project...", "folder-open", None, self.import_wokwi)
         self.a_quit = A("Quit", None, "Ctrl+Q", self.close)
         self.a_build = A("Build", "hammer", "Ctrl+B", lambda: self.build(False), "Compile the firmware")
         self.a_clean = A("Clean build", None, None, lambda: self.build(True))
@@ -241,7 +242,7 @@ class MainWindow(QMainWindow):
         for a in (self.a_save, self.a_folder, self.a_close):
             f.addAction(a)
         f.addSeparator()
-        for a in (self.a_export, self.a_import):
+        for a in (self.a_export, self.a_import, self.a_wokwi):
             f.addAction(a)
         f.addSeparator()
         f.addAction(self.a_quit)
@@ -515,6 +516,19 @@ class MainWindow(QMainWindow):
             self.editors.close_all()
             if self._safe(lambda: self.ws.import_project(z, d)):
                 self.settings.setValue("last_project", d)
+
+    def import_wokwi(self) -> None:
+        f, _ = QFileDialog.getOpenFileName(self, "A Wokwi project's diagram.json", str(Path.home()), "diagram.json (*.json)")
+        if not f:
+            return
+        d = QFileDialog.getExistingDirectory(self, "The new espSim project's folder (empty)", str(Path.home()))
+        if d:
+            self.editors.close_all()
+            r = self._safe(lambda: self.ws.import_wokwi(f, d))
+            if r:
+                self.settings.setValue("last_project", d)
+                if r.get("notes"):
+                    QMessageBox.information(self, "Imported", "\n".join(r["notes"]))
 
     def open_project_dialog(self) -> None:
         d = QFileDialog.getExistingDirectory(self, "Open an espSim project folder", str(Path.home()))

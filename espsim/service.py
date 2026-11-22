@@ -147,6 +147,20 @@ class Workspace:
                 target.write_bytes(z.read(n))
         return self.open_project(str(dest_p), origin)
 
+    def import_wokwi(self, diagram: str, dest: str, board: str | None = None, origin: str = "user") -> dict:
+        """Make an espSim project in dest from a Wokwi diagram.json (and the sketch next to it), then open it."""
+        from .wokwi import import_diagram
+        dest_p = Path(dest).expanduser().resolve()
+        if dest_p.exists() and any(dest_p.iterdir()):
+            raise WorkspaceError(f"{dest_p} is not empty")
+        try:
+            proj, notes = import_diagram(Path(diagram), dest_p, board)
+        except (ValueError, KeyError, json.JSONDecodeError) as e:
+            raise WorkspaceError(f"can't import {diagram}: {e}")
+        r = self.open_project(str(proj.root), origin)
+        self.log(origin, "import wokwi", f"{diagram}: {len(proj.parts)} parts" + (f"; {'; '.join(notes)}" if notes else ""))
+        return {**r, "parts": len(proj.parts), "notes": notes}
+
     def close_project(self) -> None:
         with self.lock:
             self.stop_sim()

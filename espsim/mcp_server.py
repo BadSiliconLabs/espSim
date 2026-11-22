@@ -212,6 +212,13 @@ def import_project(zip_path: str, dest: str) -> str:
 
 
 @mcp.tool()
+def import_wokwi(diagram: str, dest: str, board: str = "") -> str:
+    """Make an espSim project in dest (a new folder) from a Wokwi project's diagram.json: its parts become espSim
+    parts wired to the same GPIOs, and the sketch next to it is copied. The result lists parts it skipped."""
+    return _j(B.call("import_wokwi", diagram=diagram, dest=dest, board=board or None))
+
+
+@mcp.tool()
 def validate_circuit() -> str:
     """Check the wiring: missing pins, pin conflicts, non-ADC analog pins, reserved/strapping pins, I2C address clashes."""
     return _j(B.call("validate"))

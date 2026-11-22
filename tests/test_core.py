@@ -333,3 +333,35 @@ def test_export_and_import_a_project(tmp_path):
             ws.import_project(r["path"], str(tmp_path / "copy"))           # not empty
     finally:
         ws.watcher.stop()
+
+
+def test_import_a_wokwi_project(tmp_path):
+    from espsim.service import Workspace
+    src = tmp_path / "wk"; src.mkdir()
+    (src / "diagram.json").write_text(json.dumps({
+        "version": 1, "parts": [
+            {"type": "board-esp32-devkit-c-v4", "id": "esp", "top": 0, "left": 0},
+            {"type": "wokwi-led", "id": "led1", "top": 10, "left": 100, "attrs": {"color": "green"}},
+            {"type": "wokwi-resistor", "id": "r1", "attrs": {"value": "220"}},
+            {"type": "wokwi-pushbutton", "id": "btn1", "attrs": {}},
+            {"type": "wokwi-ssd1306", "id": "oled1", "attrs": {}},
+            {"type": "wokwi-hc-sr04", "id": "ultra", "attrs": {}},
+            {"type": "wokwi-logic-analyzer", "id": "la", "attrs": {}}],
+        "connections": [["esp:TX", "$serialMonitor:RX", "", []], ["esp:D2", "r1:1", "green", []], ["r1:2", "led1:A", "green", []],
+                        ["led1:C", "esp:GND.1", "black", []], ["btn1:1.l", "esp:15", "blue", []], ["btn1:2.l", "esp:GND.2", "", []],
+                        ["oled1:SDA", "esp:21", "", []], ["oled1:SCL", "esp:22", "", []], ["ultra:TRIG", "esp:5", "", []],
+                        ["ultra:ECHO", "esp:18", "", []]]}))
+    (src / "sketch.ino").write_text("void setup() {}\nvoid loop() {}\n")
+    ws = Workspace(headless=True)
+    try:
+        r = ws.import_wokwi(str(src / "diagram.json"), str(tmp_path / "out"))
+        p = ws.project
+        assert p.board.id == "esp32-devkitc"
+        assert p.part("led1")["pins"] == {"a": 2} and p.part("led1")["color"] == "green"     # through the resistor
+        assert p.part("btn1")["pins"] == {"io": 15}
+        assert p.part("oled1")["pins"] == {"sda": 21, "scl": 22}
+        assert p.part("ultra")["pins"] == {"trig": 5, "echo": 18}
+        assert any("la (" in n for n in r["notes"]) and not any("r1" in n for n in r["notes"])
+        assert (p.sketch_main()).read_text().startswith("void setup")
+    finally:
+        ws.watcher.stop()

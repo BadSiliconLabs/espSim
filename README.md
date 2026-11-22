@@ -47,6 +47,9 @@ rebuilds and the simulation restarts.
 
 ## Projects
 
+File > Import a Wokwi project turns a Wokwi `diagram.json` (and the sketch next to it) into an espSim project with the
+same parts on the same GPIOs. File > Share as zip packs a project to send to someone.
+
 Templates for a new project include board presets with their parts already wired:
 - `heltec-v3`: Heltec WiFi LoRa 32 V3, with the OLED, PRG button and LED.
 - `cyd`: the ESP32-2432S028 "cheap yellow display", with the TFT, touch, RGB LED and light sensor.
