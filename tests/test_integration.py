@@ -602,6 +602,15 @@ def test_espos_utf8_typing_and_editing(ws, tmp_path):
     ws.type_text("{BKSP}"); ws.run_for(0.2); variant("u")     # ù in place of à
     ws.type_text("{ESC}s"); ws.run_for(1); ws.type_text("{ESC}x"); ws.run_for(1.5)
     assert "lua:" not in ws.serial_read(since=0)["text"]
+    ws.serial_send("write /sd/e.txt àèì abc"); ws.run_for(0.5)   # edit: the cursor counts characters
+    ws.serial_send("edit /sd/e.txt"); ws.run_for(2.0)
+    ws.type_text("{SHIFT}{RIGHT}"); ws.run_for(0.5)            # END: after 7 characters (10 bytes)
+    import numpy as np
+    img = np.asarray(ws.display_image("tft").convert("RGB")).astype(int)
+    band = img[24:28]                                          # line 1's cursor bar (yellow)
+    xs = np.where((band[:, :, 0] > 200) & (band[:, :, 1] > 200) & (band[:, :, 2] < 80))[1]
+    assert len(xs) and xs.min() == (4 + 7) * 6, xs[:8]
+    ws.type_text("{ESC}"); ws.run_for(0.5)
     ws.stop_sim()
     assert sdimage.read(ws.project.sd_image(None), "/u.txt") == "citù\n".encode()
 
