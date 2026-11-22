@@ -1350,6 +1350,10 @@ def test_espos_themes(ws, tmp_path):
     ws.type_text("{ESC}"); ws.run_for(1.0)
     ws.serial_send("config theme pink")
     assert ws.wait_serial("theme: dark, light, contrast or amber", 5, since=off)["found"]
+    grey = lambda: np.asarray(ws.display_image("tft").convert("RGB")).astype(int)[226, 319]
+    assert grey()[0] < 30, "normal text: no input bar at y 226"
+    ws.serial_send("config big_text 1"); ws.run_for(1.0)
+    assert 100 < grey()[0] < 160, "big text: a taller input bar"
 
 
 def test_espos_app_memory_limit(ws, tmp_path):
