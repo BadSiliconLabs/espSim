@@ -759,7 +759,9 @@ def test_espos_lora_companion(ws, tmp_path):
     ws.serial_send("mesh")                                   # the app: chat (marks them read), then the node list
     ws.run_for(1.5)
     ws.type_text("n"); ws.run_for(1.0)
-    ws.type_text("{ESC}"); ws.run_for(0.5); ws.type_text("{ESC}"); ws.run_for(1.0)
+    ws.type_text("/"); ws.run_for(0.4); ws.type_text("base\n"); ws.run_for(0.8)     # search the nodes
+    ws.type_text("s"); ws.run_for(0.6)                                             # another sort
+    ws.type_text("{ESC}"); ws.run_for(0.5); ws.type_text("{ESC}"); ws.run_for(0.5); ws.type_text("{ESC}"); ws.run_for(1.0)
     off = ws.sim_state()["serial_offset"]
     ws.serial_send('lua print("unread", mesh.unread())')
     assert ws.wait_serial(r"unread\t0", 5, since=off)["found"], "the app showed the messages"
@@ -791,6 +793,8 @@ def test_espos_gps(ws, tmp_path):
     assert ws.wait_serial(r"saved /sd/tracks/walk.gpx, [2-9] points", 5, since=off)["found"]
     ws.serial_send("gps goto home")
     assert ws.wait_serial(r"home: 11[01] m at 180 deg", 5, since=off)["found"]
+    ws.serial_send("gps tz")
+    assert ws.wait_serial(r"tz \+1 from the longitude", 5, since=off)["found"]
     ws.serial_send('lua print("lua", gps.status().fix, gps.status().sats, #gps.satellites())')
     assert ws.wait_serial(r"lua\ttrue\t9\t9", 5, since=off)["found"]
     ws.set_sensor("gps", {"fix": 0})
@@ -937,14 +941,15 @@ def test_espos_ble_scan_and_wifi_nearby(ws, tmp_path):
     assert ws.wait_serial("espOS ready", 90, since=0)["found"]
     off = ws.sim_state()["serial_offset"]
     ws.serial_send("ble scan 3")
-    assert ws.wait_serial(r"5 devices, 2 possible trackers", 15, since=off)["found"]
+    assert ws.wait_serial(r"6 devices, 2 possible trackers", 15, since=off)["found"]
+    assert ws.wait_serial(r"1 serial module with a factory name", 3, since=off)["found"]
     out = ws.serial_read(off)["text"]
     assert "Thermo-Kitchen" in out and "Find My" in out and "Tile tracker" in out, out[-600:]
     assert ws.wait_serial(r"mesh: companion ready, 4 nodes", 20, since=0)["found"], "the node list survives the scan"
     ws.serial_send("ble trackers 2")
     assert ws.wait_serial(r"Tile tracker", 10, since=off)["found"]
     ws.serial_send('lua print("lua", #ble.scan(2), ble.scan(2)[1].rssi)')
-    assert ws.wait_serial(r"lua\t5\t-\d+", 15, since=off)["found"]
+    assert ws.wait_serial(r"lua\t6\t-\d+", 15, since=off)["found"]
     ws.serial_send("wifi scan")
     assert ws.wait_serial(r"Library-Free\s+-77 dBm ch  1 open", 15, since=off)["found"]
     ws.serial_send("ble"); ws.run_for(7)
@@ -1379,9 +1384,10 @@ def test_espos_map(ws, tmp_path):
     ws.start_sim()
     assert ws.wait_serial("espOS ready", 90, since=0)["found"]
     assert ws.wait_serial("mesh: companion ready", 30, since=0)["found"]
-    assert ws.wait_serial("gps: module found", 30, since=0)["found"]
+    assert ws.wait_serial("gps: clock set from the satellites", 30, since=0)["found"]          # a fix
     off = ws.sim_state()["serial_offset"]
     ws.serial_send("map"); ws.run_for(2.5)
+    ws.display_image("tft").save(tmp_path / "map.png")
     img = np.asarray(ws.display_image("tft").convert("RGB")).astype(int)
     reds = ((img[:, :, 0] > 200) & (img[:, :, 1] < 120) & (img[:, :, 2] < 120)).sum()
     greens = ((img[:, :, 1] > 200) & (img[:, :, 0] < 100)).sum()
