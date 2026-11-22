@@ -821,7 +821,8 @@ def test_espos_games(ws, tmp_path):
     assert ws.wait_serial("espOS ready", 90, since=0)["found"]
     plays = {"snake": ["{RIGHT}", "{DOWN}"], "mines": [" ", "{RIGHT}", "f"], "2048": ["{LEFT}", "{UP}", "u"],
              "breakout": [" ", "{LEFT}"], "boxes": ["{RIGHT}", "u"], "sudoku easy": ["{RIGHT}", "5", "h"],
-             "solitaire": ["d", "d", "{UP}", "{RIGHT}", " ", "{DOWN}", " ", "f", "u"]}
+             "solitaire": ["d", "d", "{UP}", "{RIGHT}", " ", "{DOWN}", " ", "f", "u"],
+             "rocks": ["{LEFT}", "{UP}", " ", " ", "{RIGHT}"]}
     for app, keys in plays.items():
         off = ws.sim_state()["serial_offset"]
         ws.serial_send("run " + app)
@@ -829,7 +830,7 @@ def test_espos_games(ws, tmp_path):
         for k in keys:
             ws.type_text(k); ws.run_for(0.3)
         lit = int((np.asarray(ws.display_image("tft").convert("L")) > 60).sum())
-        assert lit > 1200, f"{app} draws"
+        assert lit > (500 if app == "rocks" else 1200), f"{app} draws"      # rocks is outlines
         ws.type_text("{ESC}"); ws.run_for(1.0)
         text = ws.serial_read(off)["text"]
         assert "lua:" not in text and "stack traceback" not in text, f"{app}: {text[-400:]}"
