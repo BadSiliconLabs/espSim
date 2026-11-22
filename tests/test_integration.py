@@ -251,8 +251,9 @@ def test_espos_scroll_wheel_and_power_button(ws, tmp_path):
     ws.start_sim()
     assert ws.wait_serial("espOS ready", 90, since=0)["found"]
     bl = lambda: ws.sim_state()["parts"]["tft"]["backlight"]
-    ws.type_text("{ESC}"); ws.run_for(1.5)                  # launcher, first app: battery, calc, clock, edit, files
-    for _ in range(4):
+    ws.type_text("{ESC}"); ws.run_for(1.5)                  # the launcher: the apps in name order
+    apps = sorted(f.stem for f in (proj / "sd_seed" / "apps").glob("*.lua") if f.stem != "home")
+    for _ in range(apps.index("files")):
         ws.turn_encoder("wheel", 1); ws.run_for(0.15)
     off = ws.sim_state()["serial_offset"]
     ws.press("wheel", 150); ws.run_for(1.5)
@@ -774,3 +775,28 @@ def test_espos_organiser_apps(ws, tmp_path):
     cal = ws.sd_read("/calendar.txt")
     assert re.match(r"\d{4}-\d\d-\d\d 09:30 dentist\n$", cal), cal
     assert ws.sd_read("/contacts.csv") == 'name,phone,email,mesh,note\nAnna Rossi,+39 333 1234567,,BASE,"climbing, Sundays"\n'
+
+
+def test_espos_text_tools(ws, tmp_path):
+    """diff, find and grep -r in the shell."""
+    import shutil
+    proj = tmp_path / "espos"
+    shutil.copytree(paths.ROOT / "examples" / "espos", proj, ignore=shutil.ignore_patterns("build", ".espsim", "sd"))
+    ws.open_project(str(proj))
+    ws.start_sim()
+    assert ws.wait_serial("espOS ready", 90, since=0)["found"]
+    off = ws.sim_state()["serial_offset"]
+    for line in ("write /sd/a.txt one", "append /sd/a.txt two", "append /sd/a.txt three",
+                 "write /sd/b.txt one", "append /sd/b.txt 2", "append /sd/b.txt three", "append /sd/b.txt four"):
+        ws.serial_send(line); ws.run_for(0.3)
+    ws.serial_send("diff /sd/a.txt /sd/b.txt")
+    r = ws.wait_serial(r"1 line removed, 2 added", 5, since=off)
+    assert r["found"]
+    out = ws.serial_read(off)["text"]
+    assert "- two" in out and "+ 2" in out and "+ four" in out, out[-300:]
+    ws.serial_send("find /sd *.png")
+    assert ws.wait_serial(r"/sd/pictures/wheel\.png", 5, since=off)["found"]
+    ws.serial_send("grep -rn best( /sd/apps")
+    assert ws.wait_serial(r"/sd/apps/mines\.lua:\d+:", 10, since=off)["found"] or ws.wait_serial(r"/sd/apps/lib/game\.lua:\d+:", 1, since=off)["found"]
+    ws.serial_send("grep -rc  ESC /sd/man/apps")
+    assert ws.wait_serial(r"/sd/man/apps/snake\.txt: \d+", 10, since=off)["found"]
