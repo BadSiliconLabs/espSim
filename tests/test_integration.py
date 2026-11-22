@@ -1329,3 +1329,25 @@ def test_espos_themes(ws, tmp_path):
     ws.type_text("{ESC}"); ws.run_for(1.0)
     ws.serial_send("config theme pink")
     assert ws.wait_serial("theme: dark, light, contrast or amber", 5, since=off)["found"]
+
+
+def test_espos_app_memory_limit(ws, tmp_path):
+    """An app that eats memory stops at its budget (config app_mem) with a clear message; espOS goes on."""
+    import shutil
+    from espsim import sdimage
+    proj = tmp_path / "espos"
+    shutil.copytree(paths.ROOT / "examples" / "espos", proj, ignore=shutil.ignore_patterns("build", ".espsim", "sd"))
+    ws.open_project(str(proj))
+    ws.set_sim_config(hostfwd=[])
+    sdimage.write(ws.project.sd_image(None), "/apps/hog.lua",
+                  b"-- hog: eats memory\nlocal t = {}\nfor i = 1, 1e7 do t[i] = string.rep('x', 200) .. i end\n")
+    ws.start_sim()
+    assert ws.wait_serial("espOS ready", 90, since=0)["found"]
+    off = ws.sim_state()["serial_offset"]
+    ws.serial_send("config app_mem 1"); ws.run_for(0.3)
+    ws.serial_send("hog")
+    assert ws.wait_serial(r"not enough memory", 120, since=off)["found"]
+    assert ws.wait_serial(r"the app used all of its 1 MB", 5, since=off)["found"]
+    assert ws.wait_serial(r"the app used up to 10\d\d KB", 5, since=off)["found"]
+    ws.serial_send('lua print("still", 1 + 1)')
+    assert ws.wait_serial(r"still\t2", 5, since=off)["found"]
