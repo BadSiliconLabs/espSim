@@ -156,6 +156,9 @@ pub struct CustomBoard {
     clock: Arc<AtomicU64>,
     /// input levels last given to keypad wires (all keypads together)
     keypad_applied: Vec<(u8, bool)>,
+    /// open-drain lines (1-Wire, DHT): the level the chip leaves on each, recorded for the analyzer as the
+    /// line's level, low only while it drives low; libraries release these lines by turning the output off
+    od_pins: u64, od_level: u64,
 }
 
 fn pin_of(p: &Json, k: &str) -> Option<u8> { p.get("pins").and_then(|m| m.get(k)).and_then(Json::as_i64).and_then(|v| u8::try_from(v).ok()) }
@@ -179,7 +182,8 @@ impl CustomBoard {
         let mut b = CustomBoard { parts: Vec::new(), out: 0, oe: 0, inputs: 0, inputs_known: 0, edges: Vec::new(), edges_dropped: 0,
                                   probe_mask: u64::MAX, gpio_events: 0, spi_bytes: 0, errors: Vec::new(),
                                   cpu: root.get("cpu_hz").and_then(Json::as_f64).unwrap_or(240e6) / 1e6, pending: Vec::new(), now: 0,
-                                  bus_log: Default::default(), clock: Default::default(), keypad_applied: Vec::new() };
+                                  bus_log: Default::default(), clock: Default::default(), keypad_applied: Vec::new(),
+                                  od_pins: 0, od_level: u64::MAX };
         for p in root.get("parts").and_then(Json::as_arr).unwrap_or(&[]) {
             let id = p.str_or("id", "?").to_string();
             let ty = p.str_or("type", "");
@@ -189,6 +193,7 @@ impl CustomBoard {
                 Err(e) => b.errors.push(format!("{id} ({ty}): {e}")),
             }
         }
+        for p in &b.parts { if let Kind::Dht { pin, .. } | Kind::OneWire { pin, .. } = &p.kind { if *pin < 64 { b.od_pins |= 1 << pin; } } }
         if let Some(m) = root.get("probe_mask").and_then(Json::as_str) { b.probe_mask = u64::from_str_radix(m, 16).unwrap_or(u64::MAX); }
         for e in &b.errors { eprintln!("[custom] {e}"); }
         Ok(b)
@@ -555,7 +560,7 @@ impl BoardModel for CustomBoard {
         for &(pin, level) in changes {
             self.gpio_events += 1;
             if pin < 64 { if level { self.out |= 1 << pin } else { self.out &= !(1 << pin) } }
-            self.push_edge(cycle, pin, level);
+            if pin >= 64 || (self.od_pins >> pin) & 1 == 0 { self.push_edge(cycle, pin, level); }
             for p in &mut self.parts {
                 match &mut p.kind {
                     Kind::Tft { panel, spi, bb, .. } => {
@@ -600,6 +605,16 @@ impl BoardModel for CustomBoard {
             }
         }
         self.out = output;
+        let mut od = self.od_pins;
+        while od != 0 {
+            let pin = od.trailing_zeros() as u8;
+            od &= od - 1;
+            let level = !((enabled >> pin) & 1 != 0 && (output >> pin) & 1 == 0);
+            if level != ((self.od_level >> pin) & 1 != 0) {
+                if level { self.od_level |= 1 << pin } else { self.od_level &= !(1 << pin) }
+                self.push_edge(cycle, pin, level);
+            }
+        }
         self.now = self.now.max(cycle);
         self.clock.store(self.now, Ordering::Relaxed);
         self.keypad_update(cycle, enabled, output);

@@ -917,6 +917,19 @@ class Workspace:
         self.session.signals.to_vcd(out, names)
         return {"path": str(out)}
 
+    def export_sigrok(self, path: str | None = None, samplerate: int = 1_000_000, t0: float = 0.0, t1: float | None = None) -> dict:
+        """The capture as a sigrok session (.sr) for PulseView: its protocol decoders work on it."""
+        if not self.session:
+            raise WorkspaceError("no simulation has run")
+        out = Path(path) if path else (self._need_project().root / "captures" / f"capture-{time.strftime('%Y%m%d-%H%M%S')}.sr")
+        out.parent.mkdir(parents=True, exist_ok=True)
+        names = {g: f"GPIO{g}_" + v.replace(", ", "_").replace(".", "_") for g, v in self.session.pin_names.items()}
+        try:
+            self.session.signals.to_sigrok(out, names, int(samplerate), t0, t1)
+        except ValueError as e:
+            raise WorkspaceError(str(e))
+        return {"path": str(out)}
+
     # ------------------------------------------------------------------ hardware
     def list_ports(self) -> list[dict]:
         return flasher.list_ports()

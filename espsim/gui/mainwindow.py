@@ -153,6 +153,7 @@ class MainWindow(QMainWindow):
         self.problems.jump.connect(lambda f, line, col: self.open_file(Path(f), line))
         self.editors.saved.connect(lambda p: self.statusBar().showMessage(f"Saved {Path(p).name}", 3000))
         self.analyzer.exportRequested.connect(self.export_vcd)
+        self.analyzer.exportSigrokRequested.connect(self.export_sigrok)
         hw = self.hardware
         hw.flashRequested.connect(self.flash)
         hw.monitorRequested.connect(self.open_monitor)
@@ -771,6 +772,17 @@ class MainWindow(QMainWindow):
             r = self._safe(lambda: self.ws.export_vcd(path))
             if r:
                 self.statusBar().showMessage(f"Exported {r['path']}", 6000)
+
+    def export_sigrok(self) -> None:
+        if not self.ws.session:
+            return
+        default = str((self.ws.project.root / "captures" / "capture.sr"))
+        Path(default).parent.mkdir(exist_ok=True)
+        path, _ = QFileDialog.getSaveFileName(self, "Export for PulseView", default, "sigrok session (*.sr)")
+        if path:
+            r = self._safe(lambda: self.ws.export_sigrok(path))
+            if r:
+                self.statusBar().showMessage(f"Exported {r['path']} (open it in PulseView)", 6000)
 
     # ------------------------------------------------------------------ hardware
     def _chip(self) -> str:

@@ -39,6 +39,7 @@ def fmt_hz(f: float) -> str:
 
 class AnalyzerView(QWidget):
     exportRequested = Signal()
+    exportSigrokRequested = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -68,6 +69,7 @@ class AnalyzerView(QWidget):
         tb.addSeparator()
         tb.addAction(icon("eraser"), "Clear capture").triggered.connect(self.clear)
         tb.addAction(icon("download"), "Export VCD").triggered.connect(self.exportRequested)
+        tb.addAction(icon("download"), "Export for PulseView (.sr)").triggered.connect(self.exportSigrokRequested)
         self.readout = QLabel("")
         self.readout.setFont(QFont(MONO, 9))
         tb.addSeparator()
@@ -365,7 +367,7 @@ class AnalyzerView(QWidget):
         while self.pin_form.rowCount():
             self.pin_form.removeRow(0)
         self.pin_boxes = {}
-        names = {"uart": ["pin"], "i2c": ["sda", "scl"], "spi": ["sclk", "mosi", "cs"]}[proto]
+        names = {"uart": ["pin"], "i2c": ["sda", "scl"], "spi": ["sclk", "mosi", "cs"], "onewire": ["pin"]}[proto]
         for n in names:
             cb = QComboBox()
             self.pin_boxes[n] = cb

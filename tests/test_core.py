@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from espsim import catalog
-from espsim.analyzer import SignalStore, decode_i2c, decode_spi, decode_uart
+from espsim.analyzer import SignalStore, decode_i2c, decode_onewire, decode_spi, decode_uart
 from espsim.project import FILE_NAME, Project
 
 
@@ -289,3 +289,27 @@ def test_validate_input_only_pins(tmp_path):
     msgs = [i.message for i in p.validate()]
     assert any("GPIO34 (a) is input only" in m for m in msgs)
     assert not any("GPIO35" in m and "input only on" in m for m in msgs), "an input on an input-only pin is fine"
+
+
+def test_onewire_decoder_and_sigrok_export(tmp_path):
+    st = SignalStore()
+    edges, t = [], 0.001
+    def low(us, gap=70):
+        nonlocal t
+        edges.append((t, 4, 0)); t += us * 1e-6; edges.append((t, 4, 1)); t += gap * 1e-6
+    edges.append((0.0, 4, 1))
+    low(500, 30); low(120, 300)                                  # reset, presence
+    for byte in (0xCC, 0x44):                                    # SKIP ROM, CONVERT T
+        for i in range(8):
+            low(6 if byte >> i & 1 else 65, 10)
+    st.add_edges(edges)
+    texts = [f.text for f in decode_onewire(st, 4)]
+    assert texts == ["RESET", "PRESENCE", "0xcc SKIP ROM", "0x44 CONVERT T"], texts
+    import zipfile
+    out = st.to_sigrok(tmp_path / "c.sr", {4: "GPIO4_temp_data"}, samplerate=1_000_000)
+    with zipfile.ZipFile(out) as z:
+        assert z.read("version") == b"2"
+        meta = z.read("metadata").decode()
+        assert "probe1=GPIO4_temp_data" in meta and "samplerate=1000 kHz" in meta and "unitsize=1" in meta
+        raw = z.read("logic-1-1")
+    assert raw[0] == 1 and raw[1000 + 10] == 0 and raw[1000 + 510] == 1      # high, then the reset pulse from 1 ms

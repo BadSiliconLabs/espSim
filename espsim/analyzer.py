@@ -191,6 +191,45 @@ class SignalStore:
         return path
 
 
+    def to_sigrok(self, path: str | Path, names: dict[int, str] | None = None, samplerate: int = 1_000_000,
+                  t0: float = 0.0, t1: float | None = None) -> Path:
+        """A sigrok session file (.sr) that PulseView opens: every pin with edges as a logic channel, sampled at
+        `samplerate` between t0 and t1 (the whole capture by default)."""
+        import zipfile
+        names = names or {}
+        with self._lock:
+            pins = sorted(self.t)[:64]
+            data = {p: (list(self.t[p]), list(self.v[p]), self.initial.get(p, 0)) for p in pins}
+            end = self.end_time if t1 is None else t1
+        n = max(1, int((end - t0) * samplerate) + 1)
+        if n > 64_000_000:
+            raise ValueError(f"{n} samples is too many: lower the sample rate or shorten the window")
+        unit = 1 if len(pins) <= 8 else 2 if len(pins) <= 16 else 4 if len(pins) <= 32 else 8
+        words = np.zeros(n, dtype=np.uint64)
+        for bit, p in enumerate(pins):
+            ts, vs, init = data[p]
+            level = np.full(n, init, dtype=np.uint64)
+            idx = np.clip(np.round((np.asarray(ts) - t0) * samplerate).astype(np.int64), 0, n)
+            # each edge sets the level from its sample on (later edges overwrite)
+            for i, v in zip(idx, vs):
+                if i < n:
+                    level[i:] = v
+            words |= level << np.uint64(bit)
+        raw = words.astype({1: "<u1", 2: "<u2", 4: "<u4", 8: "<u8"}[unit]).tobytes()
+        meta = ["[global]", "sigrok version=0.5.2", "", "[device 1]", "capturefile=logic-1", f"total probes={len(pins)}",
+                f"samplerate={samplerate // 1000} kHz" if samplerate % 1000 == 0 else f"samplerate={samplerate} Hz",
+                "total analog=0"]
+        for i, p in enumerate(pins):
+            meta.append(f"probe{i + 1}={names.get(p, f'GPIO{p}').replace(' ', '_')}")
+        meta.append(f"unitsize={unit}")
+        path = Path(path)
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("version", "2")
+            z.writestr("metadata", "\n".join(meta) + "\n")
+            z.writestr("logic-1-1", raw)
+        return path
+
+
 # ---------------------------------------------------------------------- bus transactions
 DCS_COMMANDS = {0x01: "SWRESET", 0x04: "RDDID", 0x09: "RDDST", 0x10: "SLPIN", 0x11: "SLPOUT", 0x13: "NORON", 0x20: "INVOFF",
                 0x21: "INVON", 0x26: "GAMSET", 0x28: "DISPOFF", 0x29: "DISPON", 0x2A: "CASET", 0x2B: "RASET", 0x2C: "RAMWR",
@@ -278,6 +317,60 @@ def decode_uart(store: SignalStore, pin: int, baud: int = 115200, t0: float = 0.
     return frames
 
 
+ONEWIRE_COMMANDS = {0x33: "READ ROM", 0x55: "MATCH ROM", 0xCC: "SKIP ROM", 0xF0: "SEARCH ROM", 0xEC: "ALARM SEARCH",
+                    0x44: "CONVERT T", 0xBE: "READ SCRATCHPAD", 0x4E: "WRITE SCRATCHPAD", 0x48: "COPY SCRATCHPAD",
+                    0xB8: "RECALL E2", 0xB4: "READ POWER SUPPLY"}
+
+
+def decode_onewire(store: SignalStore, pin: int, t0: float = 0.0, t1: float | None = None) -> list[Frame]:
+    """1-Wire on one pin (DS18B20 and friends): reset and presence pulses, then bytes LSB first from the time each
+    slot's low pulse lasts (under 15 us: 1, longer: 0); the first byte after a reset is named as a ROM command, the
+    next command as a function command."""
+    ts, vs, init = store.digital(pin)
+    t1 = store.end_time if t1 is None else t1
+    frames: list[Frame] = []
+    bits: list[tuple[float, float, int]] = []
+    after_reset = 0          # bytes since the reset: 1 = the ROM command
+    func_at = 0              # where the function command comes: after SKIP ROM (2) or MATCH ROM and its address (10)
+    def flush():
+        nonlocal after_reset, func_at
+        while len(bits) >= 8:
+            chunk = bits[:8]; del bits[:8]
+            val = sum(b << i for i, (_, _, b) in enumerate(chunk))
+            name = ""
+            if after_reset == 1 and val in ONEWIRE_COMMANDS:
+                name = " " + ONEWIRE_COMMANDS[val]
+                func_at = {0xCC: 2, 0x55: 10}.get(val, 0)
+            elif after_reset == func_at and val in ONEWIRE_COMMANDS:
+                name = " " + ONEWIRE_COMMANDS[val]
+            frames.append(Frame(chunk[0][0], chunk[-1][1], f"0x{val:02x}{name}", "data"))
+            after_reset += 1
+    level = init
+    fall = None
+    for t, v in zip(ts, vs):
+        if t < t0 or t > t1:
+            level = v
+            continue
+        if v == 0 and level == 1:
+            fall = t
+        elif v == 1 and level == 0 and fall is not None:
+            low = t - fall
+            if low >= 400e-6:                                   # reset
+                flush(); bits.clear()
+                frames.append(Frame(float(fall), float(t), "RESET", "start"))
+                after_reset, func_at = 1, 0
+            elif 55e-6 <= low < 400e-6 and frames and frames[-1].text == "RESET" and fall - frames[-1].t1 < 80e-6:
+                frames.append(Frame(float(fall), float(t), "PRESENCE", "ack"))
+            elif low < 120e-6:
+                bits.append((float(fall), float(t), 1 if low < 15e-6 else 0))
+                if len(bits) == 8:
+                    flush()
+            fall = None
+        level = v
+    flush()
+    return frames
+
+
 def decode_i2c(store: SignalStore, sda: int, scl: int, t0: float = 0.0, t1: float | None = None) -> list[Frame]:
     """Bit-banged / sampled I2C: START/STOP from SDA edges while SCL is high, bits on SCL rising."""
     t1 = store.end_time if t1 is None else t1
@@ -339,4 +432,4 @@ def decode_spi(store: SignalStore, sclk: int, mosi: int, cs: int | None = None, 
     return frames
 
 
-DECODERS = {"uart": decode_uart, "i2c": decode_i2c, "spi": decode_spi}
+DECODERS = {"uart": decode_uart, "i2c": decode_i2c, "spi": decode_spi, "onewire": decode_onewire}

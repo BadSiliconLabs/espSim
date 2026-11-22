@@ -45,7 +45,7 @@ def test_oled_frame(ws, tmp_path):
     assert lit > 200, "the OLED shows text"
 
 
-def test_sensors_with_real_libraries(ws):
+def test_sensors_with_real_libraries(ws, tmp_path):
     """BME280, MPU6050, DS18B20, HC-SR04 and XPT2046 through unmodified Arduino libraries."""
     ws.open_project(str(paths.ROOT / "examples" / "sensors"))
     ws.start_sim()
@@ -64,6 +64,12 @@ def test_sensors_with_real_libraries(ws):
     assert any(t["what"] == "read reg 0xD0 -> 60" for t in log["transactions"]), "BME280 chip-id read on the bus"
     tft = ws.bus_log(device="tft", limit=400)["transactions"]
     assert any("SLPOUT" in t["what"] for t in tft) and any("CASET" in t["what"] for t in tft)
+    pin = ws.project.part("probe")["pins"]["data"]
+    ow = [f["text"] for f in ws.decode("onewire", {"pin": pin})["frames"]]
+    assert "RESET" in ow and "PRESENCE" in ow and any("CONVERT T" in x for x in ow) and any("READ SCRATCHPAD" in x for x in ow), ow[:20]
+    sr = ws.export_sigrok(str(tmp_path / "c.sr"), samplerate=200_000, t0=1.0, t1=2.0)["path"]
+    import zipfile
+    assert zipfile.ZipFile(sr).read("version") == b"2"
 
 
 @pytest.mark.skipif(not (paths.idf_path() / "tools" / "idf.py").exists(), reason="ESP-IDF not installed (tools/setup.sh --idf)")

@@ -437,7 +437,8 @@ def measure_signal(pin: int, t0: float = 0.0, t1: float | None = None) -> str:
 def decode_signal(protocol: str, pins: dict[str, int], t0: float = 0.0, t1: float | None = None,
                   options: dict[str, Any] | None = None) -> str:
     """Decode GPIO edges: protocol "uart" pins={"pin": 17} options={"baud": 9600}; "i2c" pins={"sda": .., "scl": ..};
-    "spi" pins={"sclk": .., "mosi": .., "cs": ..}. Works on bit-banged buses and plain GPIO."""
+    "spi" pins={"sclk": .., "mosi": .., "cs": ..}; "onewire" pins={"pin": ..} (reset, presence, bytes, DS18B20 commands).
+    Works on bit-banged buses and plain GPIO."""
     return _j(B.call("decode", protocol=protocol, pins=pins, t0=t0, t1=t1, options=options))
 
 
@@ -456,6 +457,13 @@ def export_vcd(path: str | None = None) -> str:
 
 
 # ---------------------------------------------------------------------- SD card image
+@mcp.tool()
+def export_sigrok(path: str = "", samplerate: int = 1000000, t0: float = 0.0, t1: float | None = None) -> str:
+    """Save the GPIO capture as a sigrok session (.sr) that PulseView opens, with every pin as a logic channel
+    sampled at `samplerate` Hz between t0 and t1 (emulated seconds). Returns the file's path."""
+    return _j(B.call("export_sigrok", path=path or None, samplerate=samplerate, t0=t0, t1=t1))
+
+
 @mcp.tool()
 def sd_list(path: str = "/", part: str | None = None) -> str:
     """Files on the simulated SD card (the project's image file), recursively below `path`."""

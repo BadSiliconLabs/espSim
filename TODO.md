@@ -25,9 +25,10 @@ Roughly in order of priority. espOS has its own list in `examples/espos/TODO.md`
   - Added: outputs on input-only pins.
 - [ ] Circuit check, more: missing I2C pull-ups for bare chips, 5 V parts on 3.3 V pins, current per pin.
 - [ ] **I2S speaker part,** with audio out on the PC, for a music player in espOS.
-- [ ] **Analyzer:**
-  - UART and 1-Wire decoding.
-  - Export to PulseView/sigrok (`.sr`) next to VCD.
+- [x] **Analyzer:**
+  - UART was already there; 1-Wire added: reset, presence, bytes, DS18B20 commands.
+  - The engine records 1-Wire and DHT lines as open-drain lines, so pulses made only by the output enable show up.
+  - Export to PulseView/sigrok (`.sr`) next to VCD: in the GUI, and `export_sigrok` over MCP.
 - [ ] **Light sleep** in the engine (deep sleep works), so firmware power saving can be tried in espSim.
 - [ ] **More boards:** ESP32-C6 and ESP32-P4. The engine has them, but they aren't offered yet.
 - [ ] **More project types:** PlatformIO projects and MicroPython projects next to Arduino and ESP-IDF.
