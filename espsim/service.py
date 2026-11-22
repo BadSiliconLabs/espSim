@@ -480,14 +480,16 @@ class Workspace:
                 data = bytearray(b"\xff" * size)
             boot_off = 0x1000 if self._need_project().board.chip == "esp32" else 0x0
             boot, ptable, app = Path(fw.bootloader).read_bytes(), Path(fw.partitions).read_bytes(), Path(fw.app).read_bytes()
-            app_off = 0x10000
-            for i in range(0, len(ptable) - 32, 32):                  # the first app partition
-                magic, ptype, subtype, off, _sz = struct.unpack_from("<HBBII", ptable, i)
+            app_off = None
+            for i in range(0, len(ptable) - 32, 32):                  # the first app partition, and otadata
+                magic, ptype, subtype, off, sz = struct.unpack_from("<HBBII", ptable, i)
                 if magic != 0x50AA:
                     break
-                if ptype == 0:
+                if ptype == 0 and app_off is None:
                     app_off = off
-                    break
+                if ptype == 1 and subtype == 0 and sz <= 0x4000:       # otadata: blank, so this build boots
+                    data[off:off + sz] = b"\xff" * sz                 # (as the Arduino uploader's boot_app0.bin)
+            app_off = 0x10000 if app_off is None else app_off
             for off, blob in ((boot_off, boot), (0x8000, ptable), (app_off, app)):
                 data[off:off + len(blob)] = blob
             path.parent.mkdir(parents=True, exist_ok=True)

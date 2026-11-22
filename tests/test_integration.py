@@ -315,7 +315,7 @@ def test_espos_scroll_wheel_and_power_button(ws, tmp_path):
     assert ws.wait_serial("powering off", 5, since=off)["found"]
     ws.run_for(2.0)
     assert not ws.sim_state()["parts"]["tft"]["on"]
-    assert not ws.wait_serial("espOS 1.0 booting", 1, since=off)["found"], "woke without the button"
+    assert not ws.wait_serial(r"espOS [\d.]+ booting", 1, since=off)["found"], "woke without the button"
     ws.press("power", 200)
     assert ws.wait_serial(r"woke from power off", 60, since=off)["found"]
     assert ws.wait_serial("espOS ready", 60, since=off)["found"]
@@ -962,3 +962,97 @@ def test_espos_sound(ws, tmp_path):
     ws.type_text("{ESC}"); ws.run_for(0.8); ws.type_text("{ESC}"); ws.run_for(1.0)
     text = ws.serial_read(off)["text"]
     assert "lua:" not in text and "stack traceback" not in text, text[-400:]
+
+
+def test_espos_update_over_wifi_and_from_sd(ws, tmp_path):
+    """Two app slots: `update URL` downloads a firmware into the other slot and boots it, `update back` returns,
+    `update FILE` writes one from the SD card; `ver` tells which slot runs. A throwaway local server serves the
+    build (10.0.2.2 through the NAT)."""
+    import shutil, threading
+    from functools import partial
+    from http.server import HTTPServer, SimpleHTTPRequestHandler
+    from espsim import sdimage
+    proj = tmp_path / "espos"
+    shutil.copytree(paths.ROOT / "examples" / "espos", proj, ignore=shutil.ignore_patterns("build", ".espsim", "sd"))
+    ws.open_project(str(proj))
+    ws.set_sim_config(hostfwd=[])
+    assert ws.build()["ok"]
+    www = tmp_path / "www"; www.mkdir()
+    shutil.copy(ws.last_build.firmware.app, www / "espos.bin")
+
+    class Quiet(SimpleHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+    srv = HTTPServer(("127.0.0.1", 0), partial(Quiet, directory=str(www)))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        img = ws.project.sd_image(None)
+        sdimage.write(img, "/espos.bin", (www / "espos.bin").read_bytes())
+        ws.start_sim(build_first=False)
+        assert ws.wait_serial("espOS ready", 90, since=0)["found"]
+        off = ws.sim_state()["serial_offset"]
+        ws.serial_send("ver")
+        assert ws.wait_serial(r"running from app0", 5, since=off)["found"]
+        ws.serial_send("wifi connect espsim-home espsim-pass")
+        assert ws.wait_serial("connected, IP", 20, since=off)["found"]
+        ws.serial_send(f"update http://10.0.2.2:{srv.server_address[1]}/espos.bin")
+        assert ws.wait_serial("update written and checked, restarting", 120, since=off)["found"]
+        assert ws.wait_serial("espOS ready", 90, since=off)["found"]
+        off = ws.sim_state()["serial_offset"]
+        ws.serial_send("ver")
+        assert ws.wait_serial(r"running from app1", 5, since=off)["found"]
+        ws.serial_send("update back")
+        assert ws.wait_serial("going back to app0", 10, since=off)["found"]
+        assert ws.wait_serial("espOS ready", 90, since=off)["found"]
+        off = ws.sim_state()["serial_offset"]
+        ws.serial_send("update /sd/espos.bin")
+        assert ws.wait_serial("update written and checked, restarting", 120, since=off)["found"]
+        assert ws.wait_serial("espOS ready", 90, since=off)["found"]
+        off = ws.sim_state()["serial_offset"]
+        ws.serial_send("ver")
+        assert ws.wait_serial(r"running from app1", 5, since=off)["found"]
+        ws.serial_send("update /sd/notes-that-do-not-exist.bin")
+        assert ws.wait_serial("update: can't open", 5, since=off)["found"]
+    finally:
+        srv.shutdown()
+
+
+def test_espos_app_store(ws, tmp_path):
+    """The store app reads an app index from a web server (a throwaway local one), installs an app with its version,
+    and the app runs."""
+    import shutil, threading
+    from functools import partial
+    from http.server import HTTPServer, SimpleHTTPRequestHandler
+    www = tmp_path / "www"; www.mkdir()
+    (www / "index.txt").write_text("# test apps\ngreet 1.2 greet.lua says hello from the store\nother 0.1 other.lua another one\n")
+    (www / "greet.lua").write_text('-- greet: says hello from the store\nprint("hello from the store")\n')
+    (www / "other.lua").write_text('-- other: another one\nprint("other")\n')
+
+    class Quiet(SimpleHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+    srv = HTTPServer(("127.0.0.1", 0), partial(Quiet, directory=str(www)))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    proj = tmp_path / "espos"
+    shutil.copytree(paths.ROOT / "examples" / "espos", proj, ignore=shutil.ignore_patterns("build", ".espsim", "sd"))
+    ws.open_project(str(proj))
+    ws.set_sim_config(hostfwd=[])
+    try:
+        ws.start_sim()
+        assert ws.wait_serial("espOS ready", 90, since=0)["found"]
+        off = ws.sim_state()["serial_offset"]
+        ws.serial_send("wifi connect espsim-home espsim-pass")
+        assert ws.wait_serial("connected, IP", 20, since=off)["found"]
+        ws.serial_send(f"config app_index http://10.0.2.2:{srv.server_address[1]}/index.txt"); ws.run_for(0.5)
+        ws.serial_send("store"); ws.run_for(4.0)
+        ws.type_text("\n"); ws.run_for(3.0)                   # install the first: greet
+        ws.type_text("\n"); ws.run_for(0.5); ws.type_text("{ESC}"); ws.run_for(1.0)
+        ws.serial_send("greet")
+        assert ws.wait_serial("hello from the store", 10, since=off)["found"]
+        text = ws.serial_read(off)["text"]
+        assert "lua:" not in text and "stack traceback" not in text, text[-400:]
+        ws.stop_sim()
+        app = ws.sd_read("/apps/greet.lua")
+        assert app.startswith("-- greet: says hello") and "-- version: 1.2" in app
+    finally:
+        srv.shutdown()

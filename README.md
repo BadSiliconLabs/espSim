@@ -147,7 +147,8 @@ The project's `sim` settings (also `set_sim_config` over MCP) describe the radio
 - `ble` with `ble_nearby`: the engine's virtual Bluetooth LE controller, and the devices a scan hears, `{"name": "Thermo", "rssi": -60}` or `{"adv": "hex", "rssi": -64}`.
 
 The simulated board keeps its flash between runs like a real one (`.espsim/flash.bin`: NVS, LittleFS, saved Wi-Fi);
-each run writes the new bootloader, partition table and app over it. Simulation > Erase simulated flash (or
+each run writes the new bootloader, partition table and app over it, and blanks the OTA boot record (as the Arduino
+uploader does), so the new build boots even after an over-the-air update test. Simulation > Erase simulated flash (or
 `erase_sim_flash`) starts blank. On the virtual network, 10.0.2.2 is the host itself (as in QEMU), so firmware can
 reach servers on the development machine, e.g. `http://10.0.2.2:8000/`.
 
