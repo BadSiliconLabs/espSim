@@ -30,6 +30,7 @@ class Inspector(QScrollArea):
     simConfigChanged = Signal(dict)
     sensorChanged = Signal(str, str, float)     # part, value name, value
     sdBrowse = Signal(str)
+    partText = Signal(str, str, str)          # part id, what ("type" or "say"), the text
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -129,6 +130,20 @@ class Inspector(QScrollArea):
                 self.lay.addWidget(props)
             if spec.controls:
                 self.lay.addWidget(self._controls_box(part, spec))
+            if spec.type in ("tdeck_keyboard", "meshtastic"):
+                box = QGroupBox("Type on it" if spec.type == "tdeck_keyboard" else "A node says")
+                bl = QVBoxLayout(box)
+                line = QLineEdit()
+                line.setPlaceholderText("text, then Enter (while the simulation runs)")
+                what = "type" if spec.type == "tdeck_keyboard" else "say"
+                def send(line=line, what=what):
+                    t = line.text()
+                    if t:
+                        self.partText.emit(part["id"], what, t + ("\n" if what == "type" else ""))
+                        line.clear()
+                line.returnPressed.connect(send)
+                bl.addWidget(line)
+                self.lay.addWidget(box)
             if spec.type == "sd_card":
                 b = QPushButton(icon("folder-open"), "Files on the card...")
                 b.clicked.connect(lambda: self.sdBrowse.emit(part["id"]))

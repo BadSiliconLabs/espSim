@@ -149,6 +149,8 @@ class MainWindow(QMainWindow):
         ins.boardChanged.connect(lambda b: self._safe(lambda: self.ws.set_board(b)))
         ins.simConfigChanged.connect(lambda cfg: self._safe(lambda: self.ws.set_sim_config(**cfg)))
         ins.sdBrowse.connect(lambda pid: SdDialog(self.ws, pid, self).exec())
+        ins.partText.connect(lambda pid, what, text: self._safe(
+            lambda: self.ws.type_on_part(pid, text) if what == "type" else self.ws.radio_say(pid, text)))
         ins.sensorChanged.connect(lambda pid, k, v: self._safe(lambda: self.ws.set_sensor(pid, {k: v})))
         self.console.send.connect(self._console_send)
         self.device_console.send.connect(lambda t, end: self.device and self.device.write(t + end))
