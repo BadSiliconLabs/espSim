@@ -1547,3 +1547,48 @@ void loop() {{ delay(100); }}
     assert st["sr"]["outputs"] == [0xA5], st["sr"]
     assert abs(st["motor"]["speed"] - 0.5) < 0.02 and st["motor"]["rpm"] > 90, st["motor"]
     assert ws.wait_serial("mcp9=0", 1, since=0)["found"]
+
+
+def test_espos_signed_updates(ws, tmp_path):
+    """update trust: then only a firmware with a valid signature (tools/sign.py) is taken; a changed one or one
+    without a signature is refused before the slot is switched."""
+    import shutil, subprocess, sys
+    from espsim import sdimage
+    proj = tmp_path / "espos"
+    shutil.copytree(paths.ROOT / "examples" / "espos", proj, ignore=shutil.ignore_patterns("build", ".espsim", "sd"))
+    ws.open_project(str(proj))
+    ws.set_sim_config(hostfwd=[])
+    assert ws.build()["ok"]
+    keys = tmp_path / "keys"
+    tool = str(proj / "tools" / "sign.py")
+    subprocess.run([sys.executable, tool, "keygen", str(keys)], check=True, capture_output=True)
+    fw = tmp_path / "espos.bin"
+    shutil.copy(ws.last_build.firmware.app, fw)
+    subprocess.run([sys.executable, tool, "sign", str(keys / "update_key.pem"), str(fw)], check=True, capture_output=True)
+    img = ws.project.sd_image(None)
+    data = fw.read_bytes()
+    sdimage.write(img, "/update_pub.pem", (keys / "update_pub.pem").read_bytes())
+    sdimage.write(img, "/good.bin", data)
+    sdimage.write(img, "/good.bin.sig", (tmp_path / "espos.bin.sig").read_bytes())
+    bad = bytearray(data); bad[len(bad) // 2] ^= 0xFF
+    sdimage.write(img, "/bad.bin", bytes(bad))
+    sdimage.write(img, "/bad.bin.sig", (tmp_path / "espos.bin.sig").read_bytes())
+    sdimage.write(img, "/nosig.bin", data)
+    ws.start_sim(build_first=False)
+    assert ws.wait_serial("espOS ready", 90, since=0)["found"]
+    off = ws.sim_state()["serial_offset"]
+    ws.serial_send("update trust /sd/update_pub.pem")
+    assert ws.wait_serial("trusted: from now on updates need a signature", 5, since=off)["found"]
+    ws.serial_send("update /sd/nosig.bin")
+    assert ws.wait_serial("no signature", 5, since=off)["found"]
+    ws.serial_send("update /sd/bad.bin")
+    assert ws.wait_serial("the signature doesn't match", 120, since=off)["found"]
+    ws.serial_send("ver")
+    assert ws.wait_serial(r"running from app0", 5, since=off)["found"], "unchanged"
+    ws.serial_send("update /sd/good.bin")
+    assert ws.wait_serial("signature good", 120, since=off)["found"]
+    assert ws.wait_serial("espOS ready", 90, since=off)["found"]
+    off = ws.sim_state()["serial_offset"]
+    ws.serial_send("ver")
+    assert ws.wait_serial(r"running from app1", 5, since=off)["found"]
+    assert ws.wait_serial(r"updates: signed only", 5, since=off)["found"]
