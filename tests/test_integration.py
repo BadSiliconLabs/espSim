@@ -1239,3 +1239,31 @@ def test_board_presets(ws, tmp_path, preset):
         assert ws.wait_serial("cyd ready", 60, since=0)["found"]
         ws.touch("tft", 160, 120, True); ws.run_for(0.3); ws.touch("tft", 160, 120, False)
         assert ws.wait_serial(r"touch \d+ \d+", 5, since=0)["found"]
+
+
+def test_espos_alarm_and_today(ws, tmp_path):
+    """An alarm rings at its minute (a banner and beeps) while the shell runs; today's calendar events show at boot.
+    The GPS sets the clock: 2026-12-24 08:59:50 UTC."""
+    import shutil
+    from espsim import sdimage
+    proj = tmp_path / "espos"
+    shutil.copytree(paths.ROOT / "examples" / "espos", proj, ignore=shutil.ignore_patterns("build", ".espsim", "sd"))
+    ws.open_project(str(proj))
+    ws.set_sim_config(hostfwd=[])
+    ws.update_part("gps", props={"utc": 1798102790})
+    sdimage.write(ws.project.sd_image(None), "/calendar.txt", b"2026-12-24 18:00 dinner at Anna's\n2026-12-25 12:00 lunch\n")
+    sdimage.write(ws.project.sd_image(None), "/alarms.txt", b"09:00 stand up\n")
+    ws.start_sim()
+    assert ws.wait_serial("gps: clock set from the satellites", 90, since=0)["found"]
+    assert ws.wait_serial("espOS ready", 60, since=0)["found"]
+    off = ws.sim_state()["serial_offset"]
+    assert ws.wait_serial("reminder: stand up", 20, since=0)["found"]
+    ws.run_for(0.5)
+    a = ws.sim_state()["audio"]
+    assert a["samples"] > 1000, a
+    ws.type_text(" "); ws.run_for(0.5)
+    ws.serial_send("alarm 07:30 wake up"); ws.run_for(0.3)
+    ws.serial_send("alarm")
+    assert ws.wait_serial(r"2 07:30 wake up", 5, since=off)["found"]
+    ws.serial_send("reboot")
+    assert ws.wait_serial(r"today:\s*\n\s*18:00 dinner at Anna's", 120, since=off)["found"]
