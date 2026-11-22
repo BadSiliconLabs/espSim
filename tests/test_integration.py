@@ -1365,3 +1365,28 @@ def test_espos_app_memory_limit(ws, tmp_path):
     assert ws.wait_serial(r"the app used up to 10\d\d KB", 5, since=off)["found"]
     ws.serial_send('lua print("still", 1 + 1)')
     assert ws.wait_serial(r"still\t2", 5, since=off)["found"]
+
+
+def test_espos_map(ws, tmp_path):
+    """The map app places the GPS position and the mesh nodes; zoom and pan work without errors."""
+    import shutil
+    import numpy as np
+    proj = tmp_path / "espos"
+    shutil.copytree(paths.ROOT / "examples" / "espos", proj, ignore=shutil.ignore_patterns("build", ".espsim", "sd"))
+    ws.open_project(str(proj))
+    ws.set_sim_config(hostfwd=[])
+    ws.start_sim()
+    assert ws.wait_serial("espOS ready", 90, since=0)["found"]
+    assert ws.wait_serial("mesh: companion ready", 30, since=0)["found"]
+    assert ws.wait_serial("gps: module found", 30, since=0)["found"]
+    off = ws.sim_state()["serial_offset"]
+    ws.serial_send("map"); ws.run_for(2.5)
+    img = np.asarray(ws.display_image("tft").convert("RGB")).astype(int)
+    reds = ((img[:, :, 0] > 200) & (img[:, :, 1] < 120) & (img[:, :, 2] < 120)).sum()
+    greens = ((img[:, :, 1] > 200) & (img[:, :, 0] < 100)).sum()
+    assert reds > 10 and greens > 10, (reds, greens)
+    for k in ("-", "-", "+", "{LEFT}", "f"):
+        ws.type_text(k); ws.run_for(0.6)
+    ws.type_text("{ESC}"); ws.run_for(1.0)
+    text = ws.serial_read(off)["text"]
+    assert "lua:" not in text and "stack traceback" not in text, text[-400:]
