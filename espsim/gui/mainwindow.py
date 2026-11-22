@@ -106,6 +106,9 @@ class MainWindow(QMainWindow):
         self.bottom.addTab(self.device_console, icon("usb"), "Device")
         self.bottom.addTab(self.build_out, icon("hammer"), "Build")
         self.bottom.addTab(self.problems, icon("alert-triangle"), "Problems")
+        from .plotter import Plotter
+        self.plotter = Plotter()
+        self.bottom.addTab(self.plotter, icon("wave-square"), "Plotter")
         self.bottom.addTab(self.activity, icon("activity"), "Activity")
 
         def dock(title, w, area, name):
@@ -339,6 +342,7 @@ class MainWindow(QMainWindow):
         if text:
             self.console.sim_time = s.sim_time
             self.console.write(text, s.sim_time)
+            self.plotter.feed(text, s.sim_time)
         self._serial_off = off
         if s.running:
             st = s.stat

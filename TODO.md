@@ -129,7 +129,7 @@ Done so far from this list: `gps`, `meshtastic`, `max98357a`, and the I2C chips 
 - [x] **Import a Wokwi project:** `diagram.json` and its sketch (File > Import a Wokwi project, `import_wokwi`):
       30 Wokwi part types, wires followed as nets (through resistors), unknown parts listed.
 - [ ] Import a Fritzing file or a KiCad netlist.
-- [ ] **Serial plotter:** graph numbers printed on the serial port.
+- [x] **Serial plotter:** the Plotter tab graphs numbers printed on the serial port (Arduino plotter format).
 - [ ] **Speed control:** a time slider (0.1x to 10x) and stepping one frame or one millisecond.
 - [ ] **Saved states:** snapshot and restore the whole simulation, with a "rewind" of the last seconds.
 - [ ] **Faults to inject:** brown-out, a loose wire, noise on an ADC, a sensor that stops answering, a full SD card,

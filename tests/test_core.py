@@ -365,3 +365,11 @@ def test_import_a_wokwi_project(tmp_path):
         assert (p.sketch_main()).read_text().startswith("void setup")
     finally:
         ws.watcher.stop()
+
+
+def test_serial_plotter_parses_samples():
+    from espsim.gui.plotter import parse
+    assert parse("12 7.5 -3") == {"1": 12.0, "2": 7.5, "3": -3.0}
+    assert parse("1.5,2e3") == {"1": 1.5, "2": 2000.0}
+    assert parse("temp:21.5 hum=40") == {"temp": 21.5, "hum": 40.0}
+    assert parse("espOS ready") == {} and parse("") == {}
