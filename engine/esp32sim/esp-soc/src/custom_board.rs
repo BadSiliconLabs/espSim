@@ -387,6 +387,9 @@ impl CustomBoard {
             "meshtastic" | "lora_companion" => Kind::Serial { line: SerialLine::new(Box::new(crate::devices::meshtastic::Companion::new(p)), pin_of(p, "rx"), Some(need("tx")?), p.i64_or("baud", 115200) as u32), detect: pin_of(p, "detect") },
             "gps" => Kind::Serial { line: SerialLine::new(Box::new(Gps::new(p)), pin_of(p, "rx"), Some(need("tx")?), p.i64_or("baud", 9600) as u32), detect: None },
             "potentiometer" | "pot" | "ldr" | "analog" | "slide_pot" | "joystick" | "resistor" | "label" => return Ok(None),
+            // driven from the host (pin levels and ADC voltages): nothing to model in the engine
+            "pir" | "reed_switch" | "hall_sensor" | "tilt_switch" | "flame_sensor" | "soil_moisture" | "rain_sensor"
+            | "mq2_gas" | "sound_sensor" | "uv_sensor" => return Ok(None),
             // I2S output: the chip's I2S controller captures the samples itself (the audio stream)
             "max98357a" | "pcm5102" | "i2s_speaker" => return Ok(None),
             other => return Err(format!("unknown part type '{other}'")),

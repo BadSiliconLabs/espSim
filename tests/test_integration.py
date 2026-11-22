@@ -1448,3 +1448,29 @@ def test_record_and_replay_a_test(ws, tmp_path):
     ns = {}
     exec(compile(code, saved["path"], "exec"), ns)
     ns["test_recorded"]()                                   # the replay passes on its own
+
+
+def test_host_driven_sensors_and_joystick(ws, tmp_path):
+    """PIR (digital), soil moisture (analog) and a joystick: start values and live changes reach the pins."""
+    ws.new_project(str(tmp_path / "hs"), template="blink")
+    ws.add_part("pir", id="pir", pins={"out": 4})
+    ws.add_part("soil_moisture", id="soil", pins={"ao": 6})
+    ws.add_part("joystick", id="joy", pins={"vrx": 7, "vry": 8, "sw": 9})
+    ws.set_sensor("soil", {"moisture": 80})
+    ws.write_file("sketch/sketch.ino", """void setup() { Serial.begin(115200); pinMode(4, INPUT); pinMode(9, INPUT_PULLUP); }
+void loop() { Serial.printf("pir=%d soil=%d joy=%d,%d sw=%d\\n", digitalRead(4), analogReadMilliVolts(6), analogReadMilliVolts(7),
+              analogReadMilliVolts(8), digitalRead(9)); delay(200); }
+""")
+    ws.start_sim()
+    assert ws.wait_serial(r"pir=.*\n", 40, since=0)["found"]
+    ws.run_for(1.0)                                          # the start values arrive just after the first lines
+    line = ws.wait_serial(r"pir=.*\n", 5, since=ws.sim_state()["serial_offset"])["match"]
+    m = re.search(r"pir=(\d) soil=(\d+) joy=(\d+),(\d+) sw=(\d)", line)
+    assert m and m.group(1) == "0" and abs(int(m.group(2)) - 1440) < 120 and abs(int(m.group(3)) - 1650) < 120 and m.group(5) == "1", line
+    off = ws.sim_state()["serial_offset"]
+    ws.set_sensor("pir", {"motion": 1})
+    ws.set_sensor("joy", {"axis_x": 1, "axis_y": -1, "pressed": 1})
+    ws.run_for(0.5)
+    line = ws.wait_serial(r"pir=1.*\n", 5, since=off)["match"]
+    m = re.search(r"joy=(\d+),(\d+) sw=(\d)", line)
+    assert int(m.group(1)) > 3000 and int(m.group(2)) < 200 and m.group(3) == "0", line

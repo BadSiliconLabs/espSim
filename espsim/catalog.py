@@ -337,6 +337,32 @@ _add(PartSpec("cardputer_keyboard", "M5Stack Cardputer keyboard (74HC138 matrix)
               (PinSpec("a0", "out"), PinSpec("a1", "out"), PinSpec("a2", "out")) + tuple(PinSpec(f"c{i}", "in") for i in range(7)),
               (), size=(200, 70)))
 
+# ---- simple sensors the host drives: a digital output, or an analog voltage ------------------
+# type -> (label, pin, control name, control label, min, max, default, unit, how the value becomes the pin's level
+#          ("high" = HIGH while the value is 1, "low" = LOW while it is 1) or volts ("v": value * k + b, clamped 0..3.3))
+HOST_SENSORS = {
+    "pir": ("PIR motion sensor (HC-SR501)", "out", "motion", "Motion", 0, 1, 0, "", "high", None),
+    "reed_switch": ("Reed switch (magnet)", "out", "magnet", "Magnet near", 0, 1, 0, "", "low", None),
+    "hall_sensor": ("Hall sensor, digital (A3144)", "out", "magnet", "Magnet near", 0, 1, 0, "", "low", None),
+    "tilt_switch": ("Tilt switch (SW-520D)", "out", "tilted", "Tilted", 0, 1, 0, "", "low", None),
+    "flame_sensor": ("Flame sensor, digital out", "out", "flame", "Flame", 0, 1, 0, "", "low", None),
+    "soil_moisture": ("Soil moisture sensor (capacitive, analog)", "ao", "moisture", "Moisture", 0, 100, 40, "%", "v", (-0.017, 2.8)),
+    "rain_sensor": ("Rain sensor (analog)", "ao", "wetness", "Wetness", 0, 100, 0, "%", "v", (-0.03, 3.3)),
+    "mq2_gas": ("MQ-2 gas sensor (analog)", "ao", "ppm", "Gas", 200, 10000, 400, "ppm", "v", (0.00028, 0.2)),
+    "sound_sensor": ("Sound sensor (analog level)", "ao", "level", "Loudness", 30, 120, 45, "dB", "v", (0.03, -0.8)),
+    "uv_sensor": ("UV sensor GUVA-S12SD (analog)", "ao", "uv_index", "UV index", 0, 11, 3, "", "v", (0.1, 0.05)),
+}
+for ty, (label, pin, ctl, clabel, lo, hi, dflt, unit, mode, k) in HOST_SENSORS.items():
+    desc = (f"Its {pin.upper()} pin goes {'HIGH' if mode == 'high' else 'LOW'} while {clabel.lower()} is 1 (set it live)."
+            if mode != "v" else f"An analog voltage on an ADC pin that follows {clabel.lower()} ({unit or 'index'}).")
+    _add(PartSpec(ty, label, "Sensors", desc, (PinSpec(pin, "in" if mode != "v" else "analog"),), (), size=(90, 50),
+                  controls=(ControlSpec(ctl, clabel, lo, hi, dflt, unit, 1 if mode != "v" else max(0.1, (hi - lo) / 200)),)))
+_add(PartSpec("joystick", "Analog joystick (KY-023)", "Input", "Two analog axes (0..3.3 V, 1.65 V in the middle) and a push "
+              "button (LOW when pressed). Move it with the axis_x and axis_y controls (-1..1).",
+              (PinSpec("vrx", "analog"), PinSpec("vry", "analog"), PinSpec("sw", "in", required=False)), (), size=(90, 70),
+              controls=(ControlSpec("axis_x", "X", -1, 1, 0.0, "", 0.05), ControlSpec("axis_y", "Y", -1, 1, 0.0, "", 0.05),
+                        ControlSpec("pressed", "Button", 0, 1, 0, "", 1))))
+
 # ---- serial modules ----------------------------------------------------------------------
 _add(PartSpec("gps", "GPS module (NEO-6M, NMEA)", "Sensors",
               "u-blox NEO-6M style GPS on a UART: NMEA sentences (RMC, VTG, GGA, GSA, GSV) once a second at 9600 baud. "

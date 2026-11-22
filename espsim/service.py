@@ -502,6 +502,8 @@ class Workspace:
             sess.inputs.update(old.inputs)
             sess.analog_in.update(old.analog_in)
             sess.part_values.update({k: dict(v) for k, v in old.part_values.items() if any(q.get("id") == k for q in p.parts)})
+        for part in p.parts:          # host-driven sensors start at their control values
+            self._host_sensor_levels(part, {}, sess)
         for part in p.parts:          # analog parts start at their configured voltage
             if catalog.PARTS.get(part.get("type")) and catalog.PARTS[part["type"]].interactive == "analog":
                 pin = part.get("pins", {}).get("sig")
@@ -838,6 +840,41 @@ class Workspace:
             self.log(origin, "turn encoder", f"{part} {detents:+d}")
         return {"part": part, "detents": int(detents)}
 
+    def _host_sensor_levels(self, part: dict, values: dict, sess) -> bool:
+        """For sensors the host drives (catalog.HOST_SENSORS, joystick): put their values on the pins. True if it was one."""
+        ty, pins = part.get("type"), part.get("pins", {})
+        def val(k, d):
+            return float(values.get(k, part.get(k, d)))
+        if ty in catalog.HOST_SENSORS:
+            _l, pin, ctl, _cl, lo, hi, dflt, _u, mode, k = catalog.HOST_SENSORS[ty]
+            g = pins.get(pin)
+            if g is None:
+                return True
+            v = val(ctl, dflt)
+            if mode == "v":
+                volts = max(0.0, min(3.3, v * k[0] + k[1]))
+                if sess.running: sess.set_voltage(g, volts)
+                else: sess.analog_in[g] = volts
+            else:
+                lvl = (1 if v >= 0.5 else 0) if mode == "high" else (0 if v >= 0.5 else 1)
+                if sess.running: sess.set_gpio(g, lvl)
+                else: sess.inputs[g] = lvl
+            return True
+        if ty == "joystick":
+            for axis, pk in (("axis_x", "vrx"), ("axis_y", "vry")):
+                g = pins.get(pk)
+                if g is not None:
+                    volts = max(0.0, min(3.3, 1.65 + 1.65 * val(axis, 0.0)))
+                    if sess.running: sess.set_voltage(g, volts)
+                    else: sess.analog_in[g] = volts
+            g = pins.get("sw")
+            if g is not None:
+                lvl = 0 if val("pressed", 0) >= 0.5 else 1
+                if sess.running: sess.set_gpio(g, lvl)
+                else: sess.inputs[g] = lvl
+            return True
+        return False
+
     def set_sensor(self, part: str, values: dict, persist: bool = False, origin: str = "user") -> dict:
         """Live sensor values (temperature, humidity, pressure, distance, ax.., gx..). `persist` also
         stores them as the part's start values in espsim.json."""
@@ -851,7 +888,10 @@ class Workspace:
             raise WorkspaceError(f"{part} has no value {', '.join(bad)} (it has: {', '.join(names)})")
         vals = {k: max(names[k].min, min(names[k].max, float(v))) for k, v in values.items()}
         if self.session and self.session.running:
-            self.session.set_part_values(part, vals)
+            if not self._host_sensor_levels(p.part(part), vals, self.session):
+                self.session.set_part_values(part, vals)
+            else:
+                self.session.part_values.setdefault(part, {}).update(vals)
         if persist or not (self.session and self.session.running):
             with self.lock:
                 p.update_part(part, props=vals)
