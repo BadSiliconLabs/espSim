@@ -992,6 +992,17 @@ class Workspace:
         self.session.signals.to_vcd(out, names)
         return {"path": str(out)}
 
+    def power(self, chip_state: str | None = None) -> dict:
+        """A rough power budget: typical currents of the chip and each part from their live state, and battery life."""
+        from .power import estimate
+        p = self._need_project()
+        live = (self.session.parts if self.session and self.session.running else {}) or {}
+        st = self.session.snapshot() if self.session and self.session.running else {}
+        wifi = bool(p.data["sim"].get("wifi")) and bool(self.session and self.session.running)
+        ble = bool(p.data["sim"].get("ble")) and bool(self.session and self.session.running)
+        state = chip_state or ("deep_sleep" if st.get("sleeping") else "active")
+        return estimate(p, live, state, wifi, ble)
+
     def inject_fault(self, part: str, fault: str = "nack", origin: str = "user") -> dict:
         """Make a part misbehave while the simulation runs: "nack" = it stops answering on I2C (a loose wire, a dead
         sensor), "none" = it works again."""

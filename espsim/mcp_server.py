@@ -490,6 +490,14 @@ def export_vcd(path: str | None = None) -> str:
 
 # ---------------------------------------------------------------------- SD card image
 @mcp.tool()
+def power_estimate(chip_state: str = "") -> str:
+    """A rough power budget: the chip's and each part's typical current from what they do now (LEDs lit, backlight,
+    Wi-Fi...), the total, and how many hours the project's battery (a lipo part) would last. chip_state: active,
+    wifi, ble, light_sleep or deep_sleep to see another case. Datasheet-typical values: a guide, not a measurement."""
+    return _j(B.call("power", chip_state=chip_state or None))
+
+
+@mcp.tool()
 def inject_fault(part: str, fault: str = "nack") -> str:
     """Test how the firmware copes with a failing part: fault="nack" makes an I2C part stop answering (as a loose wire
     or a dead sensor would), "none" brings it back."""

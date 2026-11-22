@@ -373,3 +373,14 @@ def test_serial_plotter_parses_samples():
     assert parse("1.5,2e3") == {"1": 1.5, "2": 2000.0}
     assert parse("temp:21.5 hum=40") == {"temp": 21.5, "hum": 40.0}
     assert parse("espOS ready") == {} and parse("") == {}
+
+
+def test_power_estimate():
+    from espsim.power import estimate
+    p = Project.load(str(Path(__file__).parent.parent / "examples" / "kitchen_sink")) if (Path(__file__).parent.parent / "examples" / "kitchen_sink" / "espsim.json").exists() else None
+    if p is None:
+        pytest.skip("no example")
+    on = estimate(p, {q["id"]: {"on": True, "brightness": 1.0, "backlight": True} for q in p.parts}, "active", wifi=True)
+    off = estimate(p, {}, "deep_sleep")
+    assert on["total_ma"] > off["total_ma"] > 0 and on["chip_ma"] == 110.0
+    assert all(r["ma"] >= 0 for r in on["parts"])

@@ -269,6 +269,7 @@ class MainWindow(QMainWindow):
         s.addAction(self.a_shot)
         s.addAction(self.a_rec)
         s.addAction(A("Save Wi-Fi capture (pcap)...", "download", None, self.save_pcap, "The firmware's network traffic, for Wireshark"))
+        s.addAction(A("Power estimate...", None, None, self.power_estimate, "Typical currents of the chip and the parts, battery life"))
         lu = s.addMenu("Live update")
         lu.addAction(self.a_auto_restart)
         lu.addAction(self.a_auto_rebuild)
@@ -836,6 +837,23 @@ class MainWindow(QMainWindow):
             r = self._safe(lambda: self.ws.export_vcd(path))
             if r:
                 self.statusBar().showMessage(f"Exported {r['path']}", 6000)
+
+    def power_estimate(self) -> None:
+        if not self.ws.project:
+            return
+        r = self._safe(self.ws.power)
+        if not r:
+            return
+        lines = [f"chip ({r['chip_state'].replace('_', ' ')}): {r['chip_ma']:.1f} mA"]
+        for p in sorted(r["parts"], key=lambda q: -q["ma"]):
+            if p["ma"] >= 0.05:
+                lines.append(f"{p['id']} ({p['type']}): {p['ma']:.1f} mA" + (f"  - {p['note']}" if p["note"] else ""))
+        lines.append(f"\ntotal from the board's supply: {r['total_ma']:.1f} mA")
+        if r["battery"]:
+            b = r["battery"]
+            lines.append(f"{b['part']} {b['capacity_mah']:.0f} mAh at {b['soc']:.0f}%: about {b['hours']:.1f} h")
+        lines.append("\nTypical datasheet values for what the parts do now: a guide, not a measurement.")
+        QMessageBox.information(self, "Power estimate", "\n".join(lines))
 
     def save_pcap(self) -> None:
         if not self.ws.session:
