@@ -1309,3 +1309,23 @@ void loop() {{ Wire.beginTransmission(0x76); Serial.printf("bme ack %d\\n", Wire
     off = ws.sim_state()["serial_offset"]
     ws.inject_fault("bme", "none")
     assert ws.wait_serial("bme ack 0", 3, since=off)["found"]
+
+
+def test_espos_themes(ws, tmp_path):
+    """config theme: apps built on ui.lua draw in the theme's colours; a bad name is refused."""
+    import shutil
+    import numpy as np
+    proj = tmp_path / "espos"
+    shutil.copytree(paths.ROOT / "examples" / "espos", proj, ignore=shutil.ignore_patterns("build", ".espsim", "sd"))
+    ws.open_project(str(proj))
+    ws.set_sim_config(hostfwd=[])
+    ws.start_sim()
+    assert ws.wait_serial("espOS ready", 90, since=0)["found"]
+    off = ws.sim_state()["serial_offset"]
+    ws.serial_send("config theme light"); ws.run_for(0.5)
+    ws.serial_send("settings"); ws.run_for(2.0)
+    img = np.asarray(ws.display_image("tft").convert("RGB")).astype(int)
+    assert (img[200, 300] > 230).all(), img[200, 300]               # a white background
+    ws.type_text("{ESC}"); ws.run_for(1.0)
+    ws.serial_send("config theme pink")
+    assert ws.wait_serial("theme: dark, light, contrast or amber", 5, since=off)["found"]
