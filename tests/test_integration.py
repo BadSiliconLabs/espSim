@@ -739,3 +739,32 @@ def test_espos_pictures(ws, tmp_path):
     ws.type_text("{ESC}"); ws.run_for(1.0); ws.type_text("{ESC}"); ws.run_for(1.0)
     text = ws.serial_read(off)["text"]
     assert "lua:" not in text and "stack traceback" not in text, text[-400:]
+
+
+def test_espos_organiser_apps(ws, tmp_path):
+    """calendar, units and contacts keep their data in plain files on the card."""
+    import shutil
+    proj = tmp_path / "espos"
+    shutil.copytree(paths.ROOT / "examples" / "espos", proj, ignore=shutil.ignore_patterns("build", ".espsim", "sd"))
+    ws.open_project(str(proj))
+    ws.start_sim()
+    assert ws.wait_serial("espOS ready", 90, since=0)["found"]
+    assert ws.wait_serial("clock set", 20, since=0)["found"]
+    off = ws.sim_state()["serial_offset"]
+
+    def ty(t, s=0.4):
+        ws.type_text(t); ws.run_for(s)
+    ws.serial_send("calendar"); ws.run_for(2)
+    ty("{RIGHT}"); ty("a"); ty("09:30 dentist\n", 1.0); ty("{ESC}", 1)
+    ws.serial_send("units"); ws.run_for(2)
+    ty("{DOWN}"); ty("{DOWN}"); ty("\n", 0.8); ty("2.5\n", 1.0)        # 2.5 km
+    ws.serial_send('lua print("u", 1)'); ty("{ESC}", 1)
+    ws.serial_send("contacts"); ws.run_for(2)
+    ty("a"); ty("Anna Rossi\n"); ty("+39 333 1234567\n"); ty("\n"); ty("BASE\n"); ty("climbing, Sundays\n", 1); ty("{ESC}", 1)
+    text = ws.serial_read(off)["text"]
+    assert "lua:" not in text and "stack traceback" not in text, text[-400:]
+    ws.stop_sim()
+    import datetime
+    cal = ws.sd_read("/calendar.txt")
+    assert re.match(r"\d{4}-\d\d-\d\d 09:30 dentist\n$", cal), cal
+    assert ws.sd_read("/contacts.csv") == 'name,phone,email,mesh,note\nAnna Rossi,+39 333 1234567,,BASE,"climbing, Sundays"\n'
