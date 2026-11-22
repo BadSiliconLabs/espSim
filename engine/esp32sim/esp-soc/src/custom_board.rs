@@ -240,6 +240,7 @@ impl CustomBoard {
         let (chip, addr): (Box<dyn Chip>, i64) = match ty {
             "bh1750" => (Box::new(Bh1750::new(fv("lux", 300.0))), 0x23),
             "sht31" => (Box::new(Sht31::new(fv("temperature", 22.0), fv("humidity", 45.0))), 0x44),
+            "scd40" | "scd41" => (Box::new(Scd40::new(fv("co2", 600.0), fv("temperature", 22.0), fv("humidity", 45.0))), 0x62),
             "aht20" => (Box::new(Aht20::new(fv("temperature", 22.0), fv("humidity", 45.0))), 0x38),
             "ds3231" => (Box::new(Ds3231::new(Clock { cycles: clock.clone(), hz: cpu * 1e6 }, p.get("utc").and_then(Json::as_f64).filter(|v| *v > 0.0), fv("temperature", 24.0))), 0x68),
             "ina219" => (Box::new(Ina219::new(fv("volts", 5.0), fv("current_ma", 120.0), fv("shunt_ohm", 0.1))), 0x40),

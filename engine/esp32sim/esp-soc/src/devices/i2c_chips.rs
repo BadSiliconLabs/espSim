@@ -121,6 +121,41 @@ impl Chip for Sht31 {
     }
 }
 
+// ---------------------------------------------------------------- SCD40 (CO2, temperature, humidity)
+pub struct Scd40 { pub co2: f64, pub temperature: f64, pub humidity: f64, pub reads: u64, running: bool, cmd: Vec<u8>, out: Out }
+impl Scd40 { pub fn new(co2: f64, t: f64, h: f64) -> Self { Self { co2, temperature: t, humidity: h, reads: 0, running: false, cmd: Vec::new(), out: Out::default() } } }
+fn words(ws: &[u16]) -> Vec<u8> { let mut v = Vec::new(); for w in ws { let b = w.to_be_bytes(); v.extend_from_slice(&b); v.push(crc8(&b)); } v }
+impl Chip for Scd40 {
+    fn start(&mut self, read: bool) -> bool { if !read { self.cmd.clear(); } true }
+    fn write(&mut self, b: u8) -> bool {
+        self.cmd.push(b);
+        if self.cmd.len() == 2 {
+            match u16::from_be_bytes([self.cmd[0], self.cmd[1]]) {
+                0x21b1 | 0x21ac => self.running = true,                      // periodic (or low-power periodic)
+                0x3f86 => self.running = false,
+                0xe4b8 => self.out.set(words(&[if self.running { 0x8006 } else { 0x8000 }])),
+                0xec05 => {
+                    let t = (((self.temperature + 45.0) / 175.0) * 65535.0).round().clamp(0.0, 65535.0) as u16;
+                    let h = ((self.humidity / 100.0) * 65535.0).round().clamp(0.0, 65535.0) as u16;
+                    self.out.set(words(&[self.co2.round().clamp(0.0, 40000.0) as u16, t, h]));
+                    self.reads += 1;
+                }
+                0x3682 => self.out.set(words(&[0x1a2b, 0x3c4d, 0x5e6f])),     // the serial number
+                0x2318 => self.out.set(words(&[0x0000])),                     // temperature offset
+                _ => {}
+            }
+        }
+        true
+    }
+    fn read(&mut self) -> u8 { self.out.next() }
+    fn state(&self) -> String { format!("\"co2\":{:.0},\"temperature\":{:.2},\"humidity\":{:.1},\"running\":{},\"reads\":{}", self.co2, self.temperature, self.humidity, self.running, self.reads) }
+    fn input(&mut self, m: &Json) {
+        if let Some(v) = f(m, "co2") { self.co2 = v.clamp(400.0, 5000.0); }
+        if let Some(v) = f(m, "temperature") { self.temperature = v.clamp(-10.0, 60.0); }
+        if let Some(v) = f(m, "humidity") { self.humidity = v.clamp(0.0, 100.0); }
+    }
+}
+
 // ---------------------------------------------------------------- AHT20
 pub struct Aht20 { pub temperature: f64, pub humidity: f64, pub reads: u64, cmd: Vec<u8>, out: Out }
 impl Aht20 { pub fn new(t: f64, h: f64) -> Self { Self { temperature: t, humidity: h, reads: 0, cmd: Vec::new(), out: Out::default() } } }

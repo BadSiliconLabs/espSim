@@ -1630,3 +1630,23 @@ def test_step_while_paused(ws, tmp_path):
     assert r["paused"] and 0.099 <= r["sim_time"] - t1 < 0.125, (t1, r)
     time.sleep(0.5)
     assert abs(ws.sim_state()["sim_time"] - r["sim_time"]) < 0.001, "it stays paused"
+
+
+def test_scd40_with_its_library(ws, tmp_path):
+    """SCD40 through Sensirion's library: periodic measurement, data ready, CO2/temperature/humidity with CRC."""
+    ws.new_project(str(tmp_path / "co2"), template="blink")
+    sda, scl = ws.project.board.i2c_default
+    ws.add_part("scd40", id="co2", pins={"sda": sda, "scl": scl})
+    ws.set_sensor("co2", {"co2": 1234, "temperature": 23.5, "humidity": 51})
+    ws.write_file("sketch/sketch.ino", f"""#include <Wire.h>
+#include <SensirionI2cScd4x.h>
+SensirionI2cScd4x scd;
+void setup() {{ Serial.begin(115200); Wire.begin({sda}, {scl}); scd.begin(Wire, SCD40_I2C_ADDR_62);
+  scd.stopPeriodicMeasurement(); delay(500); Serial.printf("start %d\\n", scd.startPeriodicMeasurement()); }}
+void loop() {{ bool ready = false; scd.getDataReadyStatus(ready);
+  if (ready) {{ uint16_t co2; float t, h; int e = scd.readMeasurement(co2, t, h); Serial.printf("co2=%u t=%.1f h=%.1f e=%d\\n", co2, t, h, e); }}
+  delay(1000); }}
+""")
+    ws.start_sim()
+    assert ws.wait_serial("start 0", 40, since=0)["found"], ws.serial_read(0)["text"][-300:]
+    assert ws.wait_serial(r"co2=1234 t=23\.5 h=51\.0 e=0", 10, since=0)["found"], ws.serial_read(0)["text"][-300:]

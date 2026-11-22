@@ -124,7 +124,7 @@ ESP-IDF `idf-hello`, `idf-blink`. An ESP-IDF project has `"framework": "esp-idf"
 | `ds18b20` | data | 1-Wire: reset/presence, Search/Read/Match/Skip ROM, conversion, scratchpad with CRC, resolution. |
 | `hcsr04` | trig, echo | Echo pulse width from the distance (2..400 cm; out of range = 38 ms). |
 | `max98357a` | bclk, lrc, din | I2S speaker: what the firmware plays comes out of the PC's speakers; `save_audio` writes a WAV. |
-| `bh1750`, `sht31`, `aht20`, `ds3231`, `ina219`, `ads1115`, `at24c32`, `mcp4725`, `pcf8574`, `mcp23017`, `pca9685` | sda, scl | I2C chips as their usual libraries expect: light, humidity, RTC (emulated time), current, ADC, EEPROM, DAC, I/O expanders, 16-channel PWM. |
+| `bh1750`, `sht31`, `aht20`, `scd40`, `ds3231`, `ina219`, `ads1115`, `at24c32`, `mcp4725`, `pcf8574`, `mcp23017`, `pca9685` | sda, scl | I2C chips as their usual libraries expect: light, humidity, RTC (emulated time), current, ADC, EEPROM, DAC, I/O expanders, 16-channel PWM. |
 | `74hc595` | ser, srclk, rclk | Shift registers (`chain`), outputs shown on the part. |
 | `dc_motor` | in1, in2, (en) | A motor driver channel: direction and PWM speed. |
 | `joystick`, `pir`, `reed_switch`, `hall_sensor`, `tilt_switch`, `flame_sensor`, `soil_moisture`, `rain_sensor`, `mq2_gas`, `sound_sensor`, `uv_sensor` | (one pin; joystick three) | Simple sensors driven from the host: a level or a voltage from their controls. |
