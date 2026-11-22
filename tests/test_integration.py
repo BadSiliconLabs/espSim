@@ -1613,3 +1613,20 @@ def test_espos_adventure(ws, tmp_path):
     ws.type_text(" "); ws.run_for(1.0)
     text = ws.serial_read(off)["text"]
     assert "lua:" not in text and "stack traceback" not in text, text[-400:]
+
+
+def test_step_while_paused(ws, tmp_path):
+    """step(ms) runs that long and pauses again: exactly for a short step, within a push interval for a long one."""
+    ws.new_project(str(tmp_path / "st"), template="blink")
+    ws.start_sim()
+    assert ws.wait_serial("blink ready", 30, since=0)["found"]
+    ws.pause()
+    time.sleep(0.3)
+    t0 = ws.sim_state()["sim_time"]
+    r = ws.step(5)
+    assert r["paused"] and abs((r["sim_time"] - t0) - 0.005) < 0.0015, (t0, r)
+    t1 = r["sim_time"]
+    r = ws.step(100)
+    assert r["paused"] and 0.099 <= r["sim_time"] - t1 < 0.125, (t1, r)
+    time.sleep(0.5)
+    assert abs(ws.sim_state()["sim_time"] - r["sim_time"]) < 0.001, "it stays paused"

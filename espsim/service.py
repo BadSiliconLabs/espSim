@@ -1053,6 +1053,13 @@ class Workspace:
         self.log(origin, "fault", f"{part}: {fault}")
         return {"part": part, "fault": fault}
 
+    def step(self, ms: float = 1.0, origin: str = "user") -> dict:
+        """Run `ms` emulated milliseconds, then pause (to look at a moment closely)."""
+        s = self._sess()
+        t = s.step(ms)
+        self.log(origin, "step", f"{ms:g} ms -> t = {t:.4f} s")
+        return {"sim_time": t, "paused": s.paused}
+
     def set_speed(self, speed: float, origin: str = "user") -> dict:
         """How fast the simulation runs: emulated seconds per wall second (0.01..100; 1 = real time)."""
         s = self._sess()

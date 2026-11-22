@@ -134,7 +134,7 @@ Done so far from this list: `mcp23017`, `pca9685`, `74hc595`, `dc_motor`, `ir_re
 - [ ] Import a Fritzing file or a KiCad netlist.
 - [x] **Serial plotter:** the Plotter tab graphs numbers printed on the serial port (Arduino plotter format).
 - [x] **Speed control:** x0.1 to x10 in the toolbar (`set_speed` over MCP); the engine paces to the chosen factor.
-- [ ] Stepping one frame or one millisecond at a time.
+- [x] Stepping: Simulation > Step 1/10/100 ms (F6), `step` over MCP; it pauses again at the end.
 - [ ] **Saved states:** snapshot and restore the whole simulation, with a "rewind" of the last seconds.
 - [x] **Faults:** an I2C part that stops answering (`inject_fault part nack/none` over MCP).
 - [x] The I2C fault from the GUI (a checkbox in the part's properties).

@@ -519,6 +519,13 @@ def inject_fault(part: str, fault: str = "nack") -> str:
 
 
 @mcp.tool()
+def step(ms: float = 1.0) -> str:
+    """Run the simulation for `ms` emulated milliseconds and pause it there (pause_simulation first, then step to
+    move through a moment: a short step ends exactly, a long one within 20 ms)."""
+    return _j(B.call("step", ms=ms))
+
+
+@mcp.tool()
 def set_speed(speed: float) -> str:
     """Run the simulation faster or slower than real time: emulated seconds per wall second (0.1 slow motion, 1 real
     time, 10 ten times faster if the PC keeps up; get_sim_state's stat shows the speed reached)."""

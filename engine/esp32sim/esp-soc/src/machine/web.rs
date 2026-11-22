@@ -172,6 +172,13 @@ impl<S: Soc> Machine<S> {
                 }
             }
         }
+        if let Some(t) = self.ws.step_until {
+            if self.bus.cycles() >= t {
+                self.ws.step_until = None;
+                self.ws.paused = true;
+                w.send_text(&format!("{{\"t\":\"paused\",\"v\":true,\"time\":{:.6}}}", self.seconds()));
+            }
+        }
         loop {
         for m in w.poll_incoming() {
             let Ok(message) = parse_json(&m) else { continue };
@@ -219,6 +226,16 @@ impl<S: Soc> Machine<S> {
                     }
                 }
                 "pause" => { self.ws.paused = true; w.send_text(&format!("{{\"t\":\"paused\",\"v\":true,\"time\":{:.6}}}", self.seconds())); }
+                // espSim: run `us` emulated microseconds, then pause (the next push is moved to that moment)
+                "step" => {
+                    let us: f64 = field("us").and_then(|x| x.parse().ok()).unwrap_or(1000.0);
+                    let target = self.bus.cycles() + (us.max(1.0) * S::CPU_HZ as f64 / 1e6) as u64;
+                    self.ws.step_until = Some(target);
+                    // a short step: the next push (and this check) comes exactly at its end; a long one ends at
+                    // the first push after it (within one push interval, 20 ms)
+                    if target.saturating_sub(self.bus.cycles()) < self.ws.push_interval { self.ws.last_push_cycles = target - self.ws.push_interval; }
+                    if self.ws.paused { self.ws.paused = false; self.rt_resync(); w.send_text("{\"t\":\"paused\",\"v\":false}"); }
+                }
                 "resume" => { if self.ws.paused { self.ws.paused = false; self.rt_resync(); w.send_text("{\"t\":\"paused\",\"v\":false}"); } }
                 "knobpress" => { let v = field("v").unwrap_or_default() == "1"; if let Some(sw) = self.bus.board_ref().named_pin("sw") { self.bus.gpio_set_input(sw, !v); *self.bus.irq_dirty() = true; } }
                 "knob" => {

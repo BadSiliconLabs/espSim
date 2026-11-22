@@ -326,10 +326,23 @@ class SimSession:
         elif t == "paused":
             with self._cond:
                 self.paused = bool(j.get("v"))
+                if "time" in j:
+                    self.sim_time = float(j["time"])
                 self._cond.notify_all()
             self._emit("paused", self.paused)
         else:
             self._emit("message", j)
+
+    def step(self, ms: float, timeout: float = 10.0) -> float:
+        """Run `ms` emulated milliseconds and pause again (from a pause or while running). Returns the time."""
+        with self._cond:
+            self.paused = False                       # until the engine says it paused at the step's end
+        self.send({"t": "step", "us": max(1.0, float(ms) * 1000.0)})
+        deadline = time.time() + timeout
+        with self._cond:
+            while not self.paused and self.running and time.time() < deadline:
+                self._cond.wait(0.05)
+        return self.sim_time
 
     def set_speed(self, x: float) -> None:
         """Emulated seconds per wall second: 1 real time, 0.1 slow motion, 10 as fast as the PC allows up to 10x."""
