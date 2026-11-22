@@ -1612,11 +1612,18 @@ def test_espos_adventure(ws, tmp_path):
     ws.start_sim()
     assert ws.wait_serial("espOS ready", 90, since=0)["found"]
     off = ws.sim_state()["serial_offset"]
-    ws.serial_send("adventure"); ws.run_for(1.5)
+    ws.serial_send("adventure lighthouse"); ws.run_for(1.5)
     for cmd in ("n", "n", "s", "e", "take matches", "w", "n", "e", "take key", "look logbook", "w", "n", "d", "take oil",
                 "u", "u", "u", "use oil", "use matches"):
         ws.type_text(cmd + "\n"); ws.run_for(0.4)
     assert ws.wait_serial("adventure: won The Lighthouse", 5, since=off)["found"], ws.serial_read(off)["text"][-300:]
+    ws.type_text(" "); ws.run_for(1.0)
+    # the second story, chosen from the list (The Observatory sorts after The Lighthouse)
+    ws.serial_send("adventure"); ws.run_for(1.5)
+    ws.type_text("{DOWN}"); ws.run_for(0.3); ws.type_text("\n"); ws.run_for(1.0)
+    for cmd in ("w", "take crank", "e", "n", "n", "take key", "n", "take note", "e", "take fuse", "w", "u", "use fuse", "use crank"):
+        ws.type_text(cmd + "\n"); ws.run_for(0.4)
+    assert ws.wait_serial("adventure: won The Observatory", 5, since=off)["found"], ws.serial_read(off)["text"][-300:]
     ws.type_text(" "); ws.run_for(1.0)
     text = ws.serial_read(off)["text"]
     assert "lua:" not in text and "stack traceback" not in text, text[-400:]
