@@ -1145,3 +1145,29 @@ def test_espos_hexcalc(ws, tmp_path):
     assert "lua:" not in text and "stack traceback" not in text, text[-400:]
     ws.serial_send('lua print("hx", 0xF0 | 0xA, (0xFA << 4))')
     assert ws.wait_serial(r"hx\t250\t4000", 5, since=off)["found"]
+
+
+def test_espos_sheet(ws, tmp_path):
+    """sheet: numbers, a SUM formula and a reference, saved as CSV with the formulas as typed."""
+    import shutil
+    proj = tmp_path / "espos"
+    shutil.copytree(paths.ROOT / "examples" / "espos", proj, ignore=shutil.ignore_patterns("build", ".espsim", "sd"))
+    ws.open_project(str(proj))
+    ws.set_sim_config(hostfwd=[])
+    ws.start_sim()
+    assert ws.wait_serial("espOS ready", 90, since=0)["found"]
+    off = ws.sim_state()["serial_offset"]
+
+    def ty(t, s=0.4):
+        ws.type_text(t); ws.run_for(s)
+    ws.serial_send("sheet"); ws.run_for(1.5)
+    for v in ("12", "30", "0.5"):
+        ty("\n"); ty(v + "\n", 0.6)
+    ty("\n"); ty("=SUM(A1:A3)\n", 0.6)
+    ty("{RIGHT}"); ty("{UP}"); ty("\n"); ty("=A4*2\n", 0.8)
+    ws.display_image("tft").save(tmp_path / "sheet.png")
+    ty("s"); ty("/sd/t.csv\n", 1.0); ty("{ESC}", 1.0)
+    text = ws.serial_read(off)["text"]
+    assert "lua:" not in text and "stack traceback" not in text, text[-400:]
+    ws.stop_sim()
+    assert ws.sd_read("/t.csv") == "12,\n30,\n0.5,\n=SUM(A1:A3),=A4*2\n"
