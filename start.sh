@@ -89,6 +89,10 @@ if [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ]; then
   echo "No graphical display found (DISPLAY / WAYLAND_DISPLAY): run this from a desktop session."
   exit 1
 fi
+if [ -f .gitmodules ] && [ ! -e examples/espos/sketch ]; then
+  say "Fetching espOS (examples/espos, a git submodule)"
+  git submodule update --init examples/espos
+fi
 say "Starting espSim with $PROJECT"
 echo "Press Run (F5): it builds the firmware first (a minute or two the first time)."
 exec ./espsim.sh "$PROJECT"

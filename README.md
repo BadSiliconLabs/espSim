@@ -121,7 +121,8 @@ while it runs; when stopped they set the start values. Each sensor tile shows ho
 Clicking a display that has a touch controller touches it. `examples/sensors` uses all sensors with their usual
 Arduino libraries. `examples/motion` uses the LED drivers, the encoder and both steppers.
 
-`examples/espos` is a small operating environment on an ESP32-S3 N16R8 (8 MB PSRAM): a TFT, an SD card, and a QWERTY
+`examples/espos` is [espOS](https://github.com/BadSiliconLabs/espOS), included as a git submodule (clone espSim with
+`--recurse-submodules`, or run `git submodule update --init`; `./start.sh` does it for you). It is a small operating environment on an ESP32-S3 N16R8 (8 MB PSRAM): a TFT, an SD card, and a QWERTY
 keyboard made of three 4x4 keypads behind a TCA8418 I2C keypad controller, a rotary encoder as a scroll wheel, a
 power button (deep sleep, woken by the button) and a LiPo cell behind a TP4056 charger, measured by a MAX17048 fuel gauge (status bar, `battery`
 command and app, low-battery warnings, power-off when empty). It has a shell (serial and keyboard, colours, history, TAB

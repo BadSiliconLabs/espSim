@@ -1,0 +1,3 @@
+[submodule "examples/espos"]
+	path = examples/espos
+	url = https://github.com/BadSiliconLabs/espOS.git
