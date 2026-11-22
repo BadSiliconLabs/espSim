@@ -124,6 +124,11 @@ ESP-IDF `idf-hello`, `idf-blink`. An ESP-IDF project has `"framework": "esp-idf"
 | `ds18b20` | data | 1-Wire: reset/presence, Search/Read/Match/Skip ROM, conversion, scratchpad with CRC, resolution. |
 | `hcsr04` | trig, echo | Echo pulse width from the distance (2..400 cm; out of range = 38 ms). |
 | `max98357a` | bclk, lrc, din | I2S speaker: what the firmware plays comes out of the PC's speakers; `save_audio` writes a WAV. |
+| `bh1750`, `sht31`, `aht20`, `ds3231`, `ina219`, `ads1115`, `at24c32`, `mcp4725`, `pcf8574`, `mcp23017`, `pca9685` | sda, scl | I2C chips as their usual libraries expect: light, humidity, RTC (emulated time), current, ADC, EEPROM, DAC, I/O expanders, 16-channel PWM. |
+| `74hc595` | ser, srclk, rclk | Shift registers (`chain`), outputs shown on the part. |
+| `dc_motor` | in1, in2, (en) | A motor driver channel: direction and PWM speed. |
+| `joystick`, `pir`, `reed_switch`, `hall_sensor`, `tilt_switch`, `flame_sensor`, `soil_moisture`, `rain_sensor`, `mq2_gas`, `sound_sensor`, `uv_sensor` | (one pin; joystick three) | Simple sensors driven from the host: a level or a voltage from their controls. |
+| `tdeck_keyboard`, `cardputer_keyboard` | I2C / 3+7 pins | The T-Deck's I2C keyboard and the Cardputer's 74HC138 matrix. |
 | `ir_receiver` | out | NEC frames from a remote (set `code`); works with IRremote. |
 | `hx711` | dout, sck | Load cell reading from the weight (`grams`); works with the HX711 library (`begin(dout, sck, true)` on the ESP32). |
 | `gps` | tx (rx) | NEO-6M style: NMEA (RMC, VTG, GGA, GSA, GSV) once a second on a UART, 9600 baud; position, speed, satellites and fix are live controls; `route` drives along a path. |
