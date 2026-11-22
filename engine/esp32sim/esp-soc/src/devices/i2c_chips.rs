@@ -612,9 +612,60 @@ impl Chip for TdeckKbd {
     }
 }
 
+// ---------------------------------------------------------------- M5Stack CardKB (I2C 0x5F)
+/// Each read gives one byte: the next key's code, or 0. Codes as in M5Stack's firmware: ASCII, 27 ESC, 8 BKSP,
+/// 127 DEL (SHIFT+BKSP), 9 TAB, 13 ENTER, 180-183 LEFT UP DOWN RIGHT, and FN+key = 128 + the key's place in its map.
+pub struct CardKb { queue: std::collections::VecDeque<u8>, pub typed: u64, fresh: bool }
+impl CardKb { pub fn new() -> Self { Self { queue: Default::default(), typed: 0, fresh: false } } }
+impl Default for CardKb { fn default() -> Self { Self::new() } }
+/// the keys in the order of the CardKB firmware's KeyMap (FN+key = 128 + index); "" is a gap
+const CARDKB_KEYS: [&str; 48] = ["ESC", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "BKSP",
+    "TAB", "q", "w", "e", "r", "t", "y", "u", "i", "o", "p", "",
+    "LEFT", "UP", "a", "s", "d", "f", "g", "h", "j", "k", "l", "ENTER",
+    "DOWN", "RIGHT", "z", "x", "c", "v", "b", "n", "m", ",", ".", "SPACE"];
+impl Chip for CardKb {
+    fn start(&mut self, read: bool) -> bool { if read { self.fresh = true; } true }
+    fn write(&mut self, _b: u8) -> bool { true }
+    fn read(&mut self) -> u8 {
+        // one key per read transaction, as the CardKB's firmware answers
+        if self.fresh { self.fresh = false; self.queue.pop_front().unwrap_or(0) } else { 0 }
+    }
+    fn state(&self) -> String { format!("\"queued\":{},\"typed\":{}", self.queue.len(), self.typed) }
+    fn input(&mut self, m: &Json) {
+        let push = |b: u8, q: &mut std::collections::VecDeque<u8>| { q.push_back(b); };
+        if let Some(t) = m.get("text").and_then(Json::as_str) {
+            for b in t.bytes() { push(if b == b'\n' { 13 } else { b }, &mut self.queue); self.typed += 1; }
+        }
+        if let Some(k) = m.get("key").and_then(Json::as_str) {
+            let code = if let Some(f) = k.strip_prefix("FN+") {
+                CARDKB_KEYS.iter().position(|x| x.eq_ignore_ascii_case(f)).map(|i| 128 + i as u8)
+            } else {
+                match k {
+                    "ESC" => Some(27), "BKSP" => Some(8), "DEL" => Some(127), "TAB" => Some(9), "ENTER" => Some(13),
+                    "SPACE" => Some(b' '), "LEFT" => Some(180), "UP" => Some(181), "DOWN" => Some(182), "RIGHT" => Some(183),
+                    k if k.len() == 1 => Some(k.as_bytes()[0]),
+                    _ => None,
+                }
+            };
+            if let Some(c) = code { push(c, &mut self.queue); self.typed += 1; }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cardkb_gives_one_key_per_read() {
+        let mut k = CardKb::new();
+        k.input(&crate::json::parse_json(r#"{"text":"ab"}"#).unwrap());
+        k.input(&crate::json::parse_json(r#"{"key":"UP"}"#).unwrap());
+        k.input(&crate::json::parse_json(r#"{"key":"FN+ESC"}"#).unwrap());
+        let mut got = vec![];
+        for _ in 0..5 { k.start(true); got.push(k.read()); k.read(); }
+        assert_eq!(got, vec![b'a', b'b', 181, 128, 0]);
+    }
 
     #[test]
     fn sht31_measurement_has_valid_crc_and_values() {

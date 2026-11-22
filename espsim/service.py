@@ -808,7 +808,18 @@ class Workspace:
         e.g. "{UP}" or "{ESC}", press that key; '\n' presses ENTER."""
         import re as _re
         m = self.keyboard_map()
-        tokens = _re.findall(r"\{[A-Z_]+\}|.", text, _re.S) + (["\n"] if enter else [])
+        tokens = _re.findall(r"\{[A-Z_+]+\}|.", text, _re.S) + (["\n"] if enter else [])
+        # no key matrix, but a keyboard that sends characters over I2C (CardKB, T-Deck): type through that
+        p = self._need_project()
+        kb = next((x["id"] for x in p.parts if x["type"] in ("cardkb", "tdeck_keyboard")), None)
+        if not m and kb:
+            for t in tokens:
+                key = t[1:-1] if t.startswith("{") and len(t) > 2 else ("ENTER" if t == "\n" else None)
+                self._sess().send({"t": "part", "id": kb, **({"key": key} if key else {"text": t})})
+                self._sess().run_for(max(0.02, ms / 1000))
+            if origin != "silent":
+                self.log(origin, "type", repr(text[:60]) + (" + ENTER" if enter else ""))
+            return {"typed": len(tokens), "missing": []}
         missing = []
         for t in tokens:
             key = t[1:-1] if t.startswith("{") and len(t) > 2 else ("ENTER" if t == "\n" else t)
@@ -900,9 +911,9 @@ class Workspace:
         return {"part": part, "values": vals}
 
     def type_on_part(self, part: str, text: str, origin: str = "user") -> dict:
-        """Characters for a part that takes text (the T-Deck keyboard)."""
+        """Characters for a part that takes text (the T-Deck keyboard, the CardKB)."""
         p = self._need_project()
-        if p.part(part)["type"] not in ("tdeck_keyboard",):
+        if p.part(part)["type"] not in ("tdeck_keyboard", "cardkb"):
             raise WorkspaceError(f"{part} does not take text")
         if not (self.session and self.session.running):
             raise WorkspaceError("the simulation is not running")

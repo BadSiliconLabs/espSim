@@ -140,12 +140,12 @@ class Inspector(QScrollArea):
                 fault.setToolTip("Every block write is refused, as on a worn-out card")
                 fault.toggled.connect(lambda on: self.partText.emit(part["id"], "fault", "write_fail" if on else "none"))
                 self.lay.addWidget(fault)
-            if spec.type in ("tdeck_keyboard", "meshtastic"):
-                box = QGroupBox("Type on it" if spec.type == "tdeck_keyboard" else "A node says")
+            if spec.type in ("tdeck_keyboard", "cardkb", "meshtastic"):
+                box = QGroupBox("A node says" if spec.type == "meshtastic" else "Type on it")
                 bl = QVBoxLayout(box)
                 line = QLineEdit()
                 line.setPlaceholderText("text, then Enter (while the simulation runs)")
-                what = "type" if spec.type == "tdeck_keyboard" else "say"
+                what = "say" if spec.type == "meshtastic" else "type"
                 def send(line=line, what=what):
                     t = line.text()
                     if t:

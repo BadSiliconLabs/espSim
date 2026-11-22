@@ -1763,3 +1763,29 @@ void loop() {
     ws.inject_fault("sd", "none")
     ws.run_for(1.5)
     assert size() > n1, "writes work again"
+
+
+def test_espos_cardkb(ws, tmp_path):
+    """espOS with an M5Stack CardKB instead of the TCA8418 keyboard: found at boot, typing, arrows, FN layer."""
+    import json as _json
+    import shutil
+    proj = tmp_path / "espos"
+    shutil.copytree(paths.ROOT / "examples" / "espos", proj, ignore=shutil.ignore_patterns("build", ".espsim", "sd"))
+    cfg = _json.loads((proj / "espsim.json").read_text())
+    cfg["parts"] = [p for p in cfg["parts"] if p["type"] not in ("keypad", "tca8418")]
+    cfg["parts"].append({"id": "cardkb", "type": "cardkb", "pins": {"sda": 1, "scl": 2}, "x": 574, "y": 430})
+    (proj / "espsim.json").write_text(_json.dumps(cfg, indent=2))
+    ws.open_project(str(proj))
+    ws.set_sim_config(hostfwd=[])
+    ws.start_sim()
+    assert ws.wait_serial("keyboard: CardKB found", 90, since=0)["found"], ws.serial_read(0)["text"][-400:]
+    assert ws.wait_serial("espOS ready", 60, since=0)["found"]
+    ws.run_for(1.0)
+    off = ws.sim_state()["serial_offset"]
+    ws.type_text("echo card\n"); ws.run_for(1.0)
+    assert ws.wait_serial(r"\ncard\r?\n", 5, since=off)["found"], ws.serial_read(off)["text"][-300:]
+    off = ws.sim_state()["serial_offset"]
+    ws.type_text("{UP}\n"); ws.run_for(1.0)                     # the history: the same command again
+    assert ws.wait_serial(r"\ncard\r?\n", 5, since=off)["found"], ws.serial_read(off)["text"][-300:]
+    ws.type_text("{FN+ESC}"); ws.run_for(2.0)                   # FN+ESC: a screenshot, through espOS's FN layer
+    assert ws.wait_serial(r"screenshot|/sd/shots", 5, since=off)["found"], ws.serial_read(off)["text"][-300:]

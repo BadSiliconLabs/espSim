@@ -250,6 +250,7 @@ impl CustomBoard {
             "at24c32" => (Box::new(At24::new(p.i64_or("size", 4096) as usize)), 0x50),
             "mcp4725" => (Box::new(Mcp4725::new(fv("vref", 3.3))), 0x60),
             "tdeck_keyboard" => (Box::new(TdeckKbd::new()), 0x55),
+            "cardkb" => (Box::new(CardKb::new()), 0x5F),
             "mcp23017" => {
                 let mut x = Mcp23017::new();
                 for i in 0..16 { if fv(&format!("p{i}"), 1.0) < 0.5 { x.inputs &= !(1 << i); } }

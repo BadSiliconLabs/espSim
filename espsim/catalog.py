@@ -342,6 +342,11 @@ _add(PartSpec("tdeck_keyboard", "T-Deck keyboard (I2C 0x55)", "Input",
               "with type_on_part over MCP.",
               I2C_PINS, (PropSpec("addr", "int", 0x55),), size=(110, 50)))
 
+_add(PartSpec("cardkb", "M5Stack CardKB (I2C 0x5F)", "Input",
+              "M5Stack's 50-key card keyboard: each I2C read returns the next key (0 = none): ASCII, 27 ESC, 8 BKSP, 13 ENTER, "
+              "180-183 arrows, FN+key from 128. Typing in espSim goes to it when there's no key matrix.",
+              I2C_PINS, (PropSpec("addr", "int", 0x5F),), size=(120, 76)))
+
 CARDPUTER_KEYS = ("` 1 2 3 4 5 6 7 8 9 0 - = BKSP TAB q w e r t y u i o p [ ] \\ "
                   "FN SHIFT a s d f g h j k l ; ' ENTER CTRL OPT ALT z x c v b n m , . / SPACE")
 _add(PartSpec("cardputer_keyboard", "M5Stack Cardputer keyboard (74HC138 matrix)", "Input",
