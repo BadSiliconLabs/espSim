@@ -1090,6 +1090,13 @@ class Workspace:
         if rec is not None:
             self._last_recording = rec
             rec["end"] = self.session.sim_time if self.session else rec["t0"]
+            rec["screens"] = {}
+            if self.session:
+                for pid in (q["id"] for q in self._need_project().parts if catalog.PARTS.get(q.get("type")) and catalog.PARTS[q["type"]].display):
+                    try:
+                        rec["screens"][pid] = self.display_image(pid)
+                    except Exception:
+                        pass
             rec["serial"] = self.session.serial_text(rec["serial0"], 200000)[0] if self.session else ""
         return {"recording": False, "steps": len(rec["steps"]) if rec else 0}
 
@@ -1116,11 +1123,18 @@ class Workspace:
             body.append(f"        ws.{name}({args})")
         body.append(f"        ws.run_for({max(0.2, rec['end'] - t):.3f})")
         body.append("        out = ws.serial_read(0, 1000000)[\"text\"]")
+        for pid, img in (rec.get("screens") or {}).items():
+            ref = out.with_name(f"{out.stem}_{pid}.png")
+            img.save(ref)
+            body.insert(1, "import numpy as np\nfrom PIL import Image") if "import numpy" not in body[1] else None
+            body.append(f"        ref = np.asarray(Image.open({str(ref)!r}).convert('RGB')).astype(int)")
+            body.append(f"        now = np.asarray(ws.display_image({pid!r}).convert('RGB')).astype(int)")
+            body.append(f"        assert now.shape == ref.shape and np.abs(now - ref).mean() < 6, 'the {pid} screen differs'")
         for l in lines:
             body.append(f"        assert {l!r} in out")
         body += ["    finally:", "        ws.stop_sim()", "        ws.watcher.stop()", ""]
         out.write_text("\n".join(body))
-        return {"path": str(out), "steps": len(rec["steps"]), "checks": len(lines)}
+        return {"path": str(out), "steps": len(rec["steps"]), "checks": len(lines) + len(rec.get("screens") or {})}
 
 
 def _recorded(name):

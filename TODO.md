@@ -144,7 +144,7 @@ Done so far from this list: `gps`, `meshtastic`, `max98357a`, and the I2C chips 
 - [ ] **Coverage and profiling:** which functions run and how long they take.
 - [x] **Recorded tests:** Simulation > Record a test (`record_test`, `save_recorded_test`): the inputs with their
       times, written as a pytest file that replays them and checks the firmware's last lines.
-- [ ] Screen checks in recorded tests (compare a display against a saved picture).
+- [x] Screen checks in recorded tests (each display at the end, compared with a saved picture).
 - [ ] **VS Code extension** that opens a project in espSim and shows the board in a panel.
 - [x] **Share a project:** File > Share as zip / Open a shared zip (`export_project` / `import_project` over MCP).
 - [ ] **Dark and light themes;** high-DPI icons.

@@ -1425,21 +1425,25 @@ def test_espos_vault_and_crypt(ws, tmp_path):
 
 def test_record_and_replay_a_test(ws, tmp_path):
     """record_test notes the inputs with their times; save_recorded_test writes a pytest file that replays them."""
-    ws.new_project(str(tmp_path / "rec"), template="blink")
+    ws.new_project(str(tmp_path / "rec"), template="oled")
+    ws.add_part("button", id="btn1", pins={"io": 0})
+    ws.write_file("sketch/sketch.ino", ws.read_file("sketch/sketch.ino").replace(
+        "void setup() {", "void setup() {\n  pinMode(0, INPUT_PULLUP);").replace(
+        "void loop() {", "int presses = 0; bool lastb = true;\nvoid loop() {\n  bool b = digitalRead(0); if (!b && lastb) Serial.printf(\"pressed %d times\\n\", ++presses); lastb = b;"))
     ws.start_sim()
-    assert ws.wait_serial("blink ready", 30, since=0)["found"]
+    ws.run_for(1.5)
     ws.record_test(True)
-    ws.run_for(0.5)
-    ws.press("btn1", 100)
-    ws.run_for(0.5)
-    ws.press("btn1", 100)
+    ws.run_for(0.8)
+    ws.press("btn1", 400)
+    ws.run_for(0.8)
+    ws.press("btn1", 400)
     ws.run_for(0.5)
     assert ws.wait_serial("pressed 2 times", 5, since=0)["found"]
     r = ws.record_test(False)
     assert r["steps"] == 2
     saved = ws.save_recorded_test()
     code = Path(saved["path"]).read_text()
-    assert code.count("ws.press(") == 2 and "pressed 2 times" in code, code
+    assert code.count("ws.press(") == 2 and "pressed 2 times" in code and "the oled screen differs" in code, code
     ws.stop_sim()
     ns = {}
     exec(compile(code, saved["path"], "exec"), ns)
