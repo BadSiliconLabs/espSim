@@ -269,6 +269,9 @@ class MainWindow(QMainWindow):
         s.addAction(self.a_shot)
         s.addAction(self.a_rec)
         s.addAction(A("Save Wi-Fi capture (pcap)...", "download", None, self.save_pcap, "The firmware's network traffic, for Wireshark"))
+        self.a_rectest = A("Record a test", None, None, self.toggle_record_test,
+                           "Note the inputs you give the simulation, then save them as a pytest file", checkable=True)
+        s.addAction(self.a_rectest)
         s.addAction(A("Power estimate...", None, None, self.power_estimate, "Typical currents of the chip and the parts, battery life"))
         lu = s.addMenu("Live update")
         lu.addAction(self.a_auto_restart)
@@ -837,6 +840,24 @@ class MainWindow(QMainWindow):
             r = self._safe(lambda: self.ws.export_vcd(path))
             if r:
                 self.statusBar().showMessage(f"Exported {r['path']}", 6000)
+
+    def toggle_record_test(self, on: bool) -> None:
+        if on:
+            if not self._safe(lambda: self.ws.record_test(True)):
+                self.a_rectest.setChecked(False)
+            else:
+                self.statusBar().showMessage("Recording a test: use the simulation, then Simulation > Record a test again", 8000)
+            return
+        r = self._safe(lambda: self.ws.record_test(False))
+        if not r:
+            return
+        default = str(self.ws.project.root / "tests" / "test_recorded.py")
+        Path(default).parent.mkdir(exist_ok=True)
+        path, _ = QFileDialog.getSaveFileName(self, f"Save the test ({r['steps']} inputs)", default, "Python (*.py)")
+        if path:
+            s = self._safe(lambda: self.ws.save_recorded_test(path))
+            if s:
+                self.statusBar().showMessage(f"Saved {s['path']}: {s['steps']} inputs, {s['checks']} checks (run it with pytest)", 10000)
 
     def power_estimate(self) -> None:
         if not self.ws.project:

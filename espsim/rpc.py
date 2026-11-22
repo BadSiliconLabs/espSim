@@ -28,7 +28,7 @@ METHODS = {
     "stop_sim": True, "erase_sim_flash": True, "restart_sim": True, "rebuild_and_restart": True, "sim_state": False, "pause": True, "resume": True,
     "reset": True, "press": True, "release": True, "set_switch": True, "set_input": True, "set_voltage": True,
     "serial_send": True, "touch": True, "set_sensor": True, "radio_say": True, "type_on_part": True, "turn_encoder": True, "press_key": True, "type_keys": True, "type_text": True, "serial_read": False, "wait_serial": False, "run_for": False, "screenshot": False,
-    "start_recording": True, "stop_recording": True, "signals": False, "measure": False, "decode": False, "bus_log": False, "export_vcd": False, "export_sigrok": False, "save_audio": False, "set_speed": True, "inject_fault": True, "power": False, "save_pcap": False, "export_project": False, "import_project": True, "import_wokwi": True,
+    "start_recording": True, "stop_recording": True, "signals": False, "measure": False, "decode": False, "bus_log": False, "export_vcd": False, "export_sigrok": False, "save_audio": False, "set_speed": True, "inject_fault": True, "power": False, "record_test": True, "save_recorded_test": False, "save_pcap": False, "export_project": False, "import_project": True, "import_wokwi": True,
     "list_ports": False, "sd_list": False, "sd_read": False, "sd_write": True, "sd_delete": True, "sd_import": True, "flash": True, "recent_projects": False, "activity_log": False,
 }
 

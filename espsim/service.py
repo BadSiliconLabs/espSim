@@ -1076,3 +1076,71 @@ class Workspace:
         self.log(origin, "flash " + ("done" if ok else "FAILED"), port)
         self.emit("flash_done", ok)
         return {"ok": ok, "port": port, "output": text}
+
+    # ------------------------------------------------------------------ recorded tests
+    def record_test(self, on: bool = True, origin: str = "user") -> dict:
+        """Start (on) or stop recording the inputs given to the running simulation, to save them as a test."""
+        if on:
+            if not (self.session and self.session.running):
+                raise WorkspaceError("start the simulation first")
+            self._recording = {"t0": self.session.sim_time, "steps": [], "serial0": self.session.serial_total}
+            return {"recording": True}
+        rec = getattr(self, "_recording", None)
+        self._recording = None
+        if rec is not None:
+            self._last_recording = rec
+            rec["end"] = self.session.sim_time if self.session else rec["t0"]
+            rec["serial"] = self.session.serial_text(rec["serial0"], 200000)[0] if self.session else ""
+        return {"recording": False, "steps": len(rec["steps"]) if rec else 0}
+
+    def save_recorded_test(self, path: str | None = None) -> dict:
+        """The last recording as a pytest file: the same inputs at the same emulated times, then checks that the
+        last lines the firmware printed show up again."""
+        rec = getattr(self, "_last_recording", None)
+        if not rec:
+            raise WorkspaceError("nothing recorded (record_test on, use the simulation, record_test off)")
+        p = self._need_project()
+        out = Path(path) if path else p.root / "tests" / "test_recorded.py"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        lines = [l.strip() for l in rec["serial"].splitlines() if len(l.strip()) >= 4][-3:]
+        body = ['"""Recorded with espSim (Simulation > Record a test). Run: pytest ' + out.name + '"""',
+                "from espsim.service import Workspace", "", "PROJECT = " + repr(str(p.root)), "", "",
+                "def test_recorded():", "    ws = Workspace(headless=True)", "    try:", "        ws.open_project(PROJECT)",
+                "        ws.start_sim()", f"        ws.run_for({rec['t0']:.3f})"]
+        t = rec["t0"]
+        for when, name, kwargs in rec["steps"]:
+            if when > t + 0.0005:
+                body.append(f"        ws.run_for({when - t:.3f})")
+                t = when
+            args = ", ".join(f"{k}={v!r}" for k, v in kwargs.items())
+            body.append(f"        ws.{name}({args})")
+        body.append(f"        ws.run_for({max(0.2, rec['end'] - t):.3f})")
+        body.append("        out = ws.serial_read(0, 1000000)[\"text\"]")
+        for l in lines:
+            body.append(f"        assert {l!r} in out")
+        body += ["    finally:", "        ws.stop_sim()", "        ws.watcher.stop()", ""]
+        out.write_text("\n".join(body))
+        return {"path": str(out), "steps": len(rec["steps"]), "checks": len(lines)}
+
+
+def _recorded(name):
+    """Wrap an input method so a recording notes it (top-level calls only, not the ones it makes itself)."""
+    fn = getattr(Workspace, name)
+
+    def wrapper(self, *args, **kwargs):
+        rec = getattr(self, "_recording", None)
+        if rec is not None and kwargs.get("origin", "user") != "silent" and self.session:
+            import inspect
+            bound = inspect.signature(fn).bind(self, *args, **kwargs)
+            bound.apply_defaults()
+            kw = {k: v for k, v in bound.arguments.items() if k not in ("self", "origin")}
+            rec["steps"].append((self.session.sim_time, name, kw))
+        return fn(self, *args, **kwargs)
+    wrapper.__name__ = fn.__name__
+    wrapper.__doc__ = fn.__doc__
+    return wrapper
+
+
+for _n in ("press", "release", "set_switch", "set_voltage", "serial_send", "touch", "press_key", "type_keys", "type_text",
+           "turn_encoder", "set_sensor", "radio_say", "type_on_part", "inject_fault"):
+    setattr(Workspace, _n, _recorded(_n))

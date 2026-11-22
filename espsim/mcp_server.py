@@ -490,6 +490,20 @@ def export_vcd(path: str | None = None) -> str:
 
 # ---------------------------------------------------------------------- SD card image
 @mcp.tool()
+def record_test(on: bool = True) -> str:
+    """Record the inputs given to the running simulation (buttons, keys, sensors, serial, touch...) with their
+    emulated times; record_test(false) stops, then save_recorded_test writes them as a pytest file."""
+    return _j(B.call("record_test", on=on))
+
+
+@mcp.tool()
+def save_recorded_test(path: str = "") -> str:
+    """Write the last recording as a pytest file (default tests/test_recorded.py in the project): the same inputs at
+    the same times, and checks that the firmware's last printed lines appear again."""
+    return _j(B.call("save_recorded_test", path=path or None))
+
+
+@mcp.tool()
 def power_estimate(chip_state: str = "") -> str:
     """A rough power budget: the chip's and each part's typical current from what they do now (LEDs lit, backlight,
     Wi-Fi...), the total, and how many hours the project's battery (a lipo part) would last. chip_state: active,

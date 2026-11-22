@@ -1,6 +1,7 @@
 """Build real firmware and run it in the engine. Needs tools/setup.sh to have run."""
 import re
 import time
+from pathlib import Path
 
 import pytest
 
@@ -1420,3 +1421,26 @@ def test_espos_vault_and_crypt(ws, tmp_path):
     from espsim import sdimage
     data = sdimage.read(ws.project.sd_image(None), "/vault.esv")
     assert data.startswith(b"ESV1") and b"8642" not in data and b"bank" not in data and len(data) > 48 + 10
+
+
+def test_record_and_replay_a_test(ws, tmp_path):
+    """record_test notes the inputs with their times; save_recorded_test writes a pytest file that replays them."""
+    ws.new_project(str(tmp_path / "rec"), template="blink")
+    ws.start_sim()
+    assert ws.wait_serial("blink ready", 30, since=0)["found"]
+    ws.record_test(True)
+    ws.run_for(0.5)
+    ws.press("btn1", 100)
+    ws.run_for(0.5)
+    ws.press("btn1", 100)
+    ws.run_for(0.5)
+    assert ws.wait_serial("pressed 2 times", 5, since=0)["found"]
+    r = ws.record_test(False)
+    assert r["steps"] == 2
+    saved = ws.save_recorded_test()
+    code = Path(saved["path"]).read_text()
+    assert code.count("ws.press(") == 2 and "pressed 2 times" in code, code
+    ws.stop_sim()
+    ns = {}
+    exec(compile(code, saved["path"], "exec"), ns)
+    ns["test_recorded"]()                                   # the replay passes on its own
