@@ -1390,3 +1390,33 @@ def test_espos_map(ws, tmp_path):
     ws.type_text("{ESC}"); ws.run_for(1.0)
     text = ws.serial_read(off)["text"]
     assert "lua:" not in text and "stack traceback" not in text, text[-400:]
+
+
+def test_espos_vault_and_crypt(ws, tmp_path):
+    """crypt.seal/open round-trip and refuse a wrong password; the vault app keeps secrets only encrypted on the card."""
+    import shutil
+    proj = tmp_path / "espos"
+    shutil.copytree(paths.ROOT / "examples" / "espos", proj, ignore=shutil.ignore_patterns("build", ".espsim", "sd"))
+    ws.open_project(str(proj))
+    ws.set_sim_config(hostfwd=[])
+    ws.start_sim()
+    assert ws.wait_serial("espOS ready", 90, since=0)["found"]
+    off = ws.sim_state()["serial_offset"]
+    ws.serial_send('lua print("rt", crypt.open(crypt.seal("caffè 42", "pw"), "pw"), crypt.open(crypt.seal("x", "pw"), "bad"))')
+    assert ws.wait_serial("rt\tcaffè 42\tnil\twrong password", 15, since=off)["found"]
+
+    def ty(t, s=0.5):
+        ws.type_text(t); ws.run_for(s)
+    ws.serial_send("vault"); ws.run_for(1.5)
+    ty("hunter2\n", 3.0); ty("hunter2\n", 3.0)               # a new vault: the password twice
+    ty("a"); ty("bank pin\n"); ty("8642 secret\n", 3.0)
+    ty("{ESC}", 1.0)
+    ws.serial_send("vault"); ws.run_for(1.5)
+    ty("wrong\n", 3.0)
+    ty("\n", 0.5)                                          # the error message
+    text = ws.serial_read(off)["text"]
+    assert "lua:" not in text and "stack traceback" not in text, text[-400:]
+    ws.stop_sim()
+    from espsim import sdimage
+    data = sdimage.read(ws.project.sd_image(None), "/vault.esv")
+    assert data.startswith(b"ESV1") and b"8642" not in data and b"bank" not in data and len(data) > 48 + 10
