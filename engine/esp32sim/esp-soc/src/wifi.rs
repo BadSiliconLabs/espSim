@@ -563,6 +563,26 @@ pub struct StationLink {
     /// the virtual station that joins the guest's own access point (`attach_station`), instead
     /// of the access points: the guest is then the access point and the station its client
     sta: Option<sta::VirtualSta>,
+    /// espSim's network conditions (`set_conditions`): the signal the access points arrive with
+    /// (default -40 dBm) and the share of data frames lost on the way, both directions; they
+    /// survive `attach` and a guest reboot
+    conditions: Conditions,
+}
+
+/// Network conditions for fault testing: a weak signal, lost packets.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Conditions { pub signal_dbm: Option<i8>, pub loss_pct: u8, pub rng: u64, pub lost: u64 }
+
+impl Conditions {
+    /// True for a data frame that is lost (xorshift64, seeded: the same losses every run).
+    fn lose(&mut self) -> bool {
+        if self.loss_pct == 0 { return false; }
+        if self.rng == 0 { self.rng = 0x9E37_79B9_7F4A_7C15; }
+        self.rng ^= self.rng << 13; self.rng ^= self.rng >> 7; self.rng ^= self.rng << 17;
+        let lost = (self.rng % 100) < self.loss_pct as u64;
+        if lost { self.lost += 1; }
+        lost
+    }
 }
 
 /// A receive descriptor's `has_data` bit (word 0 bit 30), the same on the S3, C3 and C6 MACs: the
@@ -584,7 +604,7 @@ impl StationLink {
     /// Put an access point and the network behind it on the air, replacing any there were, and
     /// any station. The queues, pacing and counts start again; the relay mode stays.
     pub fn attach(&mut self, ap: Option<VirtualAp>, net: Option<crate::net::VirtualNet>) {
-        *self = StationLink { aps: ap.into_iter().collect(), net, relay: self.relay, tap: self.tap.take(), ..Default::default() };
+        *self = StationLink { aps: ap.into_iter().collect(), net, relay: self.relay, tap: self.tap.take(), conditions: self.conditions, ..Default::default() };
     }
     /// One more joinable access point for `cfg`, beside the ones attached, behind the same network.
     /// It needs an access point attached first and shares no SSID or BSSID with one there. Its
@@ -624,11 +644,18 @@ impl StationLink {
         let mut net = self.net;
         if let Some(nat) = net.as_mut().and_then(|net| net.nat.as_mut()) { nat.abort_all(); }
         let sta = self.sta.map(|mut s| { s.restart(); s });
-        StationLink { aps: self.aps, net, relay: self.relay, tap: self.tap, sta, ..Default::default() }
+        StationLink { aps: self.aps, net, relay: self.relay, tap: self.tap, sta, conditions: self.conditions, ..Default::default() }
     }
 
     /// Record every Ethernet frame the station sends and receives into `tap`.
     pub fn set_tap(&mut self, tap: crate::netcap::NetTap) { self.tap = Some(tap); }
+    /// The signal the access points arrive with (None: -40 dBm) and the percentage of data frames
+    /// lost in each direction (0..=100); management frames and the key exchange are never lost.
+    pub fn set_conditions(&mut self, signal_dbm: Option<i8>, loss_pct: u8) {
+        self.conditions.signal_dbm = signal_dbm;
+        self.conditions.loss_pct = loss_pct.min(100);
+    }
+    pub fn conditions(&self) -> Conditions { self.conditions }
     /// A frame the station sends still ends in the 4 bytes of the 802.11 FCS slot; the capture
     /// leaves them out, so it holds the Ethernet frame as it went on the wire.
     fn capture(&self, dir: crate::netcap::Dir, now_us: u64, eth: &[u8]) {
@@ -665,11 +692,15 @@ impl StationLink {
     /// The channel and signal a frame from the air arrives with (`VirtualAp::rx_meta`): a further
     /// access point's channel for a frame from its BSSID, otherwise as the first one says.
     pub fn rx_meta(&self, frame: &[u8]) -> (u8, i8) {
-        if let Some(s) = &self.sta { return (s.channel(), -40); }
+        let sig = self.conditions.signal_dbm.unwrap_or(-40);
+        if let Some(s) = &self.sta { return (s.channel(), sig); }
         if frame.len() >= 16 {
-            if let Some(a) = self.aps.iter().skip(1).find(|a| frame[10..16] == a.cfg.bssid) { return (a.cfg.channel, -40); }
+            if let Some(a) = self.aps.iter().skip(1).find(|a| frame[10..16] == a.cfg.bssid) { return (a.cfg.channel, sig); }
         }
-        self.aps.first().map_or((0, -40), |a| a.rx_meta(frame))
+        let (ch, r) = self.aps.first().map_or((0, -40), |a| a.rx_meta(frame));
+        // the joinable access points arrive at -40 dBm unless espSim set a weaker signal; nearby networks keep theirs
+        let nearby = frame.len() >= 16 && self.aps.first().is_some_and(|a| a.beacons.iter().any(|b| frame[10..16] == b.bssid));
+        (ch, if nearby { r } else { sig })
     }
     pub fn net(&self) -> Option<&crate::net::VirtualNet> { self.net.as_ref() }
     pub fn net_mut(&mut self) -> Option<&mut crate::net::VirtualNet> { self.net.as_mut() }
@@ -847,8 +878,14 @@ impl StationLink {
         let due = now_us.wrapping_sub(self.net_polled_us) >= NET_POLL_US;
         if out.is_empty() && !due { return; }
         if due { self.net_polled_us = now_us; }
-        for e in out { self.eth_rx.extend(net.handle(&e, now_us)); }
-        self.eth_rx.extend(net.poll(now_us));
+        let c = &mut self.conditions;
+        for e in out {
+            if c.lose() { continue; }                         // lost on the way to the access point
+            let back = net.handle(&e, now_us);
+            self.eth_rx.extend(back.into_iter().filter(|_| !c.lose()));
+        }
+        let polled = net.poll(now_us);
+        self.eth_rx.extend(polled.into_iter().filter(|_| !c.lose()));
     }
 
     /// Switch the host's Ethernet relay on or off; a change empties both queues.

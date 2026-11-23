@@ -196,6 +196,20 @@ impl<S: Soc> Machine<S> {
                            self.bus.analog_set(pin, esp_periph::AnalogSource::Const(v.clamp(0.0, 3.3))); }
                 // espSim fault: noise on the ADC, {"t":"adc_noise","mv":N} (0 turns it off)
                 "adc_noise" => { let mv: f32 = field("mv").and_then(|x| x.parse().ok()).unwrap_or(0.0); self.bus.analog_noise(mv / 1000.0); }
+                // espSim faults: {"t":"wifi_conditions","signal":-85,"loss":20} (signal "" = the default -40 dBm, loss in %)
+                "wifi_conditions" => {
+                    let sig: Option<i8> = field("signal").and_then(|x| x.parse().ok());
+                    let loss: u8 = field("loss").and_then(|x| x.parse().ok()).unwrap_or(0);
+                    if let Err(e) = self.bus.wifi_conditions(sig, loss) { w.send_text(&format!("{{\"t\":\"error\",\"msg\":\"{}\"}}", json_escape(&e))); }
+                }
+                // {"t":"brownout"}: the supply sagged below the brown-out level: the message ESP-IDF's detector prints, then a
+                // reset with the brown-out cause (esp_reset_reason() == ESP_RST_BROWNOUT, the ROM shows BROWNOUT_RST)
+                "brownout" => {
+                    w.send_text("{\"t\":\"serial\",\"src\":\"uart0\",\"data\":\"\\r\\nBrownout detector was triggered\\r\\n\\r\\n\"}");
+                    self.button_reset = true;
+                    self.bus.request_reset(15);
+                    *self.bus.irq_dirty() = true;
+                }
                 // espSim: run faster or slower than real time (emulated seconds per wall second)
                 "speed" => { if let Some(x) = field("x").and_then(|x| x.parse::<f64>().ok()) { self.rt.factor = x.clamp(0.01, 100.0); self.rt_resync(); } }
                 "probe" => { if let Some(m) = field("mask").and_then(|m| u64::from_str_radix(m.trim_start_matches("0x"), 16).ok()) { self.bus.board().set_probe_mask(m); } }

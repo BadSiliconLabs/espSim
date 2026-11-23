@@ -146,6 +146,9 @@ pub trait SocBus: Bus {
     /// Record every Ethernet frame the WiFi station sends and receives into `tap` (`--pcap`, the
     /// board page's Network panel). It survives `attach_wifi` and a guest reboot.
     fn set_net_tap(&mut self, _tap: crate::netcap::NetTap) -> Result<(), String> { Err("this chip has no WiFi".into()) }
+    /// Network conditions for fault tests (`StationLink::set_conditions`): the access points' signal
+    /// (None: -40 dBm) and the percentage of data frames lost.
+    fn wifi_conditions(&mut self, _signal_dbm: Option<i8>, _loss_pct: u8) -> Result<(), String> { Err("this chip has no WiFi".into()) }
     /// Select host Ethernet transport instead of the built-in virtual network. Off by default.
     /// Changing modes clears queued Ethernet frames; the selection survives chip reset.
     fn set_ethernet_relay(&mut self, _enabled: bool) -> Result<(), String> { Err("this chip has no Ethernet transport".into()) }

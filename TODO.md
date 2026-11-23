@@ -12,7 +12,7 @@ Roughly in order of priority. espOS has its own list in `examples/espos/TODO.md`
 - [x] **Circuit check, more:** 5 V modules on 3.3 V pins (HC-SR04 echo, LCD backpacks, CardKB, MQ-2, WS2812,
       MAX7219) with the fix in words and a `supply` property. Not done: I2C pull-ups (no resistor part to add) and
       current per pin (the high-current parts come with their drivers).
-- [ ] **More faults:** brown-out (supply sag resets the chip), weak Wi-Fi signal, dropped packets.
+- [x] **More faults:** brown-out (supply sag resets the chip), weak Wi-Fi signal, dropped packets.
 - [ ] **ESP32-C6 and ESP32-P4 boards** in the board list (the engine has them).
 - [ ] **MicroPython projects:** a project type with `main.py` and friends, run on MicroPython's firmware.
 - [ ] **Console "both":** the ROM and the panic handler print the same text on UART0 and USB, so it shows twice;
@@ -158,7 +158,7 @@ Done so far from this list: `cardkb` (M5Stack CardKB keyboard), `max30102` (puls
 - [x] **Faults:** an I2C part that stops answering (`inject_fault part nack/none` over MCP).
 - [x] The I2C fault from the GUI (a checkbox in the part's properties).
 - [x] ADC noise (Simulation > ADC noise, `adc_noise`) and an SD card whose writes fail (`inject_fault sd write_fail`).
-- [ ] More faults: brown-out, a weak Wi-Fi signal or dropped packets.
+- [x] More faults: brown-out, a weak Wi-Fi signal or dropped packets (2026-11-24).
 - [x] **Power estimate:** typical current per part from its live state and per chip state, with battery life
       (Simulation > Power estimate, `power_estimate` over MCP).
 - [ ] **Debugging:** a GDB server for the simulated chip (breakpoints in VS Code), and crash backtraces decoded with

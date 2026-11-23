@@ -1921,3 +1921,62 @@ def test_headless_runner(tmp_path):
     assert code == 1 and "crash: Store" in err and "sketch.ino" in err, (code, err[-1500:])
     code, _, err = run(str(tmp_path / "bad"), "-q")
     assert code == 2 and "error" in err and "build failed" in err, (code, err[-800:])
+
+
+FAULT_SKETCH = r'''
+#include <WiFi.h>
+#include <WebServer.h>
+#include "esp_system.h"
+WebServer server(80);
+void setup() {
+  Serial.begin(115200);
+  Serial.printf("boot reason=%d\n", (int)esp_reset_reason());
+  WiFi.begin("espsim-home", "espsim-pass");
+  while (WiFi.status() != WL_CONNECTED) delay(100);
+  server.on("/", []() { server.send(200, "text/plain", "hello"); });
+  server.begin();
+  Serial.println("online");
+}
+void loop() {
+  server.handleClient();
+  static uint32_t last = 0;
+  if (millis() - last > 500) { last = millis(); Serial.printf("rssi=%d\n", WiFi.RSSI()); }
+  delay(2);
+}
+'''
+
+
+def test_wifi_conditions_and_brownout(ws, tmp_path):
+    """Faults: a weak Wi-Fi signal shows in WiFi.RSSI(); 100 % packet loss stops HTTP to the board, 0 % brings it
+    back; a brown-out prints the detector's message and the board reboots with ESP_RST_BROWNOUT (9)."""
+    import socket, urllib.request
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]
+    ws.new_project(str(tmp_path / "faults"), template="blink")
+    ws.set_sim_config(wifi=[{"ssid": "espsim-home", "psk": "espsim-pass"}], hostfwd=[f"{port}:80"])
+    ws.write_file("sketch/sketch.ino", FAULT_SKETCH)
+    assert ws.build()["ok"]
+    ws.start_sim()
+    assert ws.wait_serial("online", 60, since=0)["found"], ws.serial_read(0)["text"][-800:]
+    fwd = ws.session.opt.hostfwd[0].split(":")[0]
+
+    def get(timeout):
+        try:
+            return urllib.request.urlopen(f"http://127.0.0.1:{fwd}/", timeout=timeout).read().decode()
+        except Exception as e:
+            return f"failed: {e}"
+
+    assert get(20) == "hello"
+    off = ws.sim_state()["serial_offset"]
+    ws.wifi_conditions(-85, 0)
+    assert ws.wait_serial(r"rssi=-85", 10, since=off)["found"], ws.serial_read(off)["text"][-300:]
+    ws.wifi_conditions(None, 100)
+    ws.run_for(0.3)                                  # the engine takes it between two slices
+    assert get(4).startswith("failed"), "a request got through 100 % packet loss"
+    ws.wifi_conditions(None, 0)
+    ws.run_for(0.3)
+    assert get(30) == "hello"
+    off = ws.sim_state()["serial_offset"]
+    ws.brownout()
+    assert ws.wait_serial("Brownout detector was triggered", 10, since=off)["found"]
+    assert ws.wait_serial(r"boot reason=9\b", 30, since=off)["found"], ws.serial_read(off)["text"][-800:]

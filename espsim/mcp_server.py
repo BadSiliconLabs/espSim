@@ -529,6 +529,22 @@ def adc_noise(mv: float = 20.0) -> str:
 
 
 @mcp.tool()
+def wifi_conditions(signal_dbm: float | None = None, loss_pct: float = 0) -> str:
+    """Make the Wi-Fi worse, to test how the firmware copes: signal_dbm is the access points' signal strength
+    (-30 strong, -70 fair, -85 weak, -95 barely there; omit for the default -40), loss_pct the share of data packets
+    lost each way (0-100). The firmware sees the signal in scans and WiFi.RSSI(); lost packets mean TCP retries and
+    UDP/DNS timeouts. Joining the network always works."""
+    return _j(B.call("wifi_conditions", signal_dbm=signal_dbm, loss_pct=loss_pct))
+
+
+@mcp.tool()
+def brownout() -> str:
+    """Simulate a brown-out (the supply sagging, as a weak battery or a motor start does): the chip prints
+    "Brownout detector was triggered" and resets; after the reboot esp_reset_reason() is ESP_RST_BROWNOUT."""
+    return _j(B.call("brownout"))
+
+
+@mcp.tool()
 def step(ms: float = 1.0) -> str:
     """Run the simulation for `ms` emulated milliseconds and pause it there (pause_simulation first, then step to
     move through a moment: a short step ends exactly, a long one within 20 ms)."""

@@ -52,6 +52,11 @@ backtrace is turned into function, file and line with the toolchain's addr2line:
 entry (double-click a line to open it) and in `get_sim_state` for agents. Xtensa chips from the backtrace, RISC-V
 chips from MEPC and RA.
 
+**Faults** (Properties with nothing selected, while running; also for agents and recorded tests): noise on the
+ADC, a weak Wi-Fi signal (seen in scans and `WiFi.RSSI()`), lost packets (TCP retries, UDP and DNS timeouts; joining
+the network still works), a brown-out (the detector's message, then a reset with `ESP_RST_BROWNOUT`); per part, an
+I2C chip that stops answering and an SD card whose writes fail.
+
 **Build cache:** a finished build is kept by what went into it (the sketch folder, board options, core and
 libraries) in `~/.cache/espsim/builds` (the last 30). Building the same sources again, in this project or a copy of
 it, takes no time. `ESPSIM_BUILD_CACHE=0` turns it off; Clean build always compiles.

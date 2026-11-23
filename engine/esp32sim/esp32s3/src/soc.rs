@@ -69,6 +69,10 @@ impl esp_soc::SocBus for SocBus {
         self.periph.wifi.link.set_tap(tap);
         Ok(())
     }
+    fn wifi_conditions(&mut self, signal_dbm: Option<i8>, loss_pct: u8) -> Result<(), String> {
+        self.periph.wifi.link.set_conditions(signal_dbm, loss_pct);
+        Ok(())
+    }
     fn add_wifi_ap(&mut self, cfg: esp_soc::wifi::ApConfig) -> Result<(), String> {
         self.flush_ticks();
         self.periph.wifi.link.add_ap(cfg, &self.debug)

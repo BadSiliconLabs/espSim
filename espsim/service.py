@@ -1159,6 +1159,23 @@ class Workspace:
         self.log(origin, "fault", f"ADC noise {mv:g} mV")
         return {"adc_noise_mv": mv}
 
+    def wifi_conditions(self, signal_dbm: float | None = None, loss_pct: float = 0, origin: str = "user") -> dict:
+        """A weak Wi-Fi signal (the access points' RSSI in dBm, -30 strong to -95 barely there; None = the
+        default -40) and lost packets (the percentage of data frames dropped each way): test reconnects, retries
+        and timeouts. Association and the key exchange always get through."""
+        sig = None if signal_dbm in (None, "") else int(max(-100, min(-20, float(signal_dbm))))
+        loss = int(max(0, min(100, float(loss_pct or 0))))
+        self._sess().send({"t": "wifi_conditions", "signal": "" if sig is None else sig, "loss": loss})
+        self.log(origin, "fault", f"Wi-Fi signal {'-40 (default)' if sig is None else sig} dBm, {loss} % packets lost")
+        return {"signal_dbm": sig if sig is not None else -40, "loss_pct": loss}
+
+    def brownout(self, origin: str = "user") -> dict:
+        """The supply sags below the brown-out level: the detector's message, then a reset with the brown-out cause
+        (esp_reset_reason() returns ESP_RST_BROWNOUT), as when a battery runs low or a motor pulls the rail down."""
+        self._sess().send({"t": "brownout"})
+        self.log(origin, "fault", "brown-out")
+        return {"ok": True}
+
     def step(self, ms: float = 1.0, origin: str = "user") -> dict:
         """Run `ms` emulated milliseconds, then pause (to look at a moment closely)."""
         s = self._sess()
@@ -1309,5 +1326,5 @@ def _recorded(name):
 
 
 for _n in ("press", "release", "set_switch", "set_voltage", "serial_send", "touch", "press_key", "type_keys", "type_text",
-           "turn_encoder", "set_sensor", "radio_say", "type_on_part", "inject_fault"):
+           "turn_encoder", "set_sensor", "radio_say", "type_on_part", "inject_fault", "adc_noise", "wifi_conditions", "brownout"):
     setattr(Workspace, _n, _recorded(_n))

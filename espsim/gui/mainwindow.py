@@ -150,6 +150,10 @@ class MainWindow(QMainWindow):
         ins.deleteRequested.connect(self.delete_part)
         ins.boardChanged.connect(lambda b: self._safe(lambda: self.ws.set_board(b)))
         ins.simConfigChanged.connect(lambda cfg: self._safe(lambda: self.ws.set_sim_config(**cfg)))
+        ins.faultRequested.connect(lambda kind, v: self._safe(lambda: (
+            self.ws.adc_noise(v) if kind == "adc_noise" else
+            self.ws.wifi_conditions(v[0] if v[0] != -40 else None, v[1]) if kind == "wifi" else
+            self.ws.brownout())))
         ins.sdBrowse.connect(lambda pid: SdDialog(self.ws, pid, self).exec())
         ins.partText.connect(lambda pid, what, text: self._safe(
             lambda: self.ws.type_on_part(pid, text) if what == "type" else

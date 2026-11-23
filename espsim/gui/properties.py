@@ -28,6 +28,7 @@ class Inspector(QScrollArea):
     deleteRequested = Signal(str)
     boardChanged = Signal(str)
     simConfigChanged = Signal(dict)
+    faultRequested = Signal(str, object)        # "adc_noise" mV, "wifi" (signal dBm, loss %), "brownout" None
     sensorChanged = Signal(str, str, float)     # part, value name, value
     sdBrowse = Signal(str)
     partText = Signal(str, str, str)          # part id, what ("type" or "say"), the text
@@ -294,6 +295,34 @@ class Inspector(QScrollArea):
         note.setWordWrap(True); note.setStyleSheet("color: #555")
         sf.addRow(note)
         self.lay.addWidget(sim)
+
+        # faults for the running simulation: how does the firmware cope?
+        fl = getattr(self, "_faults", None) or {"adc": 0.0, "signal": -40, "loss": 0}
+        self._faults = fl
+        faults = QGroupBox("Faults (while running)")
+        ff = QFormLayout(faults)
+        noise = QDoubleSpinBox(); noise.setRange(0, 500); noise.setSuffix(" mV"); noise.setValue(fl["adc"])
+        noise.setToolTip("Random noise on every ADC reading (standard deviation): does the firmware filter it?")
+        signal = QSpinBox(); signal.setRange(-100, -20); signal.setSuffix(" dBm"); signal.setValue(fl["signal"])
+        signal.setToolTip("The access points' signal strength: -40 strong (the default), -70 fair, -85 weak, -95 barely there")
+        loss = QSpinBox(); loss.setRange(0, 100); loss.setSuffix(" %"); loss.setValue(fl["loss"])
+        loss.setToolTip("Data packets lost each way: TCP retries, UDP and DNS time out (joining the network still works)")
+        def adc(v):
+            fl["adc"] = v; self.faultRequested.emit("adc_noise", v)
+        def wifi(*_):
+            fl["signal"], fl["loss"] = signal.value(), loss.value()
+            self.faultRequested.emit("wifi", (signal.value(), loss.value()))
+        noise.editingFinished.connect(lambda: adc(noise.value()))
+        signal.editingFinished.connect(wifi)
+        loss.editingFinished.connect(wifi)
+        ff.addRow("ADC noise", noise)
+        ff.addRow("Wi-Fi signal", signal)
+        ff.addRow("Packet loss", loss)
+        bo = QPushButton("Brown-out")
+        bo.setToolTip("The supply sags (a weak battery, a motor starting): the chip resets with the brown-out cause")
+        bo.clicked.connect(lambda: self.faultRequested.emit("brownout", None))
+        ff.addRow("", bo)
+        self.lay.addWidget(faults)
 
         issues = p.validate()
         box = QGroupBox(f"Circuit check ({len(issues)})")
