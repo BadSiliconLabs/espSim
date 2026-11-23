@@ -2,6 +2,22 @@
 
 Roughly in order of priority. espOS has its own list in `examples/espos/TODO.md`.
 
+## Tonight (2026-11-23 to 24, overnight run)
+
+- [ ] **Faster tests:** cache firmware builds between tests (same sketch + board = same build); then split a fast set.
+- [ ] **Crash backtraces decoded:** a firmware panic's `Backtrace: 0x... 0x...` shown with function, file and line
+      (addr2line on the build's ELF) in the console, the Problems panel and over MCP.
+- [ ] **Headless runner:** `./espsim.sh run PROJECT [--expect REGEX] [--fail REGEX] [--timeout S] [--junit FILE]`,
+      exit code 0/1 for CI and scripts; builds, runs, prints the serial output.
+- [ ] **Circuit check, more:** missing I2C pull-ups for bare chips, 5 V-only parts on 3.3 V pins, total current per
+      pin and for the 3.3 V regulator.
+- [ ] **More faults:** brown-out (supply sag resets the chip), weak Wi-Fi signal, dropped packets.
+- [ ] **ESP32-C6 and ESP32-P4 boards** in the board list (the engine has them).
+- [ ] **MicroPython projects:** a project type with `main.py` and friends, run on MicroPython's firmware.
+- [ ] **start.sh** for dnf, pacman and zypper.
+- [ ] **High-DPI icons.**
+- [ ] Stretch: two boards in one project, wired by UART; ESP-NOW between them; a GDB server.
+
 ## Before going public
 
 - [ ] Choose a licence for espSim and add `LICENSE`. The esp32sim engine, Lua and Tabler Icons keep their own
