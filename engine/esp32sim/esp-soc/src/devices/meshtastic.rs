@@ -93,6 +93,10 @@ pub struct Companion {
     pub received: u64,
     pub last_text: String,
     now: f64,
+    /// espSim: restarts through its RESET line, and whether it is sitting in its bootloader
+    pub resets: u64,
+    pub bootloader: bool,
+    quiet_until: f64,
 }
 
 const CHATTER: [(usize, &str); 8] = [
@@ -127,7 +131,8 @@ impl Companion {
         };
         Self { me, nodes, channel: p.str_or("channel", "LongFast").into(), connected: false, rx: Vec::new(), out: Vec::new(),
                events: Vec::new(), next_chatter: f("chatter_first", 20.0), chatter_every: f("chatter", 45.0), line_no: 0,
-               next_id: 0x5000_0000, pending_text: VecDeque::new(), epoch, configs: 0, sent: 0, received: 0, last_text: String::new(), now: 0.0 }
+               next_id: 0x5000_0000, pending_text: VecDeque::new(), epoch, configs: 0, sent: 0, received: 0, last_text: String::new(), now: 0.0,
+               resets: 0, bootloader: false, quiet_until: 0.0 }
     }
 
     fn id(&mut self) -> u32 { self.next_id = self.next_id.wrapping_add(7); self.next_id }
@@ -251,6 +256,7 @@ impl Pb {
 impl SerialDevice for Companion {
     fn receive(&mut self, now: f64, byte: u8) {
         self.now = now;
+        if self.bootloader || now < self.quiet_until { return; }      // starting up, or in its bootloader: deaf
         self.rx.push(byte);
         loop {
             // find the start of a frame; anything before it is not ours (log text, noise)
@@ -270,6 +276,7 @@ impl SerialDevice for Companion {
     }
     fn poll(&mut self, now: f64, out: &mut Vec<u8>) {
         self.now = now;
+        if self.bootloader || now < self.quiet_until { return; }
         if self.connected {
             while now >= self.next_chatter {
                 let at = self.next_chatter;
@@ -295,8 +302,9 @@ impl SerialDevice for Companion {
     }
     fn state(&self) -> String {
         let names: Vec<String> = self.nodes.iter().map(|n| format!("\"{}\"", n.short)).collect();
-        format!("\"connected\":{},\"node\":\"!{:08x}\",\"nodes\":[{}],\"configs\":{},\"sent\":{},\"received\":{},\"last_text\":\"{}\"",
-                self.connected, self.me.num, names.join(","), self.configs, self.sent, self.received, crate::web::json_escape(&self.last_text))
+        format!("\"connected\":{},\"node\":\"!{:08x}\",\"nodes\":[{}],\"configs\":{},\"sent\":{},\"received\":{},\"last_text\":\"{}\",\"resets\":{},\"bootloader\":{}",
+                self.connected, self.me.num, names.join(","), self.configs, self.sent, self.received, crate::web::json_escape(&self.last_text),
+                self.resets, self.bootloader)
     }
     fn input(&mut self, msg: &Json) {
         // {"say": "text", "from": "BASE"}: a node sends a message to the channel now
@@ -307,6 +315,16 @@ impl SerialDevice for Companion {
             self.pending_text.push_back((num, text.to_string()));
         }
         if let Some(v) = msg.get("chatter").and_then(Json::as_f64) { self.chatter_every = v.max(1.0); self.next_chatter = self.now + v.max(1.0); }
+    }
+    fn reset(&mut self, now: f64, boot: bool) {
+        // a restart: the link is gone, nothing half-sent survives; Meshtastic takes ~2 s to boot. With BOOT low it
+        // stays in the ESP32-S3's ROM bootloader (it would take a firmware upload over USB) until the next reset.
+        self.connected = false;
+        self.rx.clear(); self.out.clear(); self.events.clear(); self.pending_text.clear();
+        self.resets += 1;
+        self.bootloader = boot;
+        self.quiet_until = now + 2.0;
+        self.next_chatter = now + 2.0 + self.chatter_every.max(1.0);
     }
 }
 

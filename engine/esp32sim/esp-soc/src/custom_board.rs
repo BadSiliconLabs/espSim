@@ -133,7 +133,7 @@ enum Kind {
     /// a MAX17048 fuel gauge on I2C measuring a `lipo` cell (named by `cell`)
     Gauge { cell: String, addr: u8, pins: Option<(u8, u8)> },
     /// a device on a UART (GPS, radio companion...): `rx`/`tx` are the device's own pins
-    Serial { line: SerialLine, detect: Option<u8> },
+    Serial { line: SerialLine, detect: Option<u8>, reset: Option<u8>, boot: Option<u8>, reset_low: bool },
     /// the M5Stack Cardputer keyboard: a 74HC138 decodes three address pins into 8 row lines, 7 inputs read them
     /// (pulled up, low for a pressed key on the selected line). Keys are named as on the keycaps, 4 rows of 14.
     Hc138Kbd { addr: [u8; 3], ins: [u8; 7], keys: Vec<String>, pressed: Vec<bool>, applied: [Option<bool>; 7] },
@@ -411,8 +411,9 @@ impl CustomBoard {
             "rotary_encoder" => Kind::Encoder { clk: need("clk")?, dt: need("dt")?, sw: pin_of(p, "sw"), position: 0, pressed: false, next_free: 0 },
             "a4988" => Kind::Stepper { dev: StepDir::new((num("steps_per_rev", 200) * num("microsteps", 1).max(1)) as u32), step: need("step")?, dir: need("dir")?, en: pin_of(p, "en") },
             "uln2003" => Kind::Uln { dev: Uln2003::new(), pins: [need("in1")?, need("in2")?, need("in3")?, need("in4")?] },
-            "meshtastic" | "lora_companion" => Kind::Serial { line: SerialLine::new(Box::new(crate::devices::meshtastic::Companion::new(p)), pin_of(p, "rx"), Some(need("tx")?), p.i64_or("baud", 115200) as u32), detect: pin_of(p, "detect") },
-            "gps" => Kind::Serial { line: SerialLine::new(Box::new(Gps::new(p)), pin_of(p, "rx"), Some(need("tx")?), p.i64_or("baud", 9600) as u32), detect: None },
+            "meshtastic" | "lora_companion" => Kind::Serial { line: SerialLine::new(Box::new(crate::devices::meshtastic::Companion::new(p)), pin_of(p, "rx"), Some(need("tx")?), p.i64_or("baud", 115200) as u32), detect: pin_of(p, "detect"),
+                                                   reset: pin_of(p, "reset"), boot: pin_of(p, "boot"), reset_low: false },
+            "gps" => Kind::Serial { line: SerialLine::new(Box::new(Gps::new(p)), pin_of(p, "rx"), Some(need("tx")?), p.i64_or("baud", 9600) as u32), detect: None, reset: None, boot: None, reset_low: false },
             "potentiometer" | "pot" | "ldr" | "analog" | "slide_pot" | "joystick" | "resistor" | "label" => return Ok(None),
             // driven from the host (pin levels and ADC voltages): nothing to model in the engine
             "pir" | "reed_switch" | "hall_sensor" | "tilt_switch" | "flame_sensor" | "soil_moisture" | "rain_sensor"
@@ -661,6 +662,17 @@ impl BoardModel for CustomBoard {
 
     fn gpio_output_at(&mut self, cycle: VirtualCycle, changes: &[(u8, bool)], enabled: u64, output: u64) {
         self.oe = enabled;
+        let now_s = cycle as f64 / (self.cpu * 1e6);
+        // a companion's RESET (open drain): pulled low = output enabled and 0. Switching a pin that already holds 0
+        // to an output changes only the enable bit, so this looks at the line's state on every update, not at edges.
+        let pulled_low = |g: u8| (enabled >> g) & 1 != 0 && (output >> g) & 1 == 0;
+        for p in &mut self.parts {
+            if let Kind::Serial { line, reset: Some(r), boot, reset_low, .. } = &mut p.kind {
+                let low = pulled_low(*r);
+                if low && !*reset_low { line.reset(now_s, boot.is_some_and(|b| pulled_low(b))); }
+                *reset_low = low;
+            }
+        }
         for &(pin, level) in changes {
             self.gpio_events += 1;
             if pin < 64 { if level { self.out |= 1 << pin } else { self.out &= !(1 << pin) } }
@@ -672,6 +684,7 @@ impl BoardModel for CustomBoard {
                         if Some(pin) == spi.rst && !level { panel.reset(); }
                         if let Some(bb) = bb { if let Some(byte) = bb.pin(pin, level) { panel.byte(byte); } }
                     }
+                    // the companion's RESET pulled low (open drain): it restarts, into its bootloader if BOOT is low too
                     Kind::Sd { card, cs, last_cs } if pin == *cs => {
                         if level && !*last_cs { card.deselect(); }
                         *last_cs = level;
@@ -1039,7 +1052,7 @@ impl BoardModel for CustomBoard {
             Kind::Button { pin, active, pressed } => Some(vec![(*pin, (*active == Active::High) == *pressed)]),
             Kind::Dht { pin, .. } | Kind::OneWire { pin, .. } => Some(vec![(*pin, true)]),      // pulled up
             Kind::Sonar { echo, .. } => Some(vec![(*echo, false)]),
-            Kind::Serial { line, detect } => Some(line.tx.map(|t| (t, true)).into_iter().chain(detect.map(|d| (d, false))).collect()),   // idle UART high; DETECT tied low
+            Kind::Serial { line, detect, .. } => Some(line.tx.map(|t| (t, true)).into_iter().chain(detect.map(|d| (d, false))).collect()),   // idle UART high; DETECT tied low
             Kind::Xpt { irq: Some(pin), dev, .. } => Some(vec![(*pin, !dev.down)]),
             Kind::Ft { irq: Some(pin), .. } => Some(vec![(*pin, true)]),
             Kind::Keypad { rows, cols, .. } => Some(rows.iter().chain(cols.iter()).map(|&g| (g, true)).collect()),

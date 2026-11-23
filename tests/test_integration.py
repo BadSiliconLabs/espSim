@@ -1789,3 +1789,32 @@ def test_espos_cardkb(ws, tmp_path):
     assert ws.wait_serial(r"\ncard\r?\n", 5, since=off)["found"], ws.serial_read(off)["text"][-300:]
     ws.type_text("{FN+ESC}"); ws.run_for(2.0)                   # FN+ESC: a screenshot, through espOS's FN layer
     assert ws.wait_serial(r"screenshot|/sd/shots", 5, since=off)["found"], ws.serial_read(off)["text"][-300:]
+
+
+def test_espos_companion_reset_and_boot(ws, tmp_path):
+    """mesh reset restarts the companion through its RESET line and espOS reconnects; mesh boot leaves it in its
+    bootloader (silent) until the next reset."""
+    import shutil
+    proj = tmp_path / "espos"
+    shutil.copytree(paths.ROOT / "examples" / "espos", proj, ignore=shutil.ignore_patterns("build", ".espsim", "sd"))
+    ws.open_project(str(proj))
+    ws.set_sim_config(hostfwd=[])
+    ws.start_sim()
+    assert ws.wait_serial("mesh: companion ready", 120, since=0)["found"], ws.serial_read(0)["text"][-400:]
+    comp = lambda: ws.sim_state()["parts"]["lora"]
+    configs0 = comp()["configs"]
+    off = ws.sim_state()["serial_offset"]
+    ws.serial_send("mesh reset")
+    assert ws.wait_serial("companion restarted", 5, since=off)["found"]
+    assert ws.wait_serial("mesh: companion ready", 20, since=off)["found"], ws.serial_read(off)["text"][-300:]
+    c = comp()
+    assert c["resets"] == 1 and not c["bootloader"] and c["configs"] > configs0, c
+    off = ws.sim_state()["serial_offset"]
+    ws.serial_send("mesh boot")
+    assert ws.wait_serial("companion in its bootloader", 5, since=off)["found"]
+    ws.run_for(15.0)
+    c = comp()
+    assert c["resets"] == 2 and c["bootloader"] and not c["connected"], c
+    assert "companion ready" not in ws.serial_read(off)["text"]
+    ws.serial_send("mesh reset")
+    assert ws.wait_serial("mesh: companion ready", 20, since=off)["found"], ws.serial_read(off)["text"][-300:]

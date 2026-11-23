@@ -15,6 +15,8 @@ pub trait SerialDevice: Send {
     fn state(&self) -> String;
     /// a control change from the host (sliders, buttons)
     fn input(&mut self, msg: &Json);
+    /// its RESET line pulled low by the chip; `boot`: its BOOT line held low too (it starts in its bootloader)
+    fn reset(&mut self, _now: f64, _boot: bool) {}
 }
 
 /// The wire between a device and the chip: what is waiting to go out and when the line is free.
@@ -31,6 +33,9 @@ pub struct SerialLine {
 }
 
 impl SerialLine {
+    /// the device was reset: nothing more of what it was sending goes out
+    pub fn reset(&mut self, now: f64, boot: bool) { self.queue.clear(); self.dev.reset(now, boot); }
+
     pub fn new(dev: Box<dyn SerialDevice>, rx: Option<u8>, tx: Option<u8>, baud: u32) -> Self {
         Self { dev, rx, tx, baud: baud.max(300), queue: VecDeque::new(), next_free: 0, bytes_in: 0, bytes_out: 0 }
     }
