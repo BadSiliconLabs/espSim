@@ -70,6 +70,8 @@ class Inspector(QScrollArea):
             else:
                 self._board_view()
             self.lay.addStretch(1)
+            from .common import guard_wheel
+            guard_wheel(self)
         finally:
             self._building = False
 

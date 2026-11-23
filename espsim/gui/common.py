@@ -110,3 +110,40 @@ def is_dark() -> bool:
 def tone(light: str, dark: str) -> str:
     """A colour for the current theme."""
     return dark if is_dark() else light
+
+
+# ---------------------------------------------------------------- the mouse wheel over value widgets
+# The wheel changes a combo box, spin box or slider only when it has keyboard focus (was clicked); otherwise the event
+# goes to the scroll area around it, so scrolling the Properties panel doesn't rewire a part or change a value on the
+# way. The filter sits on those widgets only: an application-wide Python event filter sees every event of every
+# object (Qt WebEngine's internals, objects being built or destroyed), and PySide6 can crash wrapping one of them.
+_wheel_guard = None
+
+
+def guard_wheel(root) -> None:
+    """Put the wheel guard on every combo box, spin box and slider inside `root` (call after building it)."""
+    global _wheel_guard
+    from PySide6.QtCore import QEvent, QObject, Qt
+    from PySide6.QtWidgets import QAbstractScrollArea, QAbstractSpinBox, QComboBox, QSlider
+
+    if _wheel_guard is None:
+        class WheelGuard(QObject):
+            def eventFilter(self, obj, ev):
+                if ev.type() == QEvent.Wheel and isinstance(obj, (QComboBox, QAbstractSpinBox, QSlider)):
+                    if not obj.hasFocus():
+                        w = obj.parentWidget()                    # let the scroll area around it scroll
+                        while w is not None and not isinstance(w, QAbstractScrollArea):
+                            w = w.parentWidget()
+                        if w is not None:
+                            bar = w.verticalScrollBar()
+                            bar.setValue(bar.value() - ev.angleDelta().y() // 120 * bar.singleStep() * 3)
+                        return True
+                return False
+        from PySide6.QtWidgets import QApplication
+        _wheel_guard = WheelGuard(QApplication.instance())
+    for cls in (QComboBox, QAbstractSpinBox, QSlider):
+        for w in root.findChildren(cls):
+            if w.focusPolicy() == Qt.WheelFocus:
+                w.setFocusPolicy(Qt.StrongFocus)
+            w.installEventFilter(_wheel_guard)
+
