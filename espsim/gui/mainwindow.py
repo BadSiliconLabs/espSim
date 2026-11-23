@@ -44,8 +44,13 @@ firmware's page in the Browser tab.</li>
 
 
 class MainWindow(QMainWindow):
-    def __init__(self):
+    def __init__(self, serve_agents: bool = True, board_name: str | None = None):
+        """serve_agents: this window is the one the MCP server talks to (one per app). board_name: a board of an
+        open system (its other boards in windows of their own), shown in the title."""
         super().__init__()
+        self.board_name = board_name
+        self.system = None                     # an open system (espsim.system.System), on its first window
+        self.system_windows: list = []         # that system's other boards' windows
         self.setWindowTitle("espSim")
         self.resize(1500, 950)
         self.settings = QSettings("espsim", "espsim")
@@ -56,7 +61,7 @@ class MainWindow(QMainWindow):
         from .audio import AudioOut
         self.audio = AudioOut(self)
         self.agent_calls = 0
-        self.rpc = RpcServer(self.ws, on_call=lambda m, p: self.bridge.event.emit("agent_call", m))
+        self.rpc = RpcServer(self.ws, on_call=lambda m, p: self.bridge.event.emit("agent_call", m)) if serve_agents else None
         self.selected: str | None = None
         self._serial_off = 0
         self.device = None
@@ -203,6 +208,9 @@ class MainWindow(QMainWindow):
         A = self._act
         self.a_new = A("New project...", "file-plus", "Ctrl+N", self.new_project)
         self.a_open = A("Open project...", "folder-open", "Ctrl+O", self.open_project_dialog)
+        self.a_open_system = A("Open system (several boards)...", "folder-open", None, self.open_system_dialog,
+                               "A folder with system.json: every board in a window of its own, wired to each other")
+        self.a_run_all = A("Run all boards", "player-play", "Shift+F5", self.run_all_boards, "Start every board of the open system")
         self.a_save = A("Save all", "device-floppy", "Ctrl+Shift+S", self.save_all)
         self.a_close = A("Close project", None, None, self.close_project)
         self.a_export = A("Share as zip...", "download", None, self.export_project, "The project in one zip file to share")
@@ -248,7 +256,7 @@ class MainWindow(QMainWindow):
 
         m = self.menuBar()
         f = m.addMenu("&File")
-        for a in (self.a_new, self.a_open):
+        for a in (self.a_new, self.a_open, self.a_open_system):
             f.addAction(a)
         self.recent_menu = f.addMenu("Open recent")
         self.recent_menu.aboutToShow.connect(self._fill_recent)
@@ -273,7 +281,7 @@ class MainWindow(QMainWindow):
         b.addAction(self.a_libs)
         b.addAction(self.a_menuconfig)
         s = m.addMenu("&Simulation")
-        for a in (self.a_run, self.a_pause, self.a_restart, self.a_stop, self.a_reset, self.a_runfor, self.a_erase):
+        for a in (self.a_run, self.a_run_all, self.a_pause, self.a_restart, self.a_stop, self.a_reset, self.a_runfor, self.a_erase):
             s.addAction(a)
         nz = s.addMenu("ADC noise")
         for mv in (0, 5, 20, 100):
@@ -357,10 +365,12 @@ class MainWindow(QMainWindow):
         self.d_parts.setEnabled(has)
         idf = has and self.ws.project.framework == "esp-idf"
         self.a_libs.setEnabled(has and not idf)
+        self.a_run_all.setEnabled(bool(self.system))
+        self.a_agent.setEnabled(self.rpc is not None)
         self.a_menuconfig.setEnabled(idf)
         if has:
             p = self.ws.project
-            self.setWindowTitle(f"{p.name} - espSim")
+            self.setWindowTitle((f"[{self.board_name}] " if self.board_name else "") + f"{p.name} - espSim")
             self.st_project.setText(f"{p.name}  |  {p.board.label}  |  {'ESP-IDF' if p.framework == 'esp-idf' else 'Arduino'}")
         else:
             self.setWindowTitle("espSim")
@@ -548,7 +558,8 @@ class MainWindow(QMainWindow):
             self.editors.close_all()
             self.selected = None
             self.ws.open_project(path)
-            self.settings.setValue("last_project", path)
+            if self.rpc is not None:                    # the main window only (a system's other boards: not)
+                self.settings.setValue("last_project", path)
             self.open_file(self.ws.project.sketch_main()) if self.ws.project.sketch_main().exists() else None
             self.tabs.setCurrentIndex(0)
             self.circuit.fit() if self.ws.project.parts else None
@@ -588,10 +599,61 @@ class MainWindow(QMainWindow):
                 if r.get("notes"):
                     QMessageBox.information(self, "Imported", "\n".join(r["notes"]))
 
+    def open_system_dialog(self) -> None:
+        d = QFileDialog.getExistingDirectory(self, "Open a system: a folder with system.json", str(Path.home()))
+        if d:
+            self.open_system(d)
+
+    def open_system(self, path: str) -> None:
+        """Every board of the system in a window (this one takes the first), side by side, wired to each other."""
+        from ..system import System, SystemError_
+        try:
+            sysm = System(path)
+        except SystemError_ as e:
+            QMessageBox.warning(self, "Open system", str(e))
+            return
+        for w in list(self.system_windows):
+            w.close()
+        self.system_windows = []
+        names = list(sysm.boards)
+        self.board_name = names[0]
+        self.open_project(str(sysm.boards[names[0]]))
+        windows = {names[0]: self}
+        for n in names[1:]:
+            w = MainWindow(serve_agents=False, board_name=n)
+            w.open_project(str(sysm.boards[n]))
+            w.show()
+            windows[n] = w
+            self.system_windows.append(w)
+        sysm.attach({n: w.ws for n, w in windows.items()})
+        self.system = sysm
+        screen = self.screen().availableGeometry() if self.screen() else None
+        if screen:                                  # side by side
+            width = screen.width() // len(windows)
+            for i, w in enumerate(windows.values()):
+                w.setGeometry(screen.x() + i * width, screen.y(), width, screen.height())
+        self.update_state()
+        self.statusBar().showMessage(f"system {sysm.root.name}: {len(windows)} boards, "
+                                     f"{len(sysm.links)} UART link(s), {len(sysm.espnow)} ESP-NOW group(s). Run all boards: Shift+F5", 15000)
+
+    def run_all_boards(self) -> None:
+        if not self.system:
+            self.run()
+            return
+        for w in [self] + self.system_windows:
+            w.run()
+
     def open_project_dialog(self) -> None:
         d = QFileDialog.getExistingDirectory(self, "Open an espSim project folder", str(Path.home()))
         if d:
+            self.leave_system()
             self.open_project(d)
+
+    def leave_system(self) -> None:
+        """Back to one board: the system's other windows close."""
+        for w in list(self.system_windows):
+            w.close()
+        self.system_windows, self.system, self.board_name = [], None, None
 
     def new_project(self) -> None:
         dlg = NewProjectDialog(self)
@@ -1005,6 +1067,9 @@ class MainWindow(QMainWindow):
             self.ws.stop_sim()
         except Exception:
             pass
-        self.rpc.close()
+        if self.rpc:
+            self.rpc.close()
         self.ws.watcher.stop()
+        for w in list(self.system_windows):         # a system's other boards go with it
+            w.close()
         e.accept()

@@ -93,19 +93,42 @@ class System:
                         errs = [f"{d['file']}:{d['line']}: {d['message']}" for d in r["diagnostics"] if d["level"] == "error"]
                         raise SystemError_(f"board '{name}': the build failed" + ("\n" + "\n".join(errs[:10]) if errs else ""))
             for name, ws in self.ws.items():
-                if "--mac" not in ws.project.data["sim"].get("extra_args", []):
-                    ws.sim_extra_args = ["--mac", self.mac_for(name)]      # each board its own, as real ones have
+                self._give_mac(name)
                 say(f"[{name}] starting")
                 ws.start_sim(build_first=False)
-            for a, pa, b, pb in self.links:
-                self._connect(a, pa, b, pb)
-                self._connect(b, pb, a, pa)
-            for group in self.espnow:
-                for name in group:
-                    self._connect_air(name, [g for g in group if g != name])
+                self._wire(name)
         except BaseException:
             self.stop()
             raise
+
+    def attach(self, workspaces: dict) -> None:
+        """Link boards that already have their own workspaces (the app: one window each). Each board's links are
+        wired whenever its simulation starts, so a board can be run, stopped and restarted on its own."""
+        missing = set(self.boards) - set(workspaces)
+        if missing:
+            raise SystemError_(f"no workspace for board(s): {', '.join(sorted(missing))}")
+        self.ws = dict(workspaces)
+        for name, ws in self.ws.items():
+            self._give_mac(name)
+            ws.add_listener(lambda kind, payload, name=name: kind == "sim_started" and self._wire(name))
+            if ws.session and ws.session.running:
+                self._wire(name)
+
+    def _give_mac(self, name: str) -> None:
+        ws = self.ws[name]
+        if "--mac" not in (ws.project.data["sim"].get("extra_args", []) if ws.project else []):
+            ws.sim_extra_args = ["--mac", self.mac_for(name)]          # each board its own, as real ones have
+
+    def _wire(self, name: str) -> None:
+        """Connect what leaves this board's current simulation to the boards at the other ends."""
+        for a, pa, b, pb in self.links:
+            if a == name:
+                self._connect(a, pa, b, pb)
+            if b == name:
+                self._connect(b, pb, a, pa)
+        for group in self.espnow:
+            if name in group:
+                self._connect_air(name, [g for g in group if g != name])
 
     @staticmethod
     def mac_for(name: str) -> str:
@@ -116,6 +139,8 @@ class System:
 
     def _connect(self, src: str, port: str, dst: str, dport: str) -> None:
         sess, target = self.ws[src].session, self.ws[dst]
+        if sess is None:
+            return
         # UART1/2 come as exact bytes; UART0 is the console, its bytes come as serial text
         kind_wanted = "serial" if port == "uart0" else "uart_raw"
 
@@ -130,6 +155,8 @@ class System:
 
     def _connect_air(self, src: str, others: list[str]) -> None:
         sess = self.ws[src].session
+        if sess is None:
+            return
 
         def relay(kind, frame):
             if kind != "air":

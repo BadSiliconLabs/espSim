@@ -22,7 +22,8 @@ Roughly in order of priority. espOS has its own list in `examples/espos/TODO.md`
 - [x] **start.sh** for dnf, pacman and zypper (dry-run tested; not on the real distributions).
 - [x] **High-DPI icons:** pre-rendered at every pixel size 1x to 3x displays need (exact matches, no blur).
 - [x] Stretch: two boards in one project, wired by UART; ESP-NOW between them (system.json, headless).
-- [ ] Systems in the app (open a system, all boards side by side); a GDB server.
+- [x] Systems in the app: File > Open system, a window per board side by side, Run all boards.
+- [ ] A GDB server (breakpoints in VS Code).
 
 ## Before going public
 
@@ -131,7 +132,7 @@ Done so far from this list: `cardkb` (M5Stack CardKB keyboard), `max30102` (puls
       devices to hear.
 - [ ] BLE advertising and GATT servers to connect to (the engine has one virtual central on the C3 only).
 - [x] **ESP-NOW between two simulated boards** (2026-11-24, `{"espnow": [...]}` in system.json).
-- [ ] **Several boards in one project,** wired to each other (UART, I2C, SPI) and on the same Wi-Fi, LoRa or ESP-NOW
+- [x] **Several boards in one project** (2026-11-24: system.json, UART and ESP-NOW links; I2C/SPI between boards not yet), wired to each other (UART, I2C, SPI) and on the same Wi-Fi, LoRa or ESP-NOW
       network. This is what the Meshtastic companion and two-player games need.
 
 ## Boards and devices

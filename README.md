@@ -260,8 +260,9 @@ gets its own MAC address. `examples/espnow` is a remote whose button switches a 
 ./espsim.sh run examples/two_boards --expect "display:shows \d+"     # "board:REGEX", or a plain REGEX for any board
 ```
 
-For now systems run headless (the runner, and `espsim.system.System` from Python); each board can still be opened
-on its own in the app.
+In the app, File > Open system... puts every board in a window of its own, side by side, wired to each other;
+Simulation > Run all boards (Shift+F5) starts them all, and each can be stopped, changed and restarted on its own (its
+links reconnect). Headless: the runner above, or `espsim.system.System` from Python.
 
 ## Headless runs (CI, scripts)
 

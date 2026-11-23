@@ -2025,6 +2025,7 @@ def test_espnow_between_boards(tmp_path):
         assert lamp.wait_serial("lamp on", 10, since=off)["found"], lamp.serial_read(off)["text"][-300:]
         lamp.run_for(0.1)
         assert lamp.sim_state()["parts"]["lamp"]["on"]
+        remote.run_for(0.3)                               # the first press (120 ms) is released before the next
         remote.press("btn", ms=120)
         assert lamp.wait_serial("lamp off", 10, since=off)["found"]
         assert s.frames_carried >= 2
