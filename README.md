@@ -47,6 +47,15 @@ Ctrl+B build, F9 screenshot, F10 record video (MP4), Ctrl+U hardware, Ctrl+wheel
 project reloads and a running simulation restarts with the new wiring; when a source file changes, the firmware
 rebuilds and the simulation restarts.
 
+**Crashes, decoded:** when the firmware panics (Guru Meditation, `abort()`, a failed `assert`, a watchdog), the
+backtrace is turned into function, file and line with the toolchain's addr2line: in the console, as a Problems
+entry (double-click a line to open it) and in `get_sim_state` for agents. Xtensa chips from the backtrace, RISC-V
+chips from MEPC and RA.
+
+**Build cache:** a finished build is kept by what went into it (the sketch folder, board options, core and
+libraries) in `~/.cache/espsim/builds` (the last 30). Building the same sources again, in this project or a copy of
+it, takes no time. `ESPSIM_BUILD_CACHE=0` turns it off; Clean build always compiles.
+
 ## Projects
 
 File > Import a Wokwi project turns a Wokwi `diagram.json` (and the sketch next to it) into an espSim project with the

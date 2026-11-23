@@ -122,6 +122,9 @@ class SimSession:
         self.serial_total = 0                     # bytes ever received, for wait_serial cursors
         self._serial_all = ""                     # bounded tail of everything, for regex waits
         self._serial_base = 0                     # offset of _serial_all[0] in the total stream
+        self.crashes: list = []                   # decoded firmware crashes (crash.Crash), oldest first
+        self._crash_from = 0                      # stream offset after the last decoded crash
+        self._crash_pending = False
         self.engine_log: deque[str] = deque(maxlen=5000)
         self.exit_code: int | None = None
         self.started_at = 0.0
@@ -349,6 +352,9 @@ class SimSession:
                     self.serial.append(SerialLine(self.sim_time, src, line.rstrip("\r")))
                 self._cond.notify_all()
             self._emit("serial", {"src": src, "data": data, "t": self.sim_time})
+            if not self._crash_pending and ("Backtrace:" in data or "MEPC" in data):
+                self._crash_pending = True             # decode once the panic output is complete
+                threading.Timer(0.4, self._decode_crash).start()
         elif t == "parts":
             with self._lock:
                 self.parts = j.get("parts", {})
@@ -541,6 +547,26 @@ class SimSession:
         self.send({"t": "reset"})
 
     # ------------------------------------------------------------------ queries and waits
+    def _decode_crash(self) -> None:
+        from . import crash
+        try:
+            with self._cond:
+                start = max(self._crash_from, self._serial_base)
+                text = self._serial_all[start - self._serial_base:]
+                end = self._serial_base + len(self._serial_all)
+            c = crash.find_crash(text, self.fw.elf, self.opt.chip)
+            if c is None:
+                return
+            c.sim_time = self.sim_time
+            self.crashes.append(c)
+            del self.crashes[:-20]
+            self._crash_from = end
+            self._emit("crash", c.as_dict() | {"text": c.text(self.fw.elf.parent.parent if self.fw.elf else None)})
+        except Exception as e:                          # a decoding problem never stops the simulation
+            self.engine_log.append(f"[espsim] could not decode a crash: {e}")
+        finally:
+            self._crash_pending = False
+
     def serial_text(self, since: int = 0, limit: int = 20000) -> tuple[str, int]:
         """Console text from byte offset `since` (as returned before), and the new offset."""
         with self._lock:

@@ -35,7 +35,10 @@ Typical loop:
    export_vcd. Hardware SPI/I2C traffic is not on the GPIO edges; bit-banged and plain GPIO is.
 8. flash_firmware writes the same build to a real board over USB.
 Editing espsim.json directly also works: the app reloads it and restarts a running simulation.
-Times are emulated seconds. The simulation runs in real time while started."""
+Times are emulated seconds. The simulation runs in real time while started.
+If the firmware crashes (Guru Meditation, abort, assert, watchdog), get_sim_state has "crash": the reason in words
+and the backtrace decoded to function, file and line, newest first.
+"""
 
 mcp = MCPServer("espsim", instructions=INSTRUCTIONS, version=__version__)
 

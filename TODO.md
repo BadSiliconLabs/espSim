@@ -4,8 +4,8 @@ Roughly in order of priority. espOS has its own list in `examples/espos/TODO.md`
 
 ## Tonight (2026-11-23 to 24, overnight run)
 
-- [ ] **Faster tests:** cache firmware builds between tests (same sketch + board = same build); then split a fast set.
-- [ ] **Crash backtraces decoded:** a firmware panic's `Backtrace: 0x... 0x...` shown with function, file and line
+- [x] **Faster tests:** cache firmware builds between tests (same sketch + board = same build); then split a fast set.
+- [x] **Crash backtraces decoded:** a firmware panic's `Backtrace: 0x... 0x...` shown with function, file and line
       (addr2line on the build's ELF) in the console, the Problems panel and over MCP.
 - [ ] **Headless runner:** `./espsim.sh run PROJECT [--expect REGEX] [--fail REGEX] [--timeout S] [--junit FILE]`,
       exit code 0/1 for CI and scripts; builds, runs, prints the serial output.
@@ -14,6 +14,8 @@ Roughly in order of priority. espOS has its own list in `examples/espos/TODO.md`
 - [ ] **More faults:** brown-out (supply sag resets the chip), weak Wi-Fi signal, dropped packets.
 - [ ] **ESP32-C6 and ESP32-P4 boards** in the board list (the engine has them).
 - [ ] **MicroPython projects:** a project type with `main.py` and friends, run on MicroPython's firmware.
+- [ ] **Console "both":** the ROM and the panic handler print the same text on UART0 and USB, so it shows twice;
+      show one copy.
 - [ ] **start.sh** for dnf, pacman and zypper.
 - [ ] **High-DPI icons.**
 - [ ] Stretch: two boards in one project, wired by UART; ESP-NOW between them; a GDB server.
@@ -30,7 +32,7 @@ Roughly in order of priority. espOS has its own list in `examples/espos/TODO.md`
 - [ ] **CI:** run the tests on GitHub Actions. The full suite takes about 11 minutes, so split it into a fast set for
       every push and the slow integration tests for nightly runs.
 - [ ] **Flashing:** test against a real board. It has only been tested against esptool's error paths.
-- [ ] **Faster tests:** cache firmware builds between tests and share one engine where the tests allow it.
+- [ ] **Faster tests:** share one engine where the tests allow it (builds are cached since 2026-11-24).
 
 ## The app
 

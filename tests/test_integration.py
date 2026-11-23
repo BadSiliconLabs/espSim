@@ -1856,3 +1856,35 @@ def test_espos_shell_fixes_from_qa(ws, tmp_path):
     ws.run_for(5)                                    # the companion talks on UART1 meanwhile
     text = ws.serial_read(0)["text"]
     assert "�" not in text and "\x94\xc3" not in text, "UART1 protocol bytes in the console"
+
+
+CRASH_SKETCH = '''
+int *volatile badPointer = nullptr;                       // the compiler can't see it is null (as in a real bug)
+void crashHere(int *p) { *p = 42; }
+void __attribute__((noinline)) level2() { crashHere(badPointer); }
+void setup() { Serial.begin(115200); delay(200); Serial.println("about to crash"); level2(); }
+void loop() {}
+'''
+
+
+@pytest.mark.parametrize("board", ["esp32s3-devkitc-1", "esp32c3-devkitm-1"])
+def test_crash_is_decoded(ws, tmp_path, board):
+    """A firmware panic comes back decoded: the reason in words and the backtrace as function, file and line
+    (Xtensa from its backtrace, RISC-V from MEPC/RA)."""
+    ws.new_project(str(tmp_path / "crash"), template="blink")
+    ws.set_board(board)
+    ws.set_sim_config(hostfwd=[])
+    ws.write_file("sketch/sketch.ino", CRASH_SKETCH)
+    assert ws.build()["ok"]
+    ws.start_sim()
+    deadline = time.time() + 60
+    while time.time() < deadline and "crash" not in ws.sim_state():
+        time.sleep(0.2)
+    c = ws.sim_state().get("crash")
+    assert c, ws.serial_read(0)["text"][-1500:]
+    assert "Store" in c["reason"] and "write to an invalid address" in c["explanation"], c
+    hit = next((f for f in c["frames"] if f["file"].endswith("sketch.ino")), None)   # the newest frame in the sketch
+    assert hit, c["frames"]
+    # crashHere is line 3; inlined into level2 (as gcc does on Xtensa) it is reported at level2's line 4
+    assert (hit["function"].startswith("crashHere") and hit["line"] == 3) or (hit["function"].startswith("level2") and hit["line"] == 4), hit
+    assert c["text"].startswith("crash: ") and f"sketch/sketch.ino:{hit['line']}" in c["text"], c["text"]

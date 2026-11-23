@@ -179,6 +179,111 @@ class IdfBuilder:
         return False, "ESP-IDF projects take components through main/idf_component.yml"
 
 
+def _diag_to_cache(d: Diagnostic, sketch: Path) -> dict:
+    """A warning with its file relative to the sketch folder (a cache hit may be another copy of the project)."""
+    out = dict(d.__dict__)
+    try:
+        out["file"] = Path(d.file).resolve().relative_to(sketch.resolve()).as_posix()
+        out["rel"] = True
+    except ValueError:
+        pass
+    return out
+
+
+def _diag_from_cache(d: dict, sketch: Path) -> Diagnostic:
+    d = dict(d)
+    if d.pop("rel", False):
+        d["file"] = str(sketch / d["file"])
+    return Diagnostic(**d)
+
+
+class BuildCache:
+    """Finished Arduino builds, by what went into them: the sketch folder's files, the board settings, arduino-cli and
+    the installed cores and libraries. The same sources build once; reopening a project, switching back to one, or a
+    test working on a fresh copy of an example gets the firmware without compiling. ESPSIM_BUILD_CACHE=0 turns it off."""
+    KEEP = 30
+    OUTPUTS = (".bin", ".elf", ".map")
+
+    def __init__(self, root: Path | None = None):
+        import os
+        base = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+        self.root = Path(root) if root else base / "espsim" / "builds"
+        self.enabled = os.environ.get("ESPSIM_BUILD_CACHE", "1") != "0"
+
+    @staticmethod
+    def _tree_state(d: Path, depth: int = 3) -> str:
+        """Names, sizes and times of a toolchain folder's top levels (a core or library update changes them)."""
+        out = []
+        if not d.is_dir():
+            return ""
+        for p in sorted(d.glob("*" + "/*" * (depth - 1))):
+            try:
+                st = p.stat()
+                out.append(f"{p.relative_to(d)}:{st.st_mtime_ns}")
+            except OSError:
+                pass
+        return "\n".join(out)
+
+    def key(self, project, cli: Path) -> str:
+        import hashlib
+        h = hashlib.sha256()
+        h.update(f"v1|{project.fqbn}|{cli}|".encode())
+        try:
+            h.update(str(cli.stat().st_mtime_ns).encode())
+        except OSError:
+            pass
+        sk = project.sketch_dir
+        for f in sorted(sk.rglob("*")):
+            if f.is_file() and "/." not in "/" + f.relative_to(sk).as_posix():
+                h.update(f.relative_to(sk).as_posix().encode() + b"\0")
+                h.update(hashlib.sha256(f.read_bytes()).digest())
+        tools = paths.TOOLS
+        h.update(self._tree_state(tools / "arduino15" / "packages", 4).encode())     # cores and their tools
+        h.update(self._tree_state(tools / "arduino-user" / "libraries", 1).encode())  # libraries (each folder's time)
+        for lib in sorted((tools / "arduino-user" / "libraries").glob("*/library.properties")):
+            h.update(lib.read_bytes())
+        return h.hexdigest()[:32]
+
+    def get(self, key: str, out: Path, sketch_name: str) -> dict | None:
+        import shutil
+        d = self.root / key
+        meta = d / "meta.json"
+        if not self.enabled or not meta.exists():
+            return None
+        try:
+            m = json.loads(meta.read_text())
+            out.mkdir(parents=True, exist_ok=True)
+            for f in d.iterdir():
+                if f.suffix in self.OUTPUTS:
+                    shutil.copy2(f, out / f.name.replace("__SKETCH__", sketch_name))
+            d.touch()                                         # recently used: kept longest
+            return m
+        except (OSError, ValueError):
+            return None
+
+    def put(self, key: str, out: Path, sketch_name: str, meta: dict) -> None:
+        import shutil
+        if not self.enabled:
+            return
+        d = self.root / key
+        tmp = self.root / (key + ".tmp")
+        try:
+            shutil.rmtree(tmp, ignore_errors=True)
+            tmp.mkdir(parents=True)
+            for f in out.iterdir():
+                if f.is_file() and f.suffix in self.OUTPUTS and f.name.startswith(sketch_name + "."):
+                    shutil.copy2(f, tmp / ("__SKETCH__" + f.name[len(sketch_name):]))
+            (tmp / "meta.json").write_text(json.dumps(meta))
+            shutil.rmtree(d, ignore_errors=True)
+            tmp.rename(d)
+            entries = sorted((e for e in self.root.iterdir() if e.is_dir() and not e.name.endswith(".tmp")),
+                             key=lambda e: e.stat().st_mtime, reverse=True)
+            for e in entries[self.KEEP:]:
+                shutil.rmtree(e, ignore_errors=True)
+        except OSError:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
 class ArduinoBuilder:
     def __init__(self):
         self.cli = paths.arduino_cli()
@@ -212,6 +317,23 @@ class ArduinoBuilder:
             return BuildResult(False, 0.0, None, log=why)
         sketch = project.sketch_dir
         out = project.build_dir
+        t_start = time.time()
+        bc = BuildCache()
+        key = None
+        if not clean and bc.enabled:
+            try:
+                key = bc.key(project, self.cli)
+            except OSError:
+                key = None
+            hit = bc.get(key, out, sketch.name) if key else None
+            if hit is not None:
+                fw = self.firmware_in(out, sketch.name)
+                if fw.exists():
+                    note = f"identical sources were built before: the firmware comes from the build cache ({bc.root / key})"
+                    if on_line:
+                        on_line(note)
+                    diags = [_diag_from_cache(d, sketch) for d in hit.get("diagnostics", [])]
+                    return BuildResult(True, time.time() - t_start, fw, diags, note + "\n" + hit.get("log", ""), hit.get("size", {}))
         cache = project.root / ".espsim" / "build-cache"
         cache.mkdir(parents=True, exist_ok=True)
         cmd = self._base() + ["compile", "-b", project.fqbn, "--output-dir", str(out), "--build-path", str(cache),
@@ -251,6 +373,8 @@ class ArduinoBuilder:
             size["ram_bytes"], size["ram_pct"] = int(m[1]), int(m[2])
         fw = self.firmware_in(out, sketch.name)
         ok = rc == 0 and fw.exists()
+        if ok and key:
+            bc.put(key, out, sketch.name, {"size": size, "log": log[-4000:], "diagnostics": [_diag_to_cache(d, sketch) for d in diags]})
         return BuildResult(ok, time.time() - t0, fw if ok else None, diags, log, size)
 
     def cancel(self) -> None:

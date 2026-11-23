@@ -118,6 +118,22 @@ class Problems(QTreeWidget):
             it.setIcon(0, icon("plug", "#c03030" if i["level"] == "error" else "#a07000"))
             self.addTopLevelItem(it)
 
+    def add_crash(self, c: dict) -> None:
+        """A decoded firmware crash: the reason, then the backtrace (each line with a source file opens it)."""
+        head = c["text"].splitlines()[0]
+        top = QTreeWidgetItem(["", head, "firmware", f"{c.get('sim_time', 0):.2f} s"])
+        top.setIcon(0, icon("alert-triangle", "#c03030"))
+        top.setToolTip(1, c["text"])
+        for f in c.get("frames", []):
+            name = f["file"].split("/")[-1] if f.get("file") else ""
+            ch = QTreeWidgetItem(["", ("(inlined) " if f.get("inlined") else "") + f"{f['function']}  {f['addr']}", name,
+                                  str(f["line"]) if f.get("line") else ""])
+            if f.get("file") and f.get("line"):
+                ch.setData(0, Qt.UserRole, (f["file"], f["line"], 0))
+            top.addChild(ch)
+        self.insertTopLevelItem(0, top)
+        top.setExpanded(True)
+
 
 class Activity(QTreeWidget):
     def __init__(self, parent=None):

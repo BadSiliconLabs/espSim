@@ -687,6 +687,9 @@ class Workspace:
         st["speed"] = self.session.speed
         st["frames"] = len(self.session.frames)
         st["audio"] = {"rate": self.session.audio_rate, "samples": self.session.audio_total, "peak": self.session.audio_peak}
+        if self.session.crashes:                    # the firmware crashed: the last one, decoded
+            c = self.session.crashes[-1]
+            st["crash"] = c.as_dict() | {"text": c.text(self._need_project().root), "count": len(self.session.crashes)}
         return st
 
     def pause(self, origin="user"):

@@ -457,6 +457,10 @@ class MainWindow(QMainWindow):
                 self.update_state()
             elif k == "engine":
                 self.build_out.add(f"[engine] {v}")
+            elif k == "crash":                               # decoded panic: console, Problems, status bar
+                self.console.note(v["text"])
+                self.problems.add_crash(v)
+                self.statusBar().showMessage("Firmware crashed: " + v["text"].splitlines()[0][7:] + "  (see Problems)", 15000)
             elif k == "audio" and self.ws.session and self.ws.project:
                 spk = next((q for q in self.ws.project.parts if q.get("type") == "max98357a"), None)
                 if spk:
