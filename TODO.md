@@ -7,7 +7,7 @@ Roughly in order of priority. espOS has its own list in `examples/espos/TODO.md`
 - [x] **Faster tests:** cache firmware builds between tests (same sketch + board = same build); then split a fast set.
 - [x] **Crash backtraces decoded:** a firmware panic's `Backtrace: 0x... 0x...` shown with function, file and line
       (addr2line on the build's ELF) in the console, the Problems panel and over MCP.
-- [ ] **Headless runner:** `./espsim.sh run PROJECT [--expect REGEX] [--fail REGEX] [--timeout S] [--junit FILE]`,
+- [x] **Headless runner:** `./espsim.sh run PROJECT [--expect REGEX] [--fail REGEX] [--timeout S] [--junit FILE]`,
       exit code 0/1 for CI and scripts; builds, runs, prints the serial output.
 - [ ] **Circuit check, more:** missing I2C pull-ups for bare chips, 5 V-only parts on 3.3 V pins, total current per
       pin and for the 3.3 V regulator.

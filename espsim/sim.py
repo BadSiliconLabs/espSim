@@ -554,7 +554,9 @@ class SimSession:
                 start = max(self._crash_from, self._serial_base)
                 text = self._serial_all[start - self._serial_base:]
                 end = self._serial_base + len(self._serial_all)
-            c = crash.find_crash(text, self.fw.elf, self.opt.chip)
+            elf = Path(self.fw.elf) if self.fw.elf else None    # <project>/build/<sketch>.ino.elf
+            sketch = elf.parent.parent / elf.name.split(".")[0] if elf else None
+            c = crash.find_crash(text, self.fw.elf, self.opt.chip, sketch)
             if c is None:
                 return
             c.sim_time = self.sim_time

@@ -234,8 +234,10 @@ class BuildCache:
             pass
         sk = project.sketch_dir
         for f in sorted(sk.rglob("*")):
-            if f.is_file() and "/." not in "/" + f.relative_to(sk).as_posix():
-                h.update(f.relative_to(sk).as_posix().encode() + b"\0")
+            rel = f.relative_to(sk).as_posix()
+            # not hidden files, and not sketch/build/: the core exports the binaries there (outputs, not inputs)
+            if f.is_file() and "/." not in "/" + rel and not rel.startswith("build/"):
+                h.update(rel.encode() + b"\0")
                 h.update(hashlib.sha256(f.read_bytes()).digest())
         tools = paths.TOOLS
         h.update(self._tree_state(tools / "arduino15" / "packages", 4).encode())     # cores and their tools

@@ -137,7 +137,25 @@ def decode(addrs: list[str], elf: Path | None, chip: str) -> list[Frame]:
     return frames or [Frame(a) for a in addrs]
 
 
-def find_crash(text: str, elf: Path | None, chip: str) -> Crash | None:
+def remap(frames: list[Frame], sketch_dir: Path | None) -> None:
+    """Source paths into this project. A firmware from the build cache was compiled in another copy of the project,
+    and its debug info names that copy's files: ".../other/sketch/x.cpp" becomes "<this sketch>/x.cpp"."""
+    if not sketch_dir:
+        return
+    sketch_dir = Path(sketch_dir)
+    for f in frames:
+        if not f.file or Path(f.file).is_relative_to(sketch_dir):
+            continue
+        parts = Path(f.file).parts
+        for i in range(len(parts) - 1, -1, -1):
+            if parts[i] == sketch_dir.name and i + 1 < len(parts):
+                cand = sketch_dir.joinpath(*parts[i + 1:])
+                if cand.exists():
+                    f.file = str(cand)
+                break
+
+
+def find_crash(text: str, elf: Path | None, chip: str, sketch_dir: Path | None = None) -> Crash | None:
     """The last crash in some console text, decoded; None if there is no complete one."""
     starts = [(m.start(), m) for rx in (GURU_RE, ABORT_RE, ASSERT_RE, WDT_RE) for m in rx.finditer(text)]
     if not starts:
@@ -170,4 +188,5 @@ def find_crash(text: str, elf: Path | None, chip: str) -> Crash | None:
     seen = set()
     addrs = [a for a in addrs if not (a in seen or seen.add(a))]
     c.frames = decode(addrs, elf, chip)
+    remap(c.frames, sketch_dir)
     return c

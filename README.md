@@ -232,6 +232,17 @@ Tools: `get_status`, `list_catalog`, `open_project`, `new_project`, `add_part`, 
 - `espsim/` is the Qt-free core (project, catalog, builder, sim session, analyzer, renderer, flasher, workspace,
   RPC, MCP); `espsim/gui/` is the app.
 
+## Headless runs (CI, scripts)
+
+```sh
+./espsim.sh run examples/espos --expect "espOS ready" --timeout 20             # exit 0 when seen
+./espsim.sh run myproject --expect "PASS" --fail "FAIL|ERROR" --junit report.xml --screenshot board.png
+```
+
+Builds, runs and prints the serial output. Exit 0 when every `--expect` pattern has appeared, 1 when a `--fail`
+pattern appears, the firmware crashes (the backtrace is printed decoded) or the timeout (emulated seconds, default
+30) runs out, 2 when the build fails or the simulation can't start. No display needed.
+
 ## Tests
 
 ```sh

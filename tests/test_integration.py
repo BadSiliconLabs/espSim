@@ -1888,3 +1888,36 @@ def test_crash_is_decoded(ws, tmp_path, board):
     # crashHere is line 3; inlined into level2 (as gcc does on Xtensa) it is reported at level2's line 4
     assert (hit["function"].startswith("crashHere") and hit["line"] == 3) or (hit["function"].startswith("level2") and hit["line"] == 4), hit
     assert c["text"].startswith("crash: ") and f"sketch/sketch.ino:{hit['line']}" in c["text"], c["text"]
+
+
+def test_headless_runner(tmp_path):
+    """./espsim.sh run: exit 0 when every --expect is seen, 1 on a timeout or a crash (printed decoded), 2 when the
+    build fails; a JUnit report for CI."""
+    import subprocess
+    ws = Workspace(headless=True)
+    try:
+        ws.new_project(str(tmp_path / "ok"), template="blink")
+        ws.set_sim_config(hostfwd=[])
+        ws.new_project(str(tmp_path / "boom"), template="blink")
+        ws.set_sim_config(hostfwd=[])
+        ws.write_file("sketch/sketch.ino", CRASH_SKETCH)
+        ws.new_project(str(tmp_path / "bad"), template="blink")
+        ws.write_file("sketch/sketch.ino", "void setup() { this is not C++ }\nvoid loop() {}\n")
+    finally:
+        ws.watcher.stop()
+    sh = str(paths.ROOT / "espsim.sh")
+
+    def run(*args):
+        r = subprocess.run([sh, "run", *args], capture_output=True, text=True, timeout=600, stdin=subprocess.DEVNULL)
+        return r.returncode, r.stdout, r.stderr
+
+    junit = tmp_path / "report.xml"
+    code, out, err = run(str(tmp_path / "ok"), "--expect", "blink ready", "--timeout", "10", "--junit", str(junit))
+    assert code == 0 and "blink ready" in out and "PASS" in err, (code, err[-800:])
+    assert 'failures="0"' in junit.read_text()
+    code, _, err = run(str(tmp_path / "ok"), "--expect", "never printed", "--timeout", "2", "-q")
+    assert code == 1 and "never seen: never printed" in err, (code, err[-800:])
+    code, _, err = run(str(tmp_path / "boom"), "--timeout", "10", "-q")
+    assert code == 1 and "crash: Store" in err and "sketch.ino" in err, (code, err[-1500:])
+    code, _, err = run(str(tmp_path / "bad"), "-q")
+    assert code == 2 and "error" in err and "build failed" in err, (code, err[-800:])
