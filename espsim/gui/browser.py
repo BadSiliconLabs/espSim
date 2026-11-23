@@ -3,7 +3,7 @@ simulation's port forwards, the engine's page, or any URL. DevTools are one clic
 from __future__ import annotations
 
 from PySide6.QtCore import QUrl
-from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QLineEdit, QSplitter, QToolBar, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QComboBox, QLabel, QLineEdit, QSplitter, QToolBar, QVBoxLayout, QWidget
 
 from .common import icon
 

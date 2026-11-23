@@ -906,7 +906,6 @@ def test_espos_organiser_apps(ws, tmp_path):
     text = ws.serial_read(off)["text"]
     assert "lua:" not in text and "stack traceback" not in text, text[-400:]
     ws.stop_sim()
-    import datetime
     cal = ws.sd_read("/calendar.txt")
     assert re.match(r"\d{4}-\d\d-\d\d 09:30 dentist\n$", cal), cal
     assert ws.sd_read("/contacts.csv") == 'name,phone,email,mesh,note\nAnna Rossi,+39 333 1234567,,BASE,"climbing, Sundays"\n'
@@ -970,7 +969,7 @@ def test_espos_ble_scan_and_wifi_nearby(ws, tmp_path):
 def test_espos_network_tools(ws, tmp_path):
     """net info, ping, hosts, ports and http headers. The port and HTTP checks use a throwaway server this test starts
     on a free port of the host (10.0.2.2 through the NAT); public addresses are refused without any traffic."""
-    import shutil, socket, threading
+    import shutil, threading
     from http.server import HTTPServer, BaseHTTPRequestHandler
     from espsim.sim import free_port
 
@@ -1151,7 +1150,6 @@ def test_espos_app_store(ws, tmp_path):
 def test_espos_hexcalc(ws, tmp_path):
     """hexcalc: hex/binary input, bit operations, ans, 8-bit and 64-bit views."""
     import shutil
-    import numpy as np
     proj = tmp_path / "espos"
     shutil.copytree(paths.ROOT / "examples" / "espos", proj, ignore=shutil.ignore_patterns("build", ".espsim", "sd"))
     ws.open_project(str(proj))

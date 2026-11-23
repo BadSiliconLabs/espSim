@@ -8,9 +8,8 @@ from __future__ import annotations
 
 import math
 
-import numpy as np
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import (QAction, QBrush, QColor, QFont, QImage, QKeySequence, QPainter, QPainterPath, QPen,
+from PySide6.QtGui import (QColor, QFont, QImage, QPainter, QPainterPath, QPen,
                            QTransform)
 from PySide6.QtWidgets import (QGraphicsItem, QGraphicsObject, QGraphicsPathItem, QGraphicsProxyWidget,
                                QGraphicsScene, QGraphicsView, QMenu, QSlider, QToolTip)

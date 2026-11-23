@@ -130,6 +130,7 @@ ESP-IDF `idf-hello`, `idf-blink`. An ESP-IDF project has `"framework": "esp-idf"
 | `dc_motor` | in1, in2, (en) | A motor driver channel: direction and PWM speed. |
 | `joystick`, `pir`, `reed_switch`, `hall_sensor`, `tilt_switch`, `flame_sensor`, `soil_moisture`, `rain_sensor`, `mq2_gas`, `sound_sensor`, `uv_sensor` | (one pin; joystick three) | Simple sensors driven from the host: a level or a voltage from their controls. |
 | `tdeck_keyboard`, `cardputer_keyboard` | I2C / 3+7 pins | The T-Deck's I2C keyboard and the Cardputer's 74HC138 matrix. |
+| `cardkb` | sda, scl | M5Stack CardKB: I2C 0x5F, one key per read; typing goes to it when there's no key matrix. |
 | `ir_receiver` | out | NEC frames from a remote (set `code`); works with IRremote. |
 | `hx711` | dout, sck | Load cell reading from the weight (`grams`); works with the HX711 library (`begin(dout, sck, true)` on the ESP32). |
 | `gps` | tx (rx) | NEO-6M style: NMEA (RMC, VTG, GGA, GSA, GSV) once a second on a UART, 9600 baud; position, speed, satellites and fix are live controls; `route` drives along a path. |

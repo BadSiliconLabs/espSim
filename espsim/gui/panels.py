@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import re
-import time
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QFont, QTextCursor
