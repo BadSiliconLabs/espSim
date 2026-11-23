@@ -9,8 +9,9 @@ Roughly in order of priority. espOS has its own list in `examples/espos/TODO.md`
       (addr2line on the build's ELF) in the console, the Problems panel and over MCP.
 - [x] **Headless runner:** `./espsim.sh run PROJECT [--expect REGEX] [--fail REGEX] [--timeout S] [--junit FILE]`,
       exit code 0/1 for CI and scripts; builds, runs, prints the serial output.
-- [ ] **Circuit check, more:** missing I2C pull-ups for bare chips, 5 V-only parts on 3.3 V pins, total current per
-      pin and for the 3.3 V regulator.
+- [x] **Circuit check, more:** 5 V modules on 3.3 V pins (HC-SR04 echo, LCD backpacks, CardKB, MQ-2, WS2812,
+      MAX7219) with the fix in words and a `supply` property. Not done: I2C pull-ups (no resistor part to add) and
+      current per pin (the high-current parts come with their drivers).
 - [ ] **More faults:** brown-out (supply sag resets the chip), weak Wi-Fi signal, dropped packets.
 - [ ] **ESP32-C6 and ESP32-P4 boards** in the board list (the engine has them).
 - [ ] **MicroPython projects:** a project type with `main.py` and friends, run on MicroPython's firmware.

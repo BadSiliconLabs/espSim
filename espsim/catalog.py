@@ -532,6 +532,37 @@ BOARDS["esp32c3-devkitm-1"] = BoardSpec(
     status="beta", i2c_default=(8, 9), spi_default={"sclk": 4, "mosi": 6, "miso": 5, "cs": 7}, cpu_hz=160_000_000)
 
 
+# ---- 5 V modules --------------------------------------------------------------------------------------------------
+# Modules usually sold for 5 V. Powered from 5 V, these pins put 5 V on (or need 5 V levels from) a 3.3 V GPIO; the
+# circuit check says what to do. Their `supply` property says how this one is powered.
+FIVE_VOLT = {
+    "hcsr04": (("echo",), "ECHO is a 5 V output and can damage GPIO{g}: a divider (1 k in series, 2 k to GND), or the "
+                          "3.3 V version (HC-SR04P, RCWL-1601)"),
+    "lcd1602": (("sda", "scl"), "the I2C backpack pulls SDA/SCL up to 5 V: a level shifter (or the backpack's pull-ups "
+                                "removed and the bus pulled up to 3.3 V)"),
+    "lcd2004": (("sda", "scl"), "the I2C backpack pulls SDA/SCL up to 5 V: a level shifter (or the backpack's pull-ups "
+                                "removed and the bus pulled up to 3.3 V)"),
+    "cardkb": (("sda", "scl"), "on 5 V (Grove) the CardKB pulls SDA/SCL up to 5 V: a level shifter"),
+    "mq2_gas": (("ao",), "the analog output reaches 5 V, above what GPIO{g} takes: a divider (10 k / 20 k)"),
+    "ws2812": (("din",), "a 5 V strip wants at least 3.5 V on DIN, more than the 3.3 V GPIO{g} gives: a level shifter "
+                         "(74AHCT125) or the first LED on a lower supply"),
+    "max7219": (("din", "clk", "cs"), "a 5 V MAX7219 wants 3.5 V highs, more than the 3.3 V GPIO{g} gives: it often works, "
+                                      "a level shifter (74AHCT125) makes it sure"),
+}
+
+
+def _five_volt_props() -> None:
+    import dataclasses
+    supply = PropSpec("supply", "choice", "5V", "how the module is powered: 5 V needs a level shifter or divider to 3.3 V pins",
+                      ("5V", "5V, level-shifted", "3.3V"))
+    for ty in FIVE_VOLT:
+        spec = PARTS[ty]
+        if not any(p.name == "supply" for p in spec.props):
+            PARTS[ty] = dataclasses.replace(spec, props=spec.props + (supply,))
+
+
+_five_volt_props()
+
 def part_spec(type_: str) -> PartSpec:
     try:
         return PARTS[type_]

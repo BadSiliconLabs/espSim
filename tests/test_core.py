@@ -425,3 +425,14 @@ def test_set_input_refuses_pins_the_board_does_not_have(tmp_path):
         assert w.set_input(4, 1) == {"pin": 4, "level": 1}
     finally:
         w.stop_sim(); w.watcher.stop()
+
+
+def test_five_volt_modules_are_flagged(tmp_path):
+    """A 5 V module straight on 3.3 V pins is a warning with the fix; its `supply` property silences it."""
+    p = Project.create(tmp_path / "p", board="esp32s3-devkitc-1")
+    p.parts.append({"id": "sonar", "type": "hcsr04", "pins": {"trig": 4, "echo": 5}})
+    w = [i for i in p.validate() if i.part == "sonar" and "5 V module" in i.message]
+    assert w and w[0].level == "warning" and "echo on GPIO5" in w[0].message and "divider" in w[0].message
+    p.parts[-1]["supply"] = "5V, level-shifted"
+    assert not [i for i in p.validate() if "5 V module" in i.message]
+    assert any(pr.name == "supply" for pr in catalog.PARTS["ws2812"].props)

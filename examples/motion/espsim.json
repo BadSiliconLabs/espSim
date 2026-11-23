@@ -18,7 +18,8 @@
       "shape": "matrix",
       "color": "#ff2a2a",
       "x": 374,
-      "y": 30
+      "y": 30,
+      "supply": "5V, level-shifted"
     },
     {
       "id": "segs",

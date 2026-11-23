@@ -50,7 +50,8 @@
       },
       "addr": 39,
       "x": 824,
-      "y": 360
+      "y": 360,
+      "supply": "5V, level-shifted"
     },
     {
       "id": "strip",
@@ -63,7 +64,8 @@
       "height": 0,
       "serpentine": false,
       "x": 374,
-      "y": 420
+      "y": 420,
+      "supply": "3.3V"
     },
     {
       "id": "led1",

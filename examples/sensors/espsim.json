@@ -68,7 +68,8 @@
       },
       "distance": 100.0,
       "x": 704,
-      "y": 450
+      "y": 450,
+      "supply": "5V, level-shifted"
     },
     {
       "id": "tft",

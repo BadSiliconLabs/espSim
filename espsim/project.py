@@ -425,6 +425,13 @@ class Project:
                 if key in i2c_addrs:
                     issues.append(Issue("error", pid, f"I2C address 0x{key[2]:02x} already used by {i2c_addrs[key]} on the same bus"))
                 i2c_addrs[key] = pid
+            if ty in catalog.FIVE_VOLT and str(p.get("supply", "5V")) == "5V":
+                lines, advice = catalog.FIVE_VOLT[ty]
+                wired = [(n, pins[n]) for n in lines if isinstance(pins.get(n), int)]
+                if wired:
+                    where = ", ".join(f"{n} on GPIO{g}" for n, g in wired)
+                    issues.append(Issue("warning", pid, f"5 V module ({where}): " + advice.format(g=wired[0][1])
+                                        + ". If it is powered from 3.3 V or already level-shifted, set its supply."))
         for g, users in drivers.items():
             if len(users) > 1:
                 issues.append(Issue("error", None, f"GPIO{g} is wired to {', '.join(users)}"))
