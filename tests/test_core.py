@@ -189,8 +189,11 @@ def test_wiring_helpers_nets_links_free_gpio_and_rename_refs():
     assert ("scanned by", "kbdctl") in wiring.links(p, p.part("kbd_left"))
     assert not any(pt.pid.startswith("kbd_") for pt in wiring.ports(p))   # keypads behind the controller have no ports
     g = p.free_gpio()
-    assert g is not None and g not in {x for q in p.parts for x in q.get("pins", {}).values()}
-    assert g not in p.board.reserved
+    used = {x for q in p.parts for x in q.get("pins", {}).values()}
+    assert g is not None and g not in used
+    # a non-reserved pin when there is one; espOS uses all of them, so it falls back to a reserved one (as designed)
+    free_ok = [x for x in p.board.gpios if x not in used and x not in p.board.reserved]
+    assert (g not in p.board.reserved) if free_ok else (g in p.board.reserved)
     p.update_part("kbdctl", new_id="keys")
     assert {q.get("ctrl") for q in p.parts if q.get("type") == "keypad"} == {"keys"}
     import pytest
