@@ -467,30 +467,63 @@ class Workspace:
         return self.builder.lib_list()
 
     # ------------------------------------------------------------------ simulation
+    def _progress(self, frac: float, msg: str) -> None:
+        """A step of starting the simulation: to the GUI (progress bar, Output panel) and to .espsim/run.log."""
+        import datetime
+        line = f"{datetime.datetime.now().strftime('%H:%M:%S.%f')[:-3]}  [{frac * 100:3.0f}%] {msg}"
+        self.emit("start_progress", {"frac": max(0.0, min(1.0, frac)), "msg": msg, "line": line})
+        try:
+            log = self._need_project().root / ".espsim" / "run.log"
+            log.parent.mkdir(parents=True, exist_ok=True)
+            with open(log, "a") as f:
+                f.write(line + "\n")
+        except Exception:
+            pass
+
     def start_sim(self, build_first: bool = True, origin: str = "user") -> dict:
+        try:
+            return self._start_sim(build_first, origin)
+        except Exception as e:
+            self._progress(1.0, f"FAILED: {str(e).splitlines()[0] if str(e) else type(e).__name__}")
+            raise
+
+    def _start_sim(self, build_first: bool, origin: str) -> dict:
         p = self._need_project()
+        import time as _t
+        t0 = _t.time()
+        self._progress(0.01, f"starting {p.root.name} on {p.board.label}")
+        self._progress(0.02, "checking the circuit")
         errors = [i for i in p.validate() if i.level == "error" and "sketch file" not in i.message]
         if errors:
             raise WorkspaceError("fix the circuit first: " + "; ".join(str(i) for i in errors))
         fw = self.last_build.firmware if self.last_build and self.last_build.ok else None
         if fw is None or build_first and self._sources_newer(fw):
+            self._progress(0.05, "building the firmware (the first build takes a few minutes; its output is in the Output panel)")
             res = self.build(origin=origin)
             if not res["ok"]:
                 raise WorkspaceError("build failed:\n" + "\n".join(f"{d['file']}:{d['line']}: {d['message']}" for d in res["diagnostics"] if d["level"] == "error")[:3000]
                                      or res["log_tail"][-2000:])
             fw = self.last_build.firmware
+            self._progress(0.6, f"built in {_t.time() - t0:.0f} s")
+        else:
+            self._progress(0.6, "the firmware is up to date (no build needed)")
         self.stop_sim(origin=origin)
         for part in p.parts:                                       # new apps / pages from the seed folder
             if part.get("type") == "sd_card" and part.get("seed"):
+                self._progress(0.62, f"updating the SD card image of '{part['id']}' from {part['seed']}")
+                t1 = _t.time()
                 try:
                     done = p.sync_sd_seed(part)
                 except Exception as e:                             # mtools missing, a broken image: run anyway
                     done = [f"could not update the card from {part['seed']}: {e}"]
+                self._progress(0.68, f"SD card '{part['id']}': {len(done)} change(s) in {_t.time() - t1:.1f} s")
                 if done:
                     self.log(origin, "sd card", f"{part['id']}: {len(done)} file(s) from {part['seed']}: " + "; ".join(done[:8]) + (" ..." if len(done) > 8 else ""))
+        self._progress(0.7, "writing the circuit for the engine")
         circuit = p.write_engine_circuit()
         s = p.data["sim"]
         flash_mb = s.get("flash_mb") or p.board.flash_mb
+        self._progress(0.74, f"preparing the {flash_mb} MB flash image (saved data + this build)")
         flash_image = self._compose_flash(fw, flash_mb)
         opt = SimOptions(chip=p.board.chip, flash_mb=flash_mb, flash_image=flash_image, psram_mb=s.get("psram_mb") if s.get("psram_mb") is not None else p.board.psram_mb,
                          console=s.get("console", "both"), wifi=s.get("wifi", []), hostfwd=s.get("hostfwd", []), extra_args=s.get("extra_args", []),
@@ -514,7 +547,9 @@ class Workspace:
                 if pin is not None and pin not in sess.inputs:
                     sess.inputs[pin] = 1 if part.get("active", "low") == "low" else 0
         sess.add_listener(lambda k, v: self.emit("sim", (k, v)))
-        sess.start()
+        self._progress(0.8, "starting the engine")
+        sess.start(progress=lambda f, m: self._progress(0.8 + 0.18 * f, m))
+        self._progress(1.0, f"running (engine web UI on port {sess.port}, started in {_t.time() - t0:.1f} s)")
         self.session = sess
         self.log(origin, "simulation started", f"{p.board.label}, web UI port {sess.port}")
         self.emit("sim_started", {"port": sess.port})

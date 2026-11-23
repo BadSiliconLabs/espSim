@@ -85,7 +85,7 @@ class IdfBuilder:
             tmp.mkdir(parents=True, exist_ok=True)
             base = {**os.environ, "IDF_PATH": str(self.idf_path), "IDF_TOOLS_PATH": str(self.tools_path), "TMPDIR": str(tmp)}
             r = subprocess.run(["bash", "-c", f'. "{self.idf_path}/export.sh" >/dev/null 2>&1 && env -0'],
-                               capture_output=True, env=base, timeout=300)
+                               capture_output=True, env=base, timeout=300, stdin=subprocess.DEVNULL)
             if r.returncode != 0:
                 raise RuntimeError("ESP-IDF environment failed: " + r.stderr.decode(errors="replace")[-1500:])
             env = dict(item.split("=", 1) for item in r.stdout.decode(errors="replace").split("\0") if "=" in item)
@@ -94,7 +94,7 @@ class IdfBuilder:
 
     def _run(self, args: list[str], cwd: Path, on_line, lines: list[str]) -> int:
         with self._lock:
-            self._proc = subprocess.Popen(args, cwd=cwd, env=self.env(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            self._proc = subprocess.Popen(args, cwd=cwd, env=self.env(), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                           text=True, bufsize=1)
         proc = self._proc
         assert proc.stdout
@@ -223,7 +223,7 @@ class ArduinoBuilder:
         lines: list[str] = []
         diags: list[Diagnostic] = []
         with self._lock:
-            self._proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+            self._proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
         proc = self._proc
         assert proc.stdout
         for raw in proc.stdout:
@@ -260,7 +260,7 @@ class ArduinoBuilder:
 
     # ------------------------------------------------------------------ libraries
     def _json(self, *args: str, timeout: float = 120) -> dict | list:
-        r = subprocess.run(self._base() + list(args) + ["--json"], capture_output=True, text=True, timeout=timeout)
+        r = subprocess.run(self._base() + list(args) + ["--json"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout)
         if r.returncode != 0:
             raise RuntimeError((r.stderr or r.stdout).strip()[:2000])
         return json.loads(r.stdout or "{}")
@@ -281,7 +281,7 @@ class ArduinoBuilder:
         return [{"name": i["library"]["name"], "version": i["library"].get("version", "")} for i in items]
 
     def lib_install(self, name: str, on_line: Callable[[str], None] | None = None) -> tuple[bool, str]:
-        r = subprocess.run(self._base() + ["lib", "install", name], capture_output=True, text=True, timeout=600)
+        r = subprocess.run(self._base() + ["lib", "install", name], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=600)
         text = ANSI_RE.sub("", (r.stdout + r.stderr))
         if on_line:
             for line in text.splitlines():

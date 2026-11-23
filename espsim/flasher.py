@@ -62,7 +62,7 @@ def chip_info(port: str, on_line=None) -> tuple[bool, str]:
 
 
 def _run(args: list[str], on_line, cancel) -> tuple[bool, str]:
-    proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+    proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
     lines = []
     assert proc.stdout
     for raw in proc.stdout:
@@ -124,7 +124,7 @@ class SerialMonitor:
 
 def esptool_version() -> str:
     try:
-        r = subprocess.run(_esptool() + ["version"], capture_output=True, text=True, timeout=20)
+        r = subprocess.run(_esptool() + ["version"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20)
         m = re.search(r"v?(\d+\.\d+(\.\d+)?)", r.stdout)
         return m.group(1) if m else r.stdout.strip()
     except Exception:

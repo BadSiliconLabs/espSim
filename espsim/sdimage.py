@@ -21,7 +21,8 @@ def available() -> bool:
 def _run(args: list[str], check: bool = True) -> subprocess.CompletedProcess:
     if not available():
         raise RuntimeError("mtools is not installed (apt install mtools)")
-    r = subprocess.run(args, capture_output=True, text=True, env=ENV)
+    # never the terminal on stdin: mtools asks questions there (a name clash: overwrite? skip?) and would wait forever
+    r = subprocess.run(args, capture_output=True, text=True, env=ENV, stdin=subprocess.DEVNULL, timeout=120)
     if check and r.returncode != 0:
         raise RuntimeError((r.stderr or r.stdout).strip() or f"{args[0]} failed")
     return r

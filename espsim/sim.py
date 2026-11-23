@@ -162,31 +162,51 @@ class SimSession:
         cmd += [str(a) for a in o.extra_args]
         return cmd
 
-    def start(self, connect_timeout: float = 10.0) -> None:
+    def start(self, connect_timeout: float = 20.0, progress=None) -> None:
+        """Start the engine and connect to it. `progress(fraction, message)` hears each step (and the engine's first
+        output lines), so a start that hangs says where."""
+        say = progress or (lambda f, m: None)
         if ws_connect is None:
-            raise RuntimeError("the 'websockets' package is missing")
+            raise RuntimeError("the 'websockets' package is missing (pip install -r requirements.txt)")
         if not paths.engine_binary().exists():
             raise RuntimeError(f"engine not built: {paths.engine_binary()} (run tools/setup.sh)")
         cmd = self.command_line()
         self.engine_log.append("$ " + " ".join(cmd))
+        say(0.05, "engine command: " + " ".join(cmd))
         self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, bufsize=0)
         self.started_at = time.time()
+        say(0.1, f"engine started (pid {self.proc.pid}); connecting to it on port {self.port}")
         threading.Thread(target=self._read_stdout, name="espsim-engine-out", daemon=True).start()
         deadline = time.time() + connect_timeout
         last_err = None
+        shown, next_note = 1, time.time() + 1.0
         while time.time() < deadline:
+            lines = list(self.engine_log)
+            for l in lines[shown:shown + 20]:                      # its first output, for the log
+                say(0.2, "engine: " + l)
+            shown = max(shown, min(len(lines), 21))
             if self.proc.poll() is not None:
-                raise RuntimeError("engine exited at start:\n" + "\n".join(list(self.engine_log)[-20:]))
+                time.sleep(0.5)                                     # let the reader collect its last words
+                lines = list(self.engine_log)
+                shown_lines = lines if len(lines) <= 30 else lines[:10] + ["..."] + lines[-15:]   # the cause is often first
+                raise RuntimeError(f"the engine exited at start (code {self.proc.returncode}):\n" + "\n".join(shown_lines))
             try:
                 self.ws = self._ws_stack.enter_context(
                     ws_connect(f"ws://127.0.0.1:{self.port}/", max_size=None, open_timeout=2, compression=None))
                 break
             except OSError as e:
                 last_err = e
+                if time.time() >= next_note:
+                    waited = time.time() - self.started_at
+                    say(0.2 + 0.7 * waited / connect_timeout, f"waiting for the engine ({waited:.0f} s of {connect_timeout:.0f}): {e}")
+                    next_note = time.time() + 1.0
                 time.sleep(0.05)
         else:
+            tail = "\n".join(list(self.engine_log)[-25:])
             self.stop()
-            raise RuntimeError(f"could not connect to the engine: {last_err}")
+            raise RuntimeError(f"could not connect to the engine on port {self.port} in {connect_timeout:.0f} s: {last_err}\n"
+                               f"its output:\n{tail}")
+        say(1.0, "connected to the engine")
         threading.Thread(target=self._read_ws, name="espsim-ws", daemon=True).start()
         self.send({"t": "hello"})
         for pin, lvl in self.inputs.items():
@@ -241,8 +261,9 @@ class SimSession:
             *lines, buf = buf.split(b"\n")
             for line in lines:
                 s = line.decode("utf-8", "replace").rstrip("\r")
-                # the console arrives through the WebSocket; keep only the emulator's own lines here
-                if s.startswith("[") or s.startswith("thread ") or "panicked" in s:
+                # the console arrives through the WebSocket; keep only the emulator's own lines here, but everything
+                # until it is connected (an error at start: "unknown arg", a missing file)
+                if self.ws is None or s.startswith("[") or s.startswith("thread ") or "panicked" in s:
                     self.engine_log.append(s)
                     self._emit("engine", s)
         code = self.proc.wait()

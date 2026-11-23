@@ -175,6 +175,13 @@ class MainWindow(QMainWindow):
         for w in (self.st_project, self.st_sim, self.st_agent):
             w.setContentsMargins(8, 0, 8, 0)
             sb.addPermanentWidget(w)
+        from PySide6.QtWidgets import QProgressBar
+        self.st_progress = QProgressBar()                   # starting a simulation: which step, how far
+        self.st_progress.setRange(0, 100)
+        self.st_progress.setFixedWidth(320)
+        self.st_progress.setTextVisible(True)
+        self.st_progress.hide()
+        sb.insertPermanentWidget(1, self.st_progress)
 
     def _act(self, text, icon_name=None, shortcut=None, slot=None, tip=None, checkable=False) -> QAction:
         a = QAction(icon(icon_name) if icon_name else QIcon(), text, self)
@@ -392,7 +399,8 @@ class MainWindow(QMainWindow):
             self.agent_calls += 1
             self.update_state()
         elif kind == "build_start":
-            self.build_out.clear()
+            if not self.st_progress.isVisible():            # a build of its own; during a start keep the start's lines
+                self.build_out.clear()
             self.d_bottom.show()
             self.bottom.setCurrentWidget(self.build_out)
             self.statusBar().showMessage("Building...")
@@ -407,6 +415,17 @@ class MainWindow(QMainWindow):
                                          + (f"  (flash {size['flash_pct']} %, RAM {size['ram_pct']} %)" if size else ""), 8000)
             if not ok:
                 self.bottom.setCurrentWidget(self.problems)
+        elif kind == "start_progress":
+            from PySide6.QtCore import QTimer
+            frac = payload["frac"]
+            self.st_progress.setValue(int(frac * 100))
+            self.st_progress.setFormat(payload["msg"][:60])
+            self.st_progress.setToolTip(payload["msg"])
+            self.st_progress.show()
+            self.st_sim.setText("starting..." if frac < 1 else self.st_sim.text())
+            self.build_out.add(payload["line"])
+            if frac >= 1:
+                QTimer.singleShot(3000, self.st_progress.hide)
         elif kind == "sim_started":
             s = self.ws.session
             self._serial_off = 0
@@ -774,11 +793,20 @@ class MainWindow(QMainWindow):
             return
         self.editors.save_all()
         self.st_sim.setText("starting...")
+        self.st_progress.setValue(0)
+        self.st_progress.setFormat("starting...")
+        self.st_progress.show()
+        self.d_bottom.show()
+        self.bottom.setCurrentWidget(self.build_out)
+        self.build_out.add("---- starting the simulation (also logged to .espsim/run.log in the project)")
         run_async(lambda: self.ws.start_sim(build_first=True), None, self._task_error)
 
     def _task_error(self, msg: str) -> None:
         self.statusBar().showMessage(msg.splitlines()[0][:200], 10000)
         self.build_out.add(msg)
+        self.st_progress.hide()
+        self.d_bottom.show()                                  # the whole message, where it can't be missed
+        self.bottom.setCurrentWidget(self.build_out)
         self.update_state()
         if "build failed" in msg:
             self.bottom.setCurrentWidget(self.problems)

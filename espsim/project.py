@@ -469,7 +469,7 @@ class Project:
                 f.truncate(size)
             mkfs = shutil.which("mkfs.fat") or shutil.which("mkfs.vfat") or "/sbin/mkfs.fat"
             subprocess.run([mkfs, "-F", "32" if size >= (256 << 20) else "16", "-n", "ESPSIM", str(img)],
-                           check=True, capture_output=True)
+                           check=True, capture_output=True, stdin=subprocess.DEVNULL, timeout=120)
             self.sync_sd_seed(part, img)
         return img
 
