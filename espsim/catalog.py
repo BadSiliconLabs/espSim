@@ -531,6 +531,15 @@ BOARDS["esp32c3-devkitm-1"] = BoardSpec(
     reserved={2: "strapping pin", 8: "strapping pin (on-board LED)", 9: "strapping pin (BOOT)", 18: "USB D-", 19: "USB D+", 20: "UART0 RX", 21: "UART0 TX"},
     status="beta", i2c_default=(8, 9), spi_default={"sclk": 4, "mosi": 6, "miso": 5, "cs": 7}, cpu_hz=160_000_000)
 
+# pins from the Arduino core's variants (esp32c6, esp32p4 pins_arduino.h, core 3.3.8)
+BOARDS["esp32c6-devkitc-1"] = BoardSpec(
+    "esp32c6-devkitc-1", "ESP32-C6-DevKitC-1 [beta]", "c6", "esp32:esp32:esp32c6", 8, 0,
+    gpios=(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15, 16, 17, 18, 19, 20, 21, 22, 23), adc=(0, 1, 2, 3, 4, 5, 6),
+    reserved={4: "strapping pin", 5: "strapping pin", 8: "strapping pin (RGB LED)", 9: "strapping pin (BOOT)",
+              15: "strapping pin", 12: "USB D-", 13: "USB D+", 16: "UART0 TX", 17: "UART0 RX"},
+    status="beta", i2c_default=(23, 22), spi_default={"sclk": 21, "mosi": 19, "miso": 20, "cs": 18}, cpu_hz=160_000_000)
+
+
 
 # ---- 5 V modules --------------------------------------------------------------------------------------------------
 # Modules usually sold for 5 V. Powered from 5 V, these pins put 5 V on (or need 5 V levels from) a 3.3 V GPIO; the

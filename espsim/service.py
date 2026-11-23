@@ -610,7 +610,7 @@ class Workspace:
             data = bytearray(path.read_bytes()) if path.exists() else bytearray()
             if len(data) != size:
                 data = bytearray(b"\xff" * size)
-            boot_off = 0x1000 if self._need_project().board.chip == "esp32" else 0x0
+            boot_off = flasher.BOOTLOADER_OFFSET.get(self._need_project().board.chip, 0x0)   # P4 0x2000, classic 0x1000
             boot, ptable, app = Path(fw.bootloader).read_bytes(), Path(fw.partitions).read_bytes(), Path(fw.app).read_bytes()
             app_off = None
             for i in range(0, len(ptable) - 32, 32):                  # the first app partition, and otadata

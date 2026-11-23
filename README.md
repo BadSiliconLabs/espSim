@@ -191,8 +191,10 @@ Deep sleep works on the S3: `esp_deep_sleep_start()` stops the firmware until a 
 (a GPIO level, e.g. a button) or the RTC timer. The chip then boots again through the ROM with reset reason
 DEEPSLEEP and `esp_sleep_get_wakeup_cause()` set; `RTC_DATA_ATTR` variables survive.
 
-Boards: `esp32s3-devkitc-1` (N8), `esp32s3-devkitc-1-n16r8` (octal PSRAM), `esp32-devkitc` (classic ESP32, beta)
-and `esp32c3-devkitm-1` (beta). All parts and sensors run on the three chips; the S3 is the most complete in the engine.
+Boards: `esp32s3-devkitc-1` (N8), `esp32s3-devkitc-1-n16r8` (octal PSRAM), `m5stamp-s3`, `esp32-devkitc` (classic
+ESP32, beta), `esp32c3-devkitm-1` (beta) and `esp32c6-devkitc-1` (beta). All parts and sensors run on these four
+chips; the S3 is the most complete in the engine. The ESP32-P4 is not offered yet: the engine runs ESP-IDF's
+hello_world on it, but not an Arduino build.
 
 ## Agents (MCP)
 

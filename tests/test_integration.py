@@ -85,9 +85,9 @@ def test_esp_idf_project(ws, tmp_path):
     assert ws.wait_serial("pressed 1 times", 10, since=0)["found"]
 
 
-@pytest.mark.parametrize("board", ["esp32-devkitc", "esp32c3-devkitm-1"])
+@pytest.mark.parametrize("board", ["esp32-devkitc", "esp32c3-devkitm-1", "esp32c6-devkitc-1"])
 def test_other_chips_run_wired_parts(ws, tmp_path, board):
-    """The classic ESP32 and the C3 drive the same JSON-wired parts as the S3."""
+    """The classic ESP32, the C3 and the C6 drive the same JSON-wired parts as the S3."""
     ws.new_project(str(tmp_path / board), template="oled", board=board)
     ws.add_part("bme280", id="bme")
     sda, scl = ws.project.board.i2c_default

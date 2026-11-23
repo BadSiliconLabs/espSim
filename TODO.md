@@ -13,7 +13,9 @@ Roughly in order of priority. espOS has its own list in `examples/espos/TODO.md`
       MAX7219) with the fix in words and a `supply` property. Not done: I2C pull-ups (no resistor part to add) and
       current per pin (the high-current parts come with their drivers).
 - [x] **More faults:** brown-out (supply sag resets the chip), weak Wi-Fi signal, dropped packets.
-- [ ] **ESP32-C6 and ESP32-P4 boards** in the board list (the engine has them).
+- [x] **ESP32-C6 and ESP32-P4 boards** in the board list: the C6 is in (tested with I2C parts and crash decoding).
+      The P4 is not: an Arduino build loads its bootloader (offset 0x2000, fixed) and then prints nothing; the engine's
+      P4 model runs ESP-IDF's hello_world only.
 - [ ] **MicroPython projects:** a project type with `main.py` and friends, run on MicroPython's firmware.
 - [ ] **Console "both":** the ROM and the panic handler print the same text on UART0 and USB, so it shows twice;
       show one copy.
@@ -50,7 +52,7 @@ Roughly in order of priority. espOS has its own list in `examples/espos/TODO.md`
   - The engine records 1-Wire and DHT lines as open-drain lines, so pulses made only by the output enable show up.
   - Export to PulseView/sigrok (`.sr`) next to VCD: in the GUI, and `export_sigrok` over MCP.
 - [ ] **Light sleep** in the engine (deep sleep works), so firmware power saving can be tried in espSim.
-- [ ] **More boards:** ESP32-C6 and ESP32-P4. The engine has them, but they aren't offered yet.
+- [ ] **More boards:** ESP32-P4 (the C6 is in since 2026-11-24): needs the engine to run an Arduino P4 build.
 - [ ] **More project types:** PlatformIO projects and MicroPython projects next to Arduino and ESP-IDF.
 
 ## New parts
