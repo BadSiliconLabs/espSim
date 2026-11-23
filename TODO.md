@@ -16,10 +16,10 @@ Roughly in order of priority. espOS has its own list in `examples/espos/TODO.md`
 - [x] **ESP32-C6 and ESP32-P4 boards** in the board list: the C6 is in (tested with I2C parts and crash decoding).
       The P4 is not: an Arduino build loads its bootloader (offset 0x2000, fixed) and then prints nothing; the engine's
       P4 model runs ESP-IDF's hello_world only.
-- [ ] **MicroPython projects:** a project type with `main.py` and friends, run on MicroPython's firmware.
+- [ ] **MicroPython projects** (needs the user's OK to download MicroPython's firmware): a project type with `main.py` and friends, run on MicroPython's firmware.
 - [ ] **Console "both":** the ROM and the panic handler print the same text on UART0 and USB, so it shows twice;
       show one copy.
-- [ ] **start.sh** for dnf, pacman and zypper.
+- [x] **start.sh** for dnf, pacman and zypper (dry-run tested; not on the real distributions).
 - [ ] **High-DPI icons.**
 - [ ] Stretch: two boards in one project, wired by UART; ESP-NOW between them; a GDB server.
 
@@ -185,5 +185,5 @@ Done so far from this list: `cardkb` (M5Stack CardKB keyboard), `max30102` (puls
 ## Install and release
 
 - [ ] **Prebuilt release:** a download with the engine already built, so there's no Rust or compile step.
-- [ ] **start.sh:** support other package managers besides apt (dnf, pacman, zypper).
+- [x] **start.sh:** support other package managers besides apt (dnf, pacman, zypper), 2026-11-24.
 - [ ] **macOS and Windows** (WSL at least).

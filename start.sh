@@ -32,14 +32,34 @@ if [ "$(id -u)" = 0 ]; then
 fi
 
 # ---------------------------------------------------------------- system packages
+# the package names below are Debian's; other distributions call some of them differently
+pkg_name() {   # pkg_name MANAGER DEBIAN-NAME -> that distribution's package(s)
+  case "$1:$2" in
+    dnf:python3-venv|zypper:python3-venv) echo python3 ;;
+    pacman:python3|pacman:python3-venv) echo python ;;
+    dnf:build-essential|zypper:build-essential) echo gcc gcc-c++ make ;;
+    pacman:build-essential) echo base-devel ;;
+    dnf:ffmpeg) echo ffmpeg-free ;;
+    dnf:libxcb-cursor0|pacman:libxcb-cursor0) echo xcb-util-cursor ;;
+    dnf:libgl1) echo mesa-libGL ;;      dnf:libegl1) echo mesa-libEGL ;;
+    pacman:libgl1|pacman:libegl1) echo libglvnd ;;
+    zypper:libgl1) echo Mesa-libGL1 ;;  zypper:libegl1) echo Mesa-libEGL1 ;;
+    dnf:libxkbcommon-x11-0|pacman:libxkbcommon-x11-0) echo libxkbcommon-x11 ;;
+    dnf:libfontconfig1|pacman:libfontconfig1|zypper:libfontconfig1) echo fontconfig ;;
+    dnf:libdbus-1-3) echo dbus-libs ;;  pacman:libdbus-1-3) echo dbus ;;
+    *) echo "$2" ;;
+  esac
+}
+
 system_packages() {
-  local missing=()
+  local missing=() optional=()
   command -v python3 >/dev/null || missing+=(python3)
   python3 -c 'import venv, ensurepip' 2>/dev/null || missing+=(python3-venv)
   command -v curl >/dev/null || missing+=(curl)
   command -v cc >/dev/null || missing+=(build-essential)
   command -v mcopy >/dev/null || missing+=(mtools)          # the SD card image
-  command -v ffmpeg >/dev/null || missing+=(ffmpeg)         # video recording (optional)
+  command -v mkfs.fat >/dev/null || [ -x /sbin/mkfs.fat ] || [ -x /usr/sbin/mkfs.fat ] || missing+=(dosfstools)   # formats it
+  command -v ffmpeg >/dev/null || optional+=(ffmpeg)        # video recording (optional)
   local lib pkg libs
   libs="$( (command -v ldconfig >/dev/null && ldconfig -p || /sbin/ldconfig -p) 2>/dev/null)"
   for lib in libxcb-cursor.so.0:libxcb-cursor0 libGL.so.1:libgl1 libEGL.so.1:libegl1 \
@@ -47,16 +67,29 @@ system_packages() {
     pkg="${lib#*:}"; lib="${lib%%:*}"
     grep -q "$lib" <<<"$libs" || missing+=("$pkg")
   done
-  [ ${#missing[@]} -eq 0 ] && { echo "all there"; return; }
-  echo "missing: ${missing[*]}"
-  if command -v apt-get >/dev/null; then
-    echo "installing them with apt (sudo asks for your password)"
-    sudo apt-get update -qq
-    sudo apt-get install -y "${missing[@]}"
-  else
-    echo "Install these (or your distribution's equivalents) and run ./start.sh again: ${missing[*]}"
+  [ ${#missing[@]} -eq 0 ] && [ ${#optional[@]} -eq 0 ] && { echo "all there"; return; }
+  local mgr="" run="" install=""
+  if command -v apt-get >/dev/null; then mgr=apt;    install="sudo apt-get install -y"
+  elif command -v dnf >/dev/null;   then mgr=dnf;    install="sudo dnf install -y"
+  elif command -v pacman >/dev/null; then mgr=pacman; install="sudo pacman -S --needed --noconfirm"
+  elif command -v zypper >/dev/null; then mgr=zypper; install="sudo zypper --non-interactive install"
+  fi
+  [ "${ESPSIM_PKG_DRYRUN:-}" = 1 ] && run="echo would run:"     # tests: print the commands instead
+  local names=() n
+  for n in "${missing[@]}"; do names+=($(pkg_name "$mgr" "$n")); done
+  names=($(printf '%s\n' "${names[@]}" | awk '!seen[$0]++'))
+  if [ -z "$mgr" ]; then
+    echo "Install these (or your distribution's equivalents) and run ./start.sh again: ${missing[*]} ${optional[*]}"
     exit 1
   fi
+  if [ ${#names[@]} -gt 0 ]; then
+    echo "missing: ${names[*]}; installing them with $mgr (sudo asks for your password)"
+    [ "$mgr" = apt ] && $run sudo apt-get update -qq
+    $run $install "${names[@]}" || { echo "could not install: ${names[*]}"; exit 1; }
+  fi
+  for n in "${optional[@]}"; do                              # optional: a failure only costs that feature
+    $run $install $(pkg_name "$mgr" "$n") || echo "($n not installed: video recording stays off; on openSUSE it comes from Packman)"
+  done
 }
 
 # ---------------------------------------------------------------- Rust
