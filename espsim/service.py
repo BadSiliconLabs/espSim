@@ -480,6 +480,47 @@ class Workspace:
         except Exception:
             pass
 
+    def _free_hostfwd(self, rules: list) -> list:
+        """The project's port forwards ("8088:80"), with each busy host port moved to the next free one (another
+        program, or another espSim, may hold it: the engine would stop at start)."""
+        import socket
+        out = []
+        for rule in rules:
+            host, _, guest = str(rule).partition(":")
+            try:
+                want = int(host)
+            except ValueError:
+                out.append(rule)
+                continue
+            port = want
+            for cand in range(want, want + 50):
+                with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as t:
+                    try:
+                        t.bind(("127.0.0.1", cand))
+                        port = cand
+                        break
+                    except OSError:
+                        continue
+            if port != want:
+                self._progress(0.76, f"port {want} is in use (another program, or another espSim): "
+                                     f"the board's port {guest or want} is on http://127.0.0.1:{port}/ instead")
+            out.append(f"{port}:{guest or want}")
+        return out
+
+    @staticmethod
+    def _sd_check(p, part) -> str:
+        """How many of the seed folder's files are on the card (a sync that stopped partway shows here)."""
+        try:
+            from . import sdimage
+            card = {e["path"] for e in sdimage.listing(p.sd_image(part["id"]), "/") if not e["dir"]}
+            seed_dir = p.root / part["seed"]
+            seed = ["/" + f.relative_to(seed_dir).as_posix() for f in seed_dir.rglob("*") if f.is_file()]
+            missing = [r for r in seed if r not in card]
+            return (f"{len(seed) - len(missing)} of {len(seed)} seed files on the card"
+                    + (f" (missing: {', '.join(missing[:5])}{' ...' if len(missing) > 5 else ''})" if missing else ""))
+        except Exception as e:
+            return f"could not list the card: {e}"
+
     def start_sim(self, build_first: bool = True, origin: str = "user") -> dict:
         try:
             return self._start_sim(build_first, origin)
@@ -516,7 +557,7 @@ class Workspace:
                     done = p.sync_sd_seed(part)
                 except Exception as e:                             # mtools missing, a broken image: run anyway
                     done = [f"could not update the card from {part['seed']}: {e}"]
-                self._progress(0.68, f"SD card '{part['id']}': {len(done)} change(s) in {_t.time() - t1:.1f} s")
+                self._progress(0.68, f"SD card '{part['id']}': {len(done)} change(s) in {_t.time() - t1:.1f} s; " + self._sd_check(p, part))
                 if done:
                     self.log(origin, "sd card", f"{part['id']}: {len(done)} file(s) from {part['seed']}: " + "; ".join(done[:8]) + (" ..." if len(done) > 8 else ""))
         self._progress(0.7, "writing the circuit for the engine")
@@ -525,8 +566,9 @@ class Workspace:
         flash_mb = s.get("flash_mb") or p.board.flash_mb
         self._progress(0.74, f"preparing the {flash_mb} MB flash image (saved data + this build)")
         flash_image = self._compose_flash(fw, flash_mb)
+        hostfwd = self._free_hostfwd(s.get("hostfwd", []))
         opt = SimOptions(chip=p.board.chip, flash_mb=flash_mb, flash_image=flash_image, psram_mb=s.get("psram_mb") if s.get("psram_mb") is not None else p.board.psram_mb,
-                         console=s.get("console", "both"), wifi=s.get("wifi", []), hostfwd=s.get("hostfwd", []), extra_args=s.get("extra_args", []),
+                         console=s.get("console", "both"), wifi=s.get("wifi", []), hostfwd=hostfwd, extra_args=s.get("extra_args", []),
                          ble=bool(s.get("ble")), ble_nearby=s.get("ble_nearby", []), wifi_nearby=s.get("wifi_nearby", []))
         names = {g: ", ".join(v) for g, v in p.pin_map().items()}
         sess = SimSession(fw, circuit, opt, names)

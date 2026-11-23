@@ -465,11 +465,17 @@ class Project:
             import subprocess
             img.parent.mkdir(parents=True, exist_ok=True)
             size = max(32, int(part.get("size_mb", 64))) << 20
-            with open(img, "wb") as f:
+            tmp = img.with_name(img.name + ".new")              # formatted under another name: a failure never
+            with open(tmp, "wb") as f:                          # leaves a blank, unformatted sd.img behind
                 f.truncate(size)
             mkfs = shutil.which("mkfs.fat") or shutil.which("mkfs.vfat") or "/sbin/mkfs.fat"
-            subprocess.run([mkfs, "-F", "32" if size >= (256 << 20) else "16", "-n", "ESPSIM", str(img)],
-                           check=True, capture_output=True, stdin=subprocess.DEVNULL, timeout=120)
+            try:
+                subprocess.run([mkfs, "-F", "32" if size >= (256 << 20) else "16", "-n", "ESPSIM", str(tmp)],
+                               check=True, capture_output=True, stdin=subprocess.DEVNULL, timeout=120)
+            except BaseException:
+                tmp.unlink(missing_ok=True)
+                raise
+            tmp.replace(img)
             self.sync_sd_seed(part, img)
         return img
 
@@ -505,6 +511,16 @@ class Project:
             return []
         on_card = {e["path"]: e for e in sdimage.listing(img, "/") if not e["dir"]}
         done = []
+        try:
+            self._sync_files(img, todo, removed, manifest, on_card, done, h)
+        finally:                                                   # what was copied stays recorded, even after
+            man_path.parent.mkdir(parents=True, exist_ok=True)     # a failure: the next start does the rest
+            man_path.write_text(json.dumps(manifest, indent=1, sort_keys=True))
+        return done
+
+    @staticmethod
+    def _sync_files(img, todo, removed, manifest, on_card, done, h) -> None:
+        from . import sdimage
         for rel, data in todo:
             old = manifest.get(rel)
             if rel not in on_card:
@@ -523,9 +539,6 @@ class Project:
             if rel in on_card and h(sdimage.read(img, rel)) == manifest[rel]:
                 sdimage.delete(img, rel); done.append(f"removed {rel}")
             del manifest[rel]
-        man_path.parent.mkdir(parents=True, exist_ok=True)
-        man_path.write_text(json.dumps(manifest, indent=1, sort_keys=True))
-        return done
 
     def sd_image(self, pid: str | None = None) -> Path:
         cards = [p for p in self.parts if p.get("type") == "sd_card" and (pid is None or p["id"] == pid)]

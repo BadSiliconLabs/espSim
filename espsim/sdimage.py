@@ -21,8 +21,10 @@ def available() -> bool:
 def _run(args: list[str], check: bool = True) -> subprocess.CompletedProcess:
     if not available():
         raise RuntimeError("mtools is not installed (apt install mtools)")
-    # never the terminal on stdin: mtools asks questions there (a name clash: overwrite? skip?) and would wait forever
-    r = subprocess.run(args, capture_output=True, text=True, env=ENV, stdin=subprocess.DEVNULL, timeout=120)
+    # never a terminal: on a name clash mtools asks (overwrite? skip?) on /dev/tty, not stdin, and would wait forever.
+    # Its own session has no controlling terminal, so it can't ask (and the clash options below say what to do anyway).
+    r = subprocess.run(args, capture_output=True, text=True, env=ENV, stdin=subprocess.DEVNULL, timeout=120,
+                       start_new_session=True)
     if check and r.returncode != 0:
         raise RuntimeError((r.stderr or r.stdout).strip() or f"{args[0]} failed")
     return r
@@ -67,7 +69,7 @@ def mkdirs(image: Path, path: str) -> None:
     cur = ""
     for p in parts:
         cur += "/" + p
-        _run(["mmd", "-i", str(image), _p(cur)], check=False)
+        _run(["mmd", "-D", "s", "-i", str(image), _p(cur)], check=False)      # -D s: it exists, skip
 
 
 def write(image: Path, path: str, data: bytes) -> None:
@@ -77,7 +79,7 @@ def write(image: Path, path: str, data: bytes) -> None:
     with tempfile.TemporaryDirectory() as d:
         src = Path(d) / Path(path).name
         src.write_bytes(data)
-        _run(["mcopy", "-i", str(image), "-o", "-n", str(src), _p(path)])
+        _run(["mcopy", "-D", "o", "-i", str(image), "-o", "-n", str(src), _p(path)])
 
 
 def delete(image: Path, path: str) -> None:

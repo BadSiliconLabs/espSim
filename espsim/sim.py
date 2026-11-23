@@ -308,6 +308,13 @@ class SimSession:
             src = j.get("src", "uart0")
             if not data:
                 return
+            # the console is the streams the project picked (usb, uart0, both, all): UART1/2 are usually wired to a
+            # part (a LoRa companion, GPS) and carry its binary protocol, not text for the console
+            want = {"usb": ("usb",), "uart": ("uart0",), "uart0": ("uart0",), "both": ("usb", "uart0"), "none": (),
+                    "all": ("usb", "uart0", "uart1", "uart2")}.get(self.opt.console or "both", ("usb", "uart0"))
+            if src not in want:
+                self._emit("uart", {"src": src, "data": data, "t": self.sim_time})
+                return
             with self._cond:
                 self.serial_total += len(data)
                 self._serial_all += data

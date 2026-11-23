@@ -436,7 +436,7 @@ class MainWindow(QMainWindow):
             self.circuit.set_running(True)
             self.analyzer.part_types = {q["id"]: q["type"] for q in self.ws.project.parts}
             self.analyzer.set_session(s, s.pin_names)
-            self.browser.set_targets(self.ws.project.data["sim"].get("hostfwd", []), s.port)
+            self.browser.set_targets(s.opt.hostfwd, s.port)       # the ports really used (a busy one moves)
             self.a_pause.setChecked(False)
             self.bottom.setCurrentWidget(self.console)
             self.update_state()

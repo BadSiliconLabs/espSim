@@ -202,7 +202,15 @@ class PartItem(QGraphicsObject):
             k = self.scale_factor
             if self.image is not None:
                 return self.image.width() * k + 24, self.image.height() * k + 42
-            w = int(self.part.get("width", 128)); h = int(self.part.get("height", 64))
+            # before the first frame: the panel's own size; with rotation "auto" the firmware picks portrait or
+            # landscape, so room for either (the box never grows into a neighbour once the picture arrives)
+            dflt = self.spec.prop_defaults()
+            w = int(self.part.get("width") or dflt.get("width") or 128); h = int(self.part.get("height") or dflt.get("height") or 64)
+            rot = str(self.part.get("rotation", dflt.get("rotation", "0")))
+            if rot == "auto":
+                w = h = max(w, h)
+            elif rot in ("90", "270"):
+                w, h = h, w
             return w * k + 24, h * k + 42
         if ty in ("lcd1602", "lcd2004"):
             cols, rows = (20, 4) if ty == "lcd2004" else (16, 2)
@@ -308,6 +316,34 @@ class PartItem(QGraphicsObject):
             p.setPen(QPen(QColor("#e07b00"), 4))
             p.drawRect(QRectF(-3, -3, w + 6, h + 6))
 
+    def _draw_pixel_exact(self, p: QPainter, target: QRectF) -> QRectF:
+        """Draw the display image with every display pixel the same whole number of screen pixels (2x2, 3x3...), on
+        the screen's pixel grid: at a fractional zoom or desktop scale, plain nearest-neighbour scaling makes some
+        pixels one screen pixel wide and others two, and small text looks uneven. Centred in `target`; leaves the
+        painter in viewport coordinates and returns the rectangle drawn there (the old path when zoomed out below
+        one screen pixel per display pixel, or when the view is rotated)."""
+        img = self.image
+        t = p.transform()
+        dev = p.device()
+        dpr = dev.devicePixelRatioF() if dev is not None else 1.0
+        per = abs(t.m11()) * (target.width() / img.width()) * dpr       # screen pixels per display pixel
+        if t.m12() or t.m21() or per < 1 or abs(t.m11() - t.m22()) > 1e-6:
+            # smaller than the panel: averaged, so text stays readable (nearest-neighbour would drop whole rows)
+            p.setRenderHint(QPainter.SmoothPixmapTransform, per < 1)
+            p.drawImage(target, img)
+            return target
+        n = max(1, int(per + 0.01))
+        vt = t.mapRect(target)                                             # the bezel's window, in viewport units
+        w, h = img.width() * n / dpr, img.height() * n / dpr
+        x = round((vt.x() + (vt.width() - w) / 2) * dpr) / dpr
+        y = round((vt.y() + (vt.height() - h) / 2) * dpr) / dpr
+        big = img.scaled(img.width() * n, img.height() * n, Qt.IgnoreAspectRatio, Qt.FastTransformation)
+        big.setDevicePixelRatio(dpr)
+        p.resetTransform()
+        p.fillRect(vt, QColor("#000000"))
+        p.drawImage(QPointF(x, y), big)
+        return QRectF(x, y, w, h)
+
     def _paint_body(self, p: QPainter, r: QRectF) -> None:
         ty = self.part.get("type")
         st = self.state
@@ -317,12 +353,14 @@ class PartItem(QGraphicsObject):
             if self.image is not None:
                 target = QRectF(r.x() + 4, r.y() + 4, self.image.width() * k, self.image.height() * k)
                 p.setRenderHint(QPainter.SmoothPixmapTransform, False)
-                p.drawImage(target, self.image)
+                p.save()
+                target = self._draw_pixel_exact(p, target)
                 if st and st.get("backlight") is False:
                     p.fillRect(target, QColor(0, 0, 0, 170))
                 elif st and st.get("brightness") is not None and st["brightness"] < 0.99:
                     # a dimmed backlight (PWM): darker in proportion
                     p.fillRect(target, QColor(0, 0, 0, int(200 * (1 - max(0.0, min(1.0, float(st["brightness"])))))))
+                p.restore()
             else:
                 p.fillRect(r, QColor("#101010"))
                 p.setPen(QColor("#777"))
@@ -1047,18 +1085,38 @@ class CircuitView(QGraphicsView):
         else:
             super().wheelEvent(e)
 
+    def _pixel_snap(self, z: float, mode: str) -> float:
+        """A zoom near `z` at which the circuit's displays get a whole number of screen pixels per display pixel
+        (drawn pixel-exact, without a black margin). mode "down": the largest such zoom not above z (fit: everything
+        still fits); "near": the closest one if within 8 %, else z unchanged (Ctrl+wheel stays free)."""
+        ks = [it.scale_factor for it in self.scene().items() if isinstance(it, PartItem) and it.spec and it.spec.display]
+        if not ks:
+            return z
+        unit = max(ks) * self.devicePixelRatioF()                 # screen pixels per display pixel at zoom 1
+        per = z * unit
+        if per < 1:
+            return z
+        if mode == "down":
+            return int(per + 1e-6) / unit
+        n = max(1, round(per))
+        return n / unit if abs(n - per) / per <= 0.08 else z
+
+    def _set_zoom(self, z: float) -> None:
+        self._zoom = z
+        self.setTransform(QTransform.fromScale(z, z))
+
     def zoom(self, k: float) -> None:
-        self._zoom = max(0.25, min(5.0, self._zoom * k))
-        self.setTransform(QTransform.fromScale(self._zoom, self._zoom))
+        self._set_zoom(self._pixel_snap(max(0.25, min(5.0, self._zoom * k)), "near"))
 
     def zoom_reset(self) -> None:
-        self._zoom = 1.0
-        self.setTransform(QTransform())
+        self._set_zoom(self._pixel_snap(1.0, "near"))
 
     def fit(self) -> None:
         r = self.scene().itemsBoundingRect().adjusted(-20, -20, 20, 20)
         self.fitInView(r, Qt.KeepAspectRatio)
-        self._zoom = self.transform().m11()
+        z = self._pixel_snap(self.transform().m11(), "down")
+        self._set_zoom(z)
+        self.centerOn(r.center())
 
     PC_KEYS = {Qt.Key_Return: "{ENTER}", Qt.Key_Enter: "{ENTER}", Qt.Key_Backspace: "{BKSP}", Qt.Key_Escape: "{ESC}",
                Qt.Key_Tab: "{TAB}", Qt.Key_Up: "{UP}", Qt.Key_Down: "{DOWN}", Qt.Key_Left: "{LEFT}", Qt.Key_Right: "{RIGHT}",
