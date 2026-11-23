@@ -38,6 +38,9 @@ def run(argv: list[str]) -> int:
     ap.add_argument("--quiet", "-q", action="store_true", help="don't print the serial output")
     a = ap.parse_args(argv)
 
+    from .system import is_system
+    if is_system(a.project):
+        return run_system(a)
     from .service import Workspace, WorkspaceError
     expects = [(e, re.compile(e)) for e in a.expect]
     fails = [(f, re.compile(f)) for f in a.fail]
@@ -111,6 +114,79 @@ def run(argv: list[str]) -> int:
             if not expects:
                 return finish(0, f"ran {st.get('sim_time', 0):.1f} s without a failure")
             return finish(1, f"timeout after {st.get('sim_time', 0):.1f} s; never seen: {', '.join(e[0] for e in pending)}")
+        time.sleep(0.05)
+
+
+def run_system(a) -> int:
+    """A folder with system.json: every board runs; output lines carry the board's name; --expect/--fail take
+    "board:REGEX" for one board or a plain REGEX for any."""
+    from .system import System, SystemError_
+    t0 = time.time()
+    try:
+        sysm = System(a.project)
+    except SystemError_ as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        return 2
+
+    def split(pat: str) -> tuple[str | None, re.Pattern]:
+        board, sep, rest = pat.partition(":")
+        return (board, re.compile(rest)) if sep and board in sysm.boards else (None, re.compile(pat))
+    expects = [(e,) + split(e) for e in a.expect]
+    fails = [(f,) + split(f) for f in a.fail]
+    texts = {n: "" for n in sysm.boards}
+    offs = {n: 0 for n in sysm.boards}
+    partial = {n: "" for n in sysm.boards}
+    out_all = ""
+
+    def finish(code: int, message: str) -> int:
+        took = time.time() - t0
+        sysm.stop()
+        print(("PASS" if code == 0 else "FAIL" if code == 1 else "ERROR") + f": {message}", file=sys.stderr)
+        if a.junit:
+            _junit(a.junit, sysm.root.name, code == 0, took, message, out_all)
+        return code
+
+    try:
+        sysm.start(build=not a.no_build, on_progress=lambda m: print("espsim: " + m, file=sys.stderr))
+    except SystemError_ as e:
+        return finish(2, str(e))
+    except Exception as e:
+        return finish(2, f"the simulation did not start: {e}")
+    pending = list(expects)
+    wall_limit = t0 + max(60.0, a.timeout * 20)
+    while True:
+        sim_time = 0.0
+        for n, ws in sysm.ws.items():
+            r = ws.serial_read(offs[n], 1 << 20)
+            offs[n] = r["offset"]
+            if r["text"]:
+                texts[n] += r["text"]
+                lines = (partial[n] + r["text"]).split("\n")
+                partial[n] = lines.pop()
+                for line in lines:
+                    shown = f"[{n}] {line.rstrip(chr(13))}\n"
+                    out_all += shown
+                    if not a.quiet:
+                        sys.stdout.write(shown)
+                sys.stdout.flush()
+            st = ws.sim_state()
+            sim_time = max(sim_time, st.get("sim_time", 0))
+            if st.get("crash") and not a.allow_crash:
+                print(f"\n[{n}] " + st["crash"]["text"], file=sys.stderr)
+                return finish(1, f"board {n}: " + st["crash"]["text"].splitlines()[0])
+        seen = lambda board, rx: any(rx.search(texts[b]) for b in ([board] if board else texts))
+        for e in list(pending):
+            if seen(e[1], e[2]):
+                pending.remove(e)
+        for f in fails:
+            if seen(f[1], f[2]):
+                return finish(1, f"--fail matched: {f[0]!r}")
+        if expects and not pending:
+            return finish(0, f"all {len(expects)} expectation(s) met at {sim_time:.2f} s ({sysm.bytes_carried} bytes over UART links, {sysm.frames_carried} ESP-NOW frames)")
+        if sim_time >= a.timeout or time.time() > wall_limit:
+            if not expects:
+                return finish(0, f"ran {sim_time:.1f} s without a failure")
+            return finish(1, f"timeout after {sim_time:.1f} s; never seen: {', '.join(e[0] for e in pending)}")
         time.sleep(0.05)
 
 

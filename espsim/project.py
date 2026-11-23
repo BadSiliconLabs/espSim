@@ -12,7 +12,7 @@ change, so an agent can edit the circuit with a plain file write and see it live
       "sketch": "sketch",                    # firmware source dir, relative to the project
       "fqbn": null,                          # override the board's Arduino FQBN
       "parts": [ {"id": "led1", "type": "led", "pins": {"a": 5}, "x": 40, "y": 60}, ... ],
-      "sim": {"wifi": [{"ssid": "espsim", "psk": ""}], "hostfwd": ["8080:80"], "console": "both",
+      "sim": {"wifi": [{"ssid": "espsim", "psk": ""}], "hostfwd": ["8080:80"], "console": "auto",
               "flash_mb": null, "psram_mb": null, "extra_args": []},
       "analyzer": {"channels": [{"pin": 5, "name": "LED"}]},
       "flash": {"port": null, "baud": 921600}
@@ -35,7 +35,7 @@ from . import catalog
 FILE_NAME = "espsim.json"
 SCHEMA_VERSION = 1
 
-DEFAULT_SIM = {"wifi": [], "hostfwd": [], "console": "both", "flash_mb": None, "psram_mb": None, "extra_args": []}
+DEFAULT_SIM = {"wifi": [], "hostfwd": [], "console": "auto", "flash_mb": None, "psram_mb": None, "extra_args": []}
 ID_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_\-]{0,31}$")
 LAYOUT_KEYS = {"x", "y", "scale"}
 

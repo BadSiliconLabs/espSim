@@ -61,7 +61,7 @@ class SimOptions:
     chip: str = "s3"
     flash_mb: int | None = None
     psram_mb: int | None = None
-    console: str = "both"
+    console: str = "both"                       # resolved ("auto" is decided by the workspace)
     wifi: list = field(default_factory=list)          # [{"ssid": .., "psk": ..}]
     hostfwd: list = field(default_factory=list)       # ["8080:80"]
     ble: bool = False                                  # the engine's virtual BLE controller (needs the app ELF)
@@ -326,11 +326,19 @@ class SimSession:
                 self._cond.notify_all()
             self.signals.advance(self.sim_time)
             self._emit("stat", j)
+        elif t == "air":                                   # an ESP-NOW frame for other boards (a system)
+            try:
+                self._emit("air", bytes.fromhex(j.get("hex", "")))
+            except ValueError:
+                pass
         elif t == "serial":
             data = j.get("data", "")
             src = j.get("src", "uart0")
             if not data:
                 return
+            if src in ("uart1", "uart2"):                  # the exact bytes, for links between boards and parts
+                raw = bytes.fromhex(j["hex"]) if j.get("hex") else data.encode("utf-8")
+                self._emit("uart_raw", {"src": src, "bytes": raw, "t": self.sim_time})
             # the console is the streams the project picked (usb, uart0, both, all): UART1/2 are usually wired to a
             # part (a LoRa companion, GPS) and carry its binary protocol, not text for the console
             want = {"usb": ("usb",), "uart": ("uart0",), "uart0": ("uart0",), "both": ("usb", "uart0"), "none": (),
@@ -545,6 +553,15 @@ class SimSession:
 
     def reset(self) -> None:
         self.send({"t": "reset"})
+
+    def air_input(self, frame: bytes) -> None:
+        """A frame another simulated board sent (ESP-NOW), heard by this one's radio next."""
+        self.send({"t": "air", "hex": bytes(frame).hex()})
+
+    def uart_input(self, src: str, data: bytes) -> None:
+        """Bytes arriving at a UART's RX pin (uart0, uart1, uart2), as from another board's TX."""
+        for i in range(0, len(data), 32 << 10):
+            self.send({"t": "bytes", "src": src, "hex": data[i:i + (32 << 10)].hex()})
 
     # ------------------------------------------------------------------ queries and waits
     def _decode_crash(self) -> None:

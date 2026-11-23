@@ -204,6 +204,13 @@ impl<S: Soc> Machine<S> {
                 }
                 // {"t":"brownout"}: the supply sagged below the brown-out level: the message ESP-IDF's detector prints, then a
                 // reset with the brown-out cause (esp_reset_reason() == ESP_RST_BROWNOUT, the ROM shows BROWNOUT_RST)
+                // {"t":"air","hex":...}: a frame another simulated board sent (ESP-NOW), heard next
+                "air" => {
+                    if let Some(raw) = crate::web::hex_decode(&field("hex").unwrap_or_default()) {
+                        self.bus.inject_air_frame(&raw);
+                        *self.bus.irq_dirty() = true;
+                    }
+                }
                 "brownout" => {
                     w.send_text("{\"t\":\"serial\",\"src\":\"uart0\",\"data\":\"\\r\\nBrownout detector was triggered\\r\\n\\r\\n\"}");
                     self.button_reset = true;
@@ -284,6 +291,7 @@ impl<S: Soc> Machine<S> {
                     match field("src").as_deref() {
                         Some("uart0") => self.bus.uart_input(0, &raw),
                         Some("uart1") => self.bus.uart_input(1, &raw),
+                        Some("uart2") => self.bus.uart_input(2, &raw),
                         _ => self.bus.serial_input(&raw),
                     }
                 }

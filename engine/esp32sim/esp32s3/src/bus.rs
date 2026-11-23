@@ -647,7 +647,7 @@ impl SocBus {
             self.periph.wifi.link.drop_rx(); return;
         };
         // A network around's frames carry its own channel and signal (`VirtualAp::rx_meta`)
-        let (chan, rssi, log) = { let link = &self.periph.wifi.link; let (c, r) = link.rx_meta(frame); (c as u32, r, link.ap().unwrap().log) };
+        let (chan, rssi, log) = { let link = &self.periph.wifi.link; let (c, r) = link.rx_meta(frame); (c as u32, r, link.ap().is_some_and(|a| a.log)) };
         let mut b = Vec::with_capacity(total);
         // rx_ctrl word 0 (silicon: a real broadcast beacon reads 0x111b20ad — bit 28 set, signed rssi in the low
         // byte). The MAC has already address-filtered, so every delivered frame is "for us"; use the same flags
@@ -890,7 +890,7 @@ impl SocBus {
             // (capture or VSYNC enabled), AES (dma_pending) and mem-to-mem (needs the OUT side running),
             // all listed here, so an armed-but-idle receive channel does not hold the cadence.
             || p.gdma.out.iter().any(|c| c.running)
-            || p.wifi.link.ap().is_some() || p.wifi.link.net().is_some() || !p.wifi.tx_pending.is_empty()
+            || p.wifi.link.ap().is_some() || p.wifi.link.air_pending() || p.wifi.link.net().is_some() || !p.wifi.tx_pending.is_empty()
             || p.aes.dma_pending || p.sha.dma_pending
             || p.spi2.has_pending_transfer() || p.spi2.dma_tx_pending.is_some()
             || p.spi3.has_pending_transfer() || p.spi3.dma_tx_pending.is_some()
@@ -981,7 +981,7 @@ impl SocBus {
         if !self.periph.wifi.tx_pending.is_empty() { self.wifi_tx_step(); }
         if self.periph.aes.dma_pending { self.aes_dma_step(); }
         if self.periph.sha.dma_pending { self.sha_dma_step(); }
-        if self.periph.wifi.link.ap().is_some() { self.wifi_air_step(); }
+        if self.periph.wifi.link.ap().is_some() || self.periph.wifi.link.air_pending() { self.wifi_air_step(); }
         // the S3 runs its network even without an access point (the C3 and C6 only with one); nothing
         // reaches it then, but the host sockets are still read
         if self.periph.wifi.link.net().is_some() { let now_us = self.now_us(); self.periph.wifi.link.net_step(now_us); }

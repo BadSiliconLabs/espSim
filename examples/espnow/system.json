@@ -1,0 +1,16 @@
+{
+  "espsim_system": 1,
+  "description": "ESP-NOW without a Wi-Fi network: the remote's button switches the lamp board's LED.",
+  "boards": {
+    "remote": "remote",
+    "lamp": "lamp"
+  },
+  "links": [
+    {
+      "espnow": [
+        "remote",
+        "lamp"
+      ]
+    }
+  ]
+}

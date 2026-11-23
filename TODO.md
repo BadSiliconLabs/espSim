@@ -17,11 +17,12 @@ Roughly in order of priority. espOS has its own list in `examples/espos/TODO.md`
       The P4 is not: an Arduino build loads its bootloader (offset 0x2000, fixed) and then prints nothing; the engine's
       P4 model runs ESP-IDF's hello_world only.
 - [ ] **MicroPython projects** (needs the user's OK to download MicroPython's firmware): a project type with `main.py` and friends, run on MicroPython's firmware.
-- [ ] **Console "both":** the ROM and the panic handler print the same text on UART0 and USB, so it shows twice;
-      show one copy.
+- [x] **Console "both":** the ROM and the panic handler print the same text on UART0 and USB, so it shows twice;
+      show one copy. Done as console "auto" (the default): the port the build's Serial uses, as on a real board.
 - [x] **start.sh** for dnf, pacman and zypper (dry-run tested; not on the real distributions).
-- [ ] **High-DPI icons.**
-- [ ] Stretch: two boards in one project, wired by UART; ESP-NOW between them; a GDB server.
+- [x] **High-DPI icons:** pre-rendered at every pixel size 1x to 3x displays need (exact matches, no blur).
+- [x] Stretch: two boards in one project, wired by UART; ESP-NOW between them (system.json, headless).
+- [ ] Systems in the app (open a system, all boards side by side); a GDB server.
 
 ## Before going public
 
@@ -129,7 +130,7 @@ Done so far from this list: `cardkb` (M5Stack CardKB keyboard), `max30102` (puls
 - [x] **BLE scanning:** `ble` and `ble_nearby` in the sim settings turn on the engine's virtual controller with
       devices to hear.
 - [ ] BLE advertising and GATT servers to connect to (the engine has one virtual central on the C3 only).
-- [ ] **ESP-NOW between two simulated boards.**
+- [x] **ESP-NOW between two simulated boards** (2026-11-24, `{"espnow": [...]}` in system.json).
 - [ ] **Several boards in one project,** wired to each other (UART, I2C, SPI) and on the same Wi-Fi, LoRa or ESP-NOW
       network. This is what the Meshtastic companion and two-player games need.
 
@@ -173,7 +174,7 @@ Done so far from this list: `cardkb` (M5Stack CardKB keyboard), `max30102` (puls
 - [x] **Share a project:** File > Share as zip / Open a shared zip (`export_project` / `import_project` over MCP).
 - [x] **Dark theme:** View > Dark theme (from the next start): the windows, editor, plots and icons; the
       circuit canvas stays a light sheet.
-- [ ] High-DPI icons.
+- [x] High-DPI icons (2026-11-24).
 
 ## Engine
 

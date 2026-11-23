@@ -374,6 +374,12 @@ impl<S: Soc> Machine<S> {
             let (bit, tag) = [(1, "[usb]  "), (2, "[uart0] "), (4, "[uart1] "), (4, "[uart2] ")][i];
             emit(bit, tag, d, &mut self.console.all);
         }
+        // ESP-NOW frames for espSim to carry to other boards: {"t":"air","hex":...}
+        if let Some(w) = &self.web {
+            for f in self.bus.take_air_frames() {
+                w.send_text(&format!("{{\"t\":\"air\",\"hex\":\"{}\"}}", crate::web::hex_encode(&f)));
+            }
+        }
     }
 
     // ------------------------------------------------------------------ interrupts

@@ -72,7 +72,7 @@
   "sim": {
     "wifi": [],
     "hostfwd": [],
-    "console": "both",
+    "console": "auto",
     "flash_mb": null,
     "psram_mb": null,
     "extra_args": []

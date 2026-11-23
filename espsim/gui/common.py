@@ -13,6 +13,11 @@ ICON_DIR = Path(__file__).parent / "icons"
 _cache: dict[tuple, QIcon] = {}
 
 
+# every pixel size the icons are shown at (16..48 px) on displays scaled 1x to 3x: Qt picks an exact match instead of
+# scaling a bitmap, which blurs the thin outlines at 1.25x or 1.5x
+ICON_PIXEL_SIZES = sorted({round(base * f) for base in (16, 20, 24, 32, 48) for f in (1, 1.25, 1.5, 1.75, 2, 2.5, 3)})
+
+
 def icon(name: str, color: str | None = None) -> QIcon:
     """A Tabler outline icon tinted with `color` (the SVGs draw with currentColor); by default the theme's text colour."""
     if color is None:
@@ -23,23 +28,18 @@ def icon(name: str, color: str | None = None) -> QIcon:
     f = ICON_DIR / f"{name}.svg"
     ic = QIcon()
     if f.exists():
-        svg = f.read_text().replace("currentColor", color).encode()
-        r = QSvgRenderer(svg)
-        for s in (16, 20, 24, 32, 48):
-            pm = QPixmap(s, s)
-            pm.fill(Qt.transparent)
-            p = QPainter(pm)
-            r.render(p)
-            p.end()
-            ic.addPixmap(pm)
-        # a lighter copy for disabled actions
-        for s in (16, 20, 24, 32):
-            pm = QPixmap(s, s)
-            pm.fill(Qt.transparent)
-            p = QPainter(pm)
-            QSvgRenderer(f.read_text().replace("currentColor", "#a8a8a8").encode()).render(p)
-            p.end()
-            ic.addPixmap(pm, QIcon.Disabled)
+        text = f.read_text()
+        normal = QSvgRenderer(text.replace("currentColor", color).encode())
+        disabled = QSvgRenderer(text.replace("currentColor", "#a8a8a8").encode())   # for disabled actions
+        for size in ICON_PIXEL_SIZES:
+            for r, mode in ((normal, QIcon.Normal), (disabled, QIcon.Disabled)):
+                pm = QPixmap(size, size)
+                pm.fill(Qt.transparent)
+                p = QPainter(pm)
+                p.setRenderHint(QPainter.Antialiasing)
+                r.render(p)
+                p.end()
+                ic.addPixmap(pm, mode)
     _cache[key] = ic
     return ic
 
@@ -50,7 +50,7 @@ class Bridge(QObject):
 
     def __call__(self, kind: str, payload: Any) -> None:
         # high-rate simulation traffic is polled by timers instead of signalled one by one
-        if kind == "sim" and isinstance(payload, tuple) and payload[0] in ("stat", "display", "parts", "edges", "serial", "uart"):
+        if kind == "sim" and isinstance(payload, tuple) and payload[0] in ("stat", "display", "parts", "edges", "serial", "uart", "uart_raw", "air"):
             return
         self.event.emit(kind, payload)
 

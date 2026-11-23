@@ -239,6 +239,30 @@ Tools: `get_status`, `list_catalog`, `open_project`, `new_project`, `add_part`, 
 - `espsim/` is the Qt-free core (project, catalog, builder, sim session, analyzer, renderer, flasher, workspace,
   RPC, MCP); `espsim/gui/` is the app.
 
+## Several boards
+
+A folder with a `system.json` names boards (each an ordinary espSim project) and how they are wired. Each board
+runs in its own engine; espSim carries the bytes between them:
+
+```json
+{ "espsim_system": 1,
+  "boards": {"sensor": "sensor", "display": "display"},
+  "links": [{"uart": ["sensor:uart1", "display:uart1"]}] }
+```
+
+A UART link crosses TX and RX both ways, like two boards wired TX to RX with a common ground (use the same baud rate
+on both, as on real wires). An ESP-NOW link, `{"espnow": ["remote", "lamp"]}`, puts boards on one radio channel:
+what one sends (to a peer's MAC or to everyone) the others hear, no access point needed; each board in a system
+gets its own MAC address. `examples/espnow` is a remote whose button switches a lamp board's LED;
+`examples/two_boards` is a sensor board sending its knob to a display board's OLED:
+
+```sh
+./espsim.sh run examples/two_boards --expect "display:shows \d+"     # "board:REGEX", or a plain REGEX for any board
+```
+
+For now systems run headless (the runner, and `espsim.system.System` from Python); each board can still be opened
+on its own in the app.
+
 ## Headless runs (CI, scripts)
 
 ```sh

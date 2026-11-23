@@ -1980,3 +1980,54 @@ def test_wifi_conditions_and_brownout(ws, tmp_path):
     ws.brownout()
     assert ws.wait_serial("Brownout detector was triggered", 10, since=off)["found"]
     assert ws.wait_serial(r"boot reason=9\b", 30, since=off)["found"], ws.serial_read(off)["text"][-800:]
+
+
+def test_two_boards_over_uart(tmp_path):
+    """examples/two_boards: a sensor board sends its knob over UART1 to a display board (a system of two engines);
+    turning the knob on one shows on the other's OLED."""
+    import shutil
+    from espsim.system import System
+    root = tmp_path / "two_boards"
+    shutil.copytree(paths.ROOT / "examples" / "two_boards", root, ignore=shutil.ignore_patterns("build", ".espsim"))
+    s = System(root)
+    try:
+        s.start()
+        disp, sens = s.ws["display"], s.ws["sensor"]
+        assert disp.wait_serial(r"shows \d+", 30, since=0)["found"], disp.serial_read(0)["text"][-500:]
+        off = disp.sim_state()["serial_offset"]
+        sens.set_voltage("knob", 3.0)                     # about 3400 of 4095 (the ADC flattens near the top)
+        r = disp.wait_serial(r"shows (3[2-9]\d\d|40\d\d)", 15, since=off)
+        assert r["found"], disp.serial_read(off)["text"][-500:]
+        disp.run_for(0.3)
+        import numpy as np
+        lit = int((np.asarray(disp.display_image("oled"))[:, :, 0] > 128).sum())
+        assert lit > 600, lit                             # the bar is nearly full
+        assert s.bytes_carried > 0
+    finally:
+        s.stop()
+
+
+def test_espnow_between_boards(tmp_path):
+    """examples/espnow: ESP-NOW with no Wi-Fi network; the remote's button press reaches the lamp board, whose LED
+    toggles; each board gets its own MAC address."""
+    import shutil
+    from espsim.system import System
+    root = tmp_path / "espnow"
+    shutil.copytree(paths.ROOT / "examples" / "espnow", root, ignore=shutil.ignore_patterns("build", ".espsim"))
+    s = System(root)
+    try:
+        s.start()
+        remote, lamp = s.ws["remote"], s.ws["lamp"]
+        assert remote.wait_serial("remote ready", 30, since=0)["found"], remote.serial_read(0)["text"][-500:]
+        assert lamp.wait_serial("lamp ready", 30, since=0)["found"], lamp.serial_read(0)["text"][-500:]
+        off = lamp.sim_state()["serial_offset"]
+        remote.press("btn", ms=120)
+        assert lamp.wait_serial("lamp on", 10, since=off)["found"], lamp.serial_read(off)["text"][-300:]
+        lamp.run_for(0.1)
+        assert lamp.sim_state()["parts"]["lamp"]["on"]
+        remote.press("btn", ms=120)
+        assert lamp.wait_serial("lamp off", 10, since=off)["found"]
+        assert s.frames_carried >= 2
+        assert System.mac_for("remote") != System.mac_for("lamp")
+    finally:
+        s.stop()

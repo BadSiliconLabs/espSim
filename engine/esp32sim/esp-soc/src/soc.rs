@@ -149,6 +149,10 @@ pub trait SocBus: Bus {
     /// Network conditions for fault tests (`StationLink::set_conditions`): the access points' signal
     /// (None: -40 dBm) and the percentage of data frames lost.
     fn wifi_conditions(&mut self, _signal_dbm: Option<i8>, _loss_pct: u8) -> Result<(), String> { Err("this chip has no WiFi".into()) }
+    /// ESP-NOW frames the chip sent to peers since the last call (`StationLink::take_air`), for other boards.
+    fn take_air_frames(&mut self) -> Vec<Vec<u8>> { Vec::new() }
+    /// A frame another board sent, heard on the air next (`StationLink::inject_air`).
+    fn inject_air_frame(&mut self, _frame: &[u8]) -> bool { false }
     /// Select host Ethernet transport instead of the built-in virtual network. Off by default.
     /// Changing modes clears queued Ethernet frames; the selection survives chip reset.
     fn set_ethernet_relay(&mut self, _enabled: bool) -> Result<(), String> { Err("this chip has no Ethernet transport".into()) }

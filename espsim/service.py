@@ -480,6 +480,26 @@ class Workspace:
         except Exception:
             pass
 
+    @staticmethod
+    def _console(p, value: str) -> str:
+        """The console to show. "auto" is the port the firmware's Serial / console uses, as you would watch on a real
+        board: USB when the build says so (Arduino CDCOnBoot=cdc, ESP-IDF's USB console), else UART0. ("both" shows
+        both; the ROM and a panic print on both, so those lines come twice.)"""
+        if value != "auto":
+            return value
+        if p.board.chip == "esp32":
+            return "uart0"
+        if p.framework == "arduino":
+            return "usb" if "CDCOnBoot=cdc" in p.fqbn else "uart0"
+        for f in (p.build_dir / "sdkconfig", p.sketch_dir / "sdkconfig", p.sketch_dir / "sdkconfig.defaults"):
+            try:
+                t = f.read_text()
+            except OSError:
+                continue
+            if "CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y" in t or "CONFIG_ESP_CONSOLE_USB_CDC=y" in t:
+                return "usb"
+        return "uart0"                                   # ESP-IDF's default console
+
     def _free_hostfwd(self, rules: list) -> list:
         """The project's port forwards ("8088:80"), with each busy host port moved to the next free one (another
         program, or another espSim, may hold it: the engine would stop at start)."""
@@ -568,7 +588,8 @@ class Workspace:
         flash_image = self._compose_flash(fw, flash_mb)
         hostfwd = self._free_hostfwd(s.get("hostfwd", []))
         opt = SimOptions(chip=p.board.chip, flash_mb=flash_mb, flash_image=flash_image, psram_mb=s.get("psram_mb") if s.get("psram_mb") is not None else p.board.psram_mb,
-                         console=s.get("console", "both"), wifi=s.get("wifi", []), hostfwd=hostfwd, extra_args=s.get("extra_args", []),
+                         console=self._console(p, s.get("console", "auto")), wifi=s.get("wifi", []), hostfwd=hostfwd,
+                         extra_args=list(s.get("extra_args", [])) + list(getattr(self, "sim_extra_args", [])),
                          ble=bool(s.get("ble")), ble_nearby=s.get("ble_nearby", []), wifi_nearby=s.get("wifi_nearby", []))
         names = {g: ", ".join(v) for g, v in p.pin_map().items()}
         sess = SimSession(fw, circuit, opt, names)

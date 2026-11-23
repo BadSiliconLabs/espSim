@@ -589,6 +589,8 @@ impl esp_soc::SocBus for SocBus {
         self.inner.wifi_mac.link.set_conditions(signal_dbm, loss_pct);
         Ok(())
     }
+    fn take_air_frames(&mut self) -> Vec<Vec<u8>> { self.inner.wifi_mac.link.take_air() }
+    fn inject_air_frame(&mut self, frame: &[u8]) -> bool { self.inner.wifi_mac.link.inject_air(frame) }
     fn add_wifi_ap(&mut self, cfg: esp_soc::wifi::ApConfig) -> Result<(), String> {
         self.inner.wifi_mac.link.add_ap(cfg, &self.debug)
     }

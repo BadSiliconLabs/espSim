@@ -1,0 +1,39 @@
+{
+  "espsim": 1,
+  "name": "display",
+  "board": "esp32s3-devkitc-1",
+  "framework": "arduino",
+  "sketch": "sketch",
+  "fqbn": null,
+  "parts": [
+    {
+      "id": "oled",
+      "type": "ssd1306",
+      "pins": {
+        "sda": 8,
+        "scl": 9
+      },
+      "addr": 60,
+      "width": 128,
+      "height": 64,
+      "color": "#ffffff",
+      "x": 420,
+      "y": 40
+    }
+  ],
+  "sim": {
+    "wifi": [],
+    "hostfwd": [],
+    "console": "auto",
+    "flash_mb": null,
+    "psram_mb": null,
+    "extra_args": []
+  },
+  "analyzer": {
+    "channels": []
+  },
+  "flash": {
+    "port": null,
+    "baud": 921600
+  }
+}

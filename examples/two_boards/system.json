@@ -1,0 +1,16 @@
+{
+  "espsim_system": 1,
+  "description": "Two boards wired TX to RX: the sensor board's knob shows on the display board's OLED.",
+  "boards": {
+    "sensor": "sensor",
+    "display": "display"
+  },
+  "links": [
+    {
+      "uart": [
+        "sensor:uart1",
+        "display:uart1"
+      ]
+    }
+  ]
+}

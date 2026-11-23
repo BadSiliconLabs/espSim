@@ -567,7 +567,16 @@ pub struct StationLink {
     /// (default -40 dBm) and the share of data frames lost on the way, both directions; they
     /// survive `attach` and a guest reboot
     conditions: Conditions,
+    /// ESP-NOW and other vendor action frames the station sent to a peer (not to an access point), for espSim
+    /// to carry to other simulated boards (`take_air`), without their FCS slot
+    air_out: Vec<Vec<u8>>,
+    /// frames from other simulated boards, delivered as heard on the air (`inject_air`), first in line
+    air_rx: Vec<Vec<u8>>,
 }
+
+/// An 802.11 action frame (management, subtype 13) of the vendor-specific category (127): ESP-NOW sends these.
+pub fn is_vendor_action(f: &[u8]) -> bool { f.len() >= 25 && f[0] == 0xd0 && f[24] == 127 }
+const AIR_QUEUE: usize = 256;
 
 /// Network conditions for fault testing: a weak signal, lost packets.
 #[derive(Clone, Copy, Debug, Default)]
@@ -656,6 +665,16 @@ impl StationLink {
         self.conditions.loss_pct = loss_pct.min(100);
     }
     pub fn conditions(&self) -> Conditions { self.conditions }
+    /// Frames from other simulated boards wait to be heard (the radio must run even without an access point).
+    pub fn air_pending(&self) -> bool { !self.air_rx.is_empty() }
+    /// The vendor action frames (ESP-NOW) the station sent to peers since the last call.
+    pub fn take_air(&mut self) -> Vec<Vec<u8>> { std::mem::take(&mut self.air_out) }
+    /// A frame another board sent (without FCS), heard next; false when the queue is full.
+    pub fn inject_air(&mut self, frame: &[u8]) -> bool {
+        if self.air_rx.len() >= AIR_QUEUE || frame.len() < 24 { return false; }
+        self.air_rx.push(frame.to_vec());
+        true
+    }
     /// A frame the station sends still ends in the 4 bytes of the 802.11 FCS slot; the capture
     /// leaves them out, so it holds the Ethernet frame as it went on the wire.
     fn capture(&self, dir: crate::netcap::Dir, now_us: u64, eth: &[u8]) {
@@ -735,6 +754,11 @@ impl StationLink {
     /// data goes to the network or the relay.
     pub fn station_tx(&mut self, frame: &[u8], now_us: u64) {
         self.tx_frames += 1;
+        // ESP-NOW: a vendor action frame to a peer or to everyone, not to one of the access points
+        if is_vendor_action(frame) && !self.aps.iter().any(|a| frame[4..10] == a.cfg.bssid) {
+            if self.air_out.len() < AIR_QUEUE { self.air_out.push(frame[..frame.len() - 4].to_vec()); }
+            return;
+        }
         if self.sta.is_some() {
             let Some(eth) = self.sta.as_mut().and_then(|s| s.on_ap_tx(frame, now_us)) else { return };
             if !self.relay {
@@ -796,6 +820,7 @@ impl StationLink {
     /// every scheduling round while WiFi is on, before it reads the ring.
     #[inline]
     pub fn nothing_due(&self, now_us: u64) -> bool {
+        if !self.air_rx.is_empty() && !self.in_rx_gap(now_us) { return false; }
         if let Some(s) = &self.sta { return self.in_rx_gap(now_us) || (s.idle_at(now_us) && self.eth_rx.is_empty()); }
         self.in_rx_gap(now_us) || self.aps.is_empty() || (self.aps.iter().all(|ap| ap.idle_at(now_us)) && self.eth_rx.is_empty())
     }
@@ -814,6 +839,10 @@ impl StationLink {
     pub fn next_rx(&mut self, now_us: u64, ring_busy: bool) -> Option<Vec<u8>> {
         if self.in_rx_gap(now_us) { return None; }
         if ring_busy && now_us.wrapping_sub(self.last_rx_us) < RX_STALL_US { return None; }
+        if !self.air_rx.is_empty() {                     // from another simulated board
+            self.last_rx_us = now_us;
+            return Some(self.air_rx.remove(0));
+        }
         if self.sta.is_some() {
             let mut due = self.sta.as_mut().map_or(Vec::new(), |s| s.step(now_us));
             let sent = self.sta.as_mut().map_or(Vec::new(), |s| s.take_sent());
