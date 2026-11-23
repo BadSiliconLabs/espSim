@@ -419,7 +419,7 @@ class Workspace:
     def write_file(self, path: str, content: str, origin: str = "user") -> dict:
         f = self._resolve(path)
         f.parent.mkdir(parents=True, exist_ok=True)
-        f.write_text(content)
+        paths.atomic_write(f, content)
         self.watcher.expect(f, _hash(content.encode()))
         self.watcher.watch(f)
         self.log(origin, "write file", path)
@@ -625,7 +625,7 @@ class Workspace:
             for off, blob in ((boot_off, boot), (0x8000, ptable), (app_off, app)):
                 data[off:off + len(blob)] = blob
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(bytes(data))
+            paths.atomic_write(path, bytes(data))
             return path
         except Exception as e:
             self.log("app", "flash image not used", str(e))
@@ -742,6 +742,12 @@ class Workspace:
         return {"pin": pin, "level": lvl}
 
     def set_input(self, pin: int, level: int, origin: str = "user") -> dict:
+        board = self._need_project().board
+        if int(pin) not in board.gpios:              # anything else would be accepted and do nothing
+            raise WorkspaceError(f"GPIO{pin} is not a pin of the {board.label} (its GPIOs: "
+                                 f"{', '.join(str(g) for g in board.gpios)})")
+        if int(level) not in (0, 1):
+            raise WorkspaceError("level is 0 (low) or 1 (high)")
         self._sess().set_gpio(int(pin), int(level))
         self.log(origin, "drive input", f"GPIO{pin}={int(level)}")
         return {"pin": pin, "level": level}

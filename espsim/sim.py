@@ -73,6 +73,24 @@ class SimOptions:
     flash_image: Path | None = None        # a whole-flash image to boot (persisted between runs)
 
 
+_supports: dict = {}
+
+
+def _engine_supports(flag: str) -> bool:
+    """The engine binary knows this option (an engine built before it was added rejects it: "unknown arg")."""
+    b = paths.engine_binary()
+    try:
+        key = (str(b), b.stat().st_mtime, flag)
+    except OSError:
+        return False
+    if key not in _supports:
+        try:
+            _supports[key] = flag.encode() in b.read_bytes()
+        except OSError:
+            _supports[key] = False
+    return _supports[key]
+
+
 class SimSession:
     def __init__(self, firmware: Firmware, circuit_path: Path, options: SimOptions, pin_names: dict[int, str] | None = None):
         self.fw = firmware
@@ -129,6 +147,8 @@ class SimSession:
         rom_chip = {"s3": "esp32s3_rev0_rom.elf", "esp32": "esp32_rev300_rom.elf", "c3": "esp32c3_rev3_rom.elf",
                     "c6": "esp32c6_rev0_rom.elf", "p4": "esp32p4_rev300_rom.elf"}.get(o.chip)
         cmd = [str(paths.engine_binary()), "--chip", o.chip, "--boot", "rom", "--console", o.console, "--no-dump"]
+        if _engine_supports("--exit-with-parent"):             # no engine left running if espSim crashes
+            cmd.append("--exit-with-parent")
         if o.flash_image:
             cmd += ["--flash-image", str(o.flash_image)]
         else:

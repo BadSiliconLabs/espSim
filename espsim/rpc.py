@@ -73,8 +73,11 @@ class RpcServer:
         self.port = self.httpd.server_address[1]
         threading.Thread(target=self.httpd.serve_forever, name="espsim-rpc", daemon=True).start()
         f = endpoint_file()
-        f.write_text(json.dumps({"port": self.port, "token": self.token, "pid": os.getpid()}))
-        os.chmod(f, 0o600)
+        # created readable only by this user (not written first and restricted after: no moment others could read it)
+        f.unlink(missing_ok=True)
+        fd = os.open(f, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as out:
+            out.write(json.dumps({"port": self.port, "token": self.token, "pid": os.getpid()}))
 
     def dispatch(self, method: str, params: dict):
         if method == "ping":

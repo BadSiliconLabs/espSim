@@ -42,6 +42,8 @@ void setup() {
   tft.begin();
   tft.setRotation(1);
   tft.fillScreen(ILI9341_BLACK);
+  tft.setTextColor(ILI9341_DARKGREY); tft.setTextSize(2);
+  tft.setCursor(70, 110); tft.print("touch to draw");     // the XPT2046 draws a dot where the screen is touched
   Serial.printf("xpt %d\n", ts.begin());
   Serial.println("sensors ready");
 }

@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from espsim import catalog
+from espsim import catalog, paths
 from espsim.analyzer import SignalStore, decode_i2c, decode_onewire, decode_spi, decode_uart
 from espsim.project import FILE_NAME, Project
 
@@ -387,3 +387,41 @@ def test_power_estimate():
     off = estimate(p, {}, "deep_sleep")
     assert on["total_ma"] > off["total_ma"] > 0 and on["chip_ma"] == 110.0
     assert all(r["ma"] >= 0 for r in on["parts"])
+
+
+def test_engine_stops_when_espsim_dies(tmp_path):
+    """An engine whose espSim crashed stops by itself (--exit-with-parent) instead of running on unseen."""
+    import subprocess, sys, time, os
+    from espsim import sim
+    if not paths.engine_binary().exists() or not sim._engine_supports("--exit-with-parent"):
+        pytest.skip("engine not built with --exit-with-parent")
+    code = ("import subprocess, sys, os; p = subprocess.Popen([sys.argv[1], '--exit-with-parent', '--chip', 's3', "
+            "'--boot', 'rom', '--max-seconds', '600', '--rom', sys.argv[2]], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, "
+            "stdin=subprocess.DEVNULL); print(p.pid, flush=True); os._exit(1)")
+    roms = paths.rom_dir() / "esp32s3_rev0_rom.elf"
+    out = subprocess.run([sys.executable, "-c", code, str(paths.engine_binary()), str(roms)], capture_output=True, text=True)
+    pid = int(out.stdout.split()[0])
+    deadline = time.time() + 5
+    while time.time() < deadline:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return
+        time.sleep(0.2)
+    os.kill(pid, 9)
+    raise AssertionError("the engine kept running after its parent died")
+
+
+def test_set_input_refuses_pins_the_board_does_not_have(tmp_path):
+    from espsim.service import Workspace, WorkspaceError
+    w = Workspace(headless=True)
+    try:
+        w.new_project(str(tmp_path / "p"), template="blink")
+        w.set_sim_config(hostfwd=[])
+        w.start_sim()
+        for bad in ((999, 1), (-1, 1), (4, 2)):
+            with pytest.raises(WorkspaceError):
+                w.set_input(*bad)
+        assert w.set_input(4, 1) == {"pin": 4, "level": 1}
+    finally:
+        w.stop_sim(); w.watcher.stop()

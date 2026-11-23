@@ -11,6 +11,7 @@ from PySide6.QtGui import (QColor, QFont, QFontDatabase, QKeySequence, QPainter,
 from PySide6.QtWidgets import (QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QTabWidget,
                                QTextEdit, QVBoxLayout, QWidget)
 
+from .. import paths
 from .common import MONO, icon
 
 KEYWORDS = ("auto break case char const continue default do double else enum extern float for goto if inline int long "
@@ -103,7 +104,7 @@ class CodeEdit(QPlainTextEdit):
         self.verticalScrollBar().setValue(sb)
 
     def save(self) -> None:
-        self.path.write_text(self.toPlainText())
+        paths.atomic_write(self.path, self.toPlainText())
         self.document().setModified(False)
 
     def gutter_width(self) -> int:

@@ -85,6 +85,23 @@ fi
 
 [ "$START" = 1 ] || { echo; echo "Setup done. Start with ./start.sh"; exit 0; }
 
+# After an update (a new package unpacked over this folder): rebuild what changed in the engine and bring the
+# Python packages in line. Both are quick when nothing changed (cargo only rebuilds changed parts).
+if [ "$SETUP" != 1 ]; then
+  say "Updating the engine and Python packages (quick when nothing changed)"
+  log="$(mktemp)"
+  if ! command -v cargo >/dev/null; then
+    echo "(no cargo found: the engine is not rebuilt; ./start.sh --setup installs it)"
+  elif ! (cd engine/esp32sim && cargo build --release -p esp32sim) >"$log" 2>&1; then
+    tail -30 "$log"; rm -f "$log"
+    echo "The engine build failed (above). ./start.sh --setup repairs the toolchain."
+    exit 1
+  fi
+  grep -E '^\s*(Compiling esp32sim|Finished)' "$log" | tail -2; rm -f "$log"
+  .venv/bin/python -m pip install -q --disable-pip-version-check -r requirements.txt \
+    || echo "(could not update the Python packages; going on with the installed ones)"
+fi
+
 if [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ]; then
   echo "No graphical display found (DISPLAY / WAYLAND_DISPLAY): run this from a desktop session."
   exit 1

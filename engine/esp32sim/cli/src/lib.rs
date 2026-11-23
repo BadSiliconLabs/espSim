@@ -37,6 +37,7 @@ fn help(chip: &str, code: i32) -> ! {
     eprintln!("  --tft-png F, --wav F  save the display / the audio at the end of the run");
     eprintln!("  --mic-wav [PORT:]F    play a 16-bit PCM WAV once into I2S RX (default controller 0), resampled");
     eprintln!("  --web PORT            serve the board UI at http://127.0.0.1:PORT/ in real time");
+    eprintln!("  --exit-with-parent    stop when the program that started the engine exits (no orphans after a crash)");
     eprintln!("  --elf F               symbols for logs, traces and profiles (repeatable)");
     eprintln!("  --trace-fn PREFIX, --break PC, --watch ADDR, --peek ADDR,N, --profile, --vcd F, --debug AREAS, --no-jit");
     eprintln!("                        debugging; --no-jit is the oracle when a result looks wrong");
@@ -293,8 +294,31 @@ pub fn parse(args: &[String], default_chip: &str) -> Opts {
 /// ESP32SIM_ROM_DIR, then `~/.espressif/tools/esp-rom-elfs/*/<name>` (newest first); the tests use the same lookup.
 fn find_rom(name: &str) -> Option<PathBuf> { esp_soc::rom::find(name) }
 
+/// `--exit-with-parent`: stop when the program that started the engine is gone (it crashed or was killed), instead
+/// of running on, unseen, until the machine restarts. Checked once a second.
+fn exit_with_parent() {
+    #[cfg(unix)]
+    {
+        let parent = std::os::unix::process::parent_id();
+        std::thread::spawn(move || loop {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            if std::os::unix::process::parent_id() != parent {
+                // not eprintln!: its pipe went with the parent, and eprintln! panics on a write error (this thread
+                // would die and the engine run on)
+                use std::io::Write;
+                let _ = writeln!(std::io::stderr(), "[emu] the program that started the engine is gone: stopping");
+                std::process::exit(0);
+            }
+        });
+    }
+}
+
 pub fn run_cli(default_chip: &str) {
-    let args: Vec<String> = std::env::args().collect();
+    let mut args: Vec<String> = std::env::args().collect();
+    if let Some(i) = args.iter().position(|a| a == "--exit-with-parent") {
+        args.remove(i);
+        exit_with_parent();
+    }
     let mut o = parse(&args, default_chip);
     if o.cam_stream.is_some() != o.cam_size.is_some() { usage_error("--cam-stream and --cam-size must be supplied together"); }
     validate_timing(&o).unwrap_or_else(|e| usage_error(&e));

@@ -1816,3 +1816,43 @@ def test_espos_companion_reset_and_boot(ws, tmp_path):
     assert "companion ready" not in ws.serial_read(off)["text"]
     ws.serial_send("mesh reset")
     assert ws.wait_serial("mesh: companion ready", 20, since=off)["found"], ws.serial_read(off)["text"][-300:]
+
+
+def test_espos_shell_fixes_from_qa(ws, tmp_path):
+    """Found in the 2026-11-23 QA: tee -a appended nothing (its option was eaten), set NAME=value did nothing, mkdir
+    of an existing folder said "created", rm / rmdir gave no reason, serial commands missed the history, find needed
+    a wildcard; the radio's UART1 bytes showed in the console; a first boot printed LittleFS mount errors."""
+    import shutil
+    proj = tmp_path / "espos"
+    shutil.copytree(paths.ROOT / "examples" / "espos", proj, ignore=shutil.ignore_patterns("build", ".espsim", "sd"))
+    ws.open_project(str(proj))
+    ws.set_sim_config(hostfwd=[])
+    ws.start_sim()
+    assert ws.wait_serial("espOS ready", 90, since=0)["found"]
+    boot = ws.serial_read(0)["text"]
+    assert "esp_littlefs" not in boot and "first boot" in boot, boot[:600]
+    off = ws.sim_state()["serial_offset"]
+
+    def cmd(line, expect, t=5):
+        ws.serial_send(line)
+        r = ws.wait_serial(expect, t, since=off)
+        assert r["found"], (line, ws.serial_read(off)["text"][-500:])
+
+    for line in ("cd /flash", "echo one > t.txt", "echo two | tee -a t.txt"):
+        ws.serial_send(line); ws.run_for(0.3)
+    cmd("wc t.txt", r"2 lines")
+    ws.serial_send("set QA=42"); ws.run_for(0.3)
+    cmd("echo [$QA]", r"\[42\]")
+    cmd("mkdir qd", r"created")
+    cmd("mkdir qd", r"qd already exists")
+    ws.serial_send("echo x > qd/f.txt"); ws.run_for(0.3)
+    cmd("rm qd", r"qd is a folder")
+    cmd("rmdir qd", r"qd is not empty")
+    cmd("history", r"\d+\s+echo two \| tee -a t\.txt")
+    cmd("find /sd .gif", r"/sd/pictures/bounce\.gif")
+    cmd("alarm 99:99", r"99:99 is not a time")
+    cmd("alarm 7:30 wake up", r"alarm at 07:30 every day")
+    cmd("run", r"usage: run APP")
+    ws.run_for(5)                                    # the companion talks on UART1 meanwhile
+    text = ws.serial_read(0)["text"]
+    assert "�" not in text and "\x94\xc3" not in text, "UART1 protocol bytes in the console"

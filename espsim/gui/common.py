@@ -50,7 +50,7 @@ class Bridge(QObject):
 
     def __call__(self, kind: str, payload: Any) -> None:
         # high-rate simulation traffic is polled by timers instead of signalled one by one
-        if kind == "sim" and isinstance(payload, tuple) and payload[0] in ("stat", "display", "parts", "edges", "serial"):
+        if kind == "sim" and isinstance(payload, tuple) and payload[0] in ("stat", "display", "parts", "edges", "serial", "uart"):
             return
         self.event.emit(kind, payload)
 

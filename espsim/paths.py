@@ -61,3 +61,23 @@ def user_state_dir() -> Path:
     d = Path(os.environ.get("ESPSIM_STATE_DIR", Path.home() / ".espsim"))
     d.mkdir(parents=True, exist_ok=True)
     return d
+
+
+def atomic_write(path: Path, data: bytes | str) -> None:
+    """Replace a file in one step: written next to it, flushed to disk, then renamed over it. A crash or a full
+    disk part-way leaves the old file intact, never a truncated one. Text is written as UTF-8."""
+    path = Path(path)
+    raw = data.encode("utf-8") if isinstance(data, str) else data
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        with open(tmp, "wb") as f:
+            f.write(raw)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise

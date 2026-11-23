@@ -16,6 +16,7 @@ from typing import Any
 from mcp.server.mcpserver import Image, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
+from . import __version__
 from .rpc import RpcClient
 
 INSTRUCTIONS = """espSim simulates ESP32 projects (ESP32-S3 first) with real, unmodified firmware: displays,
@@ -36,7 +37,7 @@ Typical loop:
 Editing espsim.json directly also works: the app reloads it and restarts a running simulation.
 Times are emulated seconds. The simulation runs in real time while started."""
 
-mcp = MCPServer("espsim", instructions=INSTRUCTIONS)
+mcp = MCPServer("espsim", instructions=INSTRUCTIONS, version=__version__)
 
 
 class Backend:
