@@ -2327,3 +2327,23 @@ void loop() {
     assert "woke" not in ws.serial_read(0)["text"]
     ws.serial_send("hello")
     assert ws.wait_serial(r"woke cause=8", 3, since=0)["found"], ws.serial_read(0)["text"][-300:]
+
+
+def test_low_power_example(tmp_path):
+    """examples/low_power: the sensor node sleeps most of the time; the energy meter shows a low average and a long
+    battery life."""
+    import shutil
+    proj = tmp_path / "low_power"
+    shutil.copytree(paths.ROOT / "examples" / "low_power", proj, ignore=shutil.ignore_patterns("build", ".espsim"))
+    w = Workspace(headless=True)
+    try:
+        w.open_project(str(proj))
+        w.start_sim()
+        assert w.wait_serial(r"#2 +\d+\.\d+ C", 15, since=0)["found"], w.serial_read(0)["text"][-400:]
+        w.run_for(4)
+        e = w.energy()
+        assert e["by_state"].get("light_sleep", 0) > 0.8 * e["seconds"] and e["average_ma"] < 10, e
+        assert e["battery_hours_at_average"] > 50, e
+    finally:
+        w.stop_sim()
+        w.watcher.stop()

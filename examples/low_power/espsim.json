@@ -1,0 +1,51 @@
+{
+  "espsim": 1,
+  "name": "low_power",
+  "board": "esp32s3-devkitc-1",
+  "framework": "arduino",
+  "sketch": "sketch",
+  "fqbn": null,
+  "parts": [
+    {
+      "id": "bme",
+      "type": "bme280",
+      "pins": {
+        "sda": 8,
+        "scl": 9
+      },
+      "addr": 118,
+      "temperature": 22.0,
+      "humidity": 45.0,
+      "pressure": 1013.25,
+      "x": 374,
+      "y": 30
+    },
+    {
+      "id": "cell",
+      "type": "lipo",
+      "pins": {},
+      "capacity_mah": 1000,
+      "divider": 0.5,
+      "soc": 80.0,
+      "load_ma": 120.0,
+      "speed": 60.0,
+      "x": 704,
+      "y": 30
+    }
+  ],
+  "sim": {
+    "wifi": [],
+    "hostfwd": [],
+    "console": "auto",
+    "flash_mb": null,
+    "psram_mb": null,
+    "extra_args": []
+  },
+  "analyzer": {
+    "channels": []
+  },
+  "flash": {
+    "port": null,
+    "baud": 921600
+  }
+}
