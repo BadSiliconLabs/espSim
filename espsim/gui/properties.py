@@ -33,6 +33,8 @@ class Inspector(QScrollArea):
     sdBrowse = Signal(str)
     partText = Signal(str, str, str)          # part id, what ("type" or "say"), the text
     editSystem = Signal()
+    simSettings = Signal()
+    nameChanged = Signal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -325,6 +327,10 @@ class Inspector(QScrollArea):
             cb.addItem(b.label, b.id)
         cb.setCurrentIndex(max(0, cb.findData(p.data["board"])))
         cb.currentIndexChanged.connect(lambda _i: (not self._building) and self.boardChanged.emit(cb.currentData()))
+        name = QLineEdit(p.name)
+        name.setToolTip("The project's name (title bar, Recent, start page); the folder keeps its name")
+        name.editingFinished.connect(lambda: (not self._building) and self.nameChanged.emit(name.text()))
+        f.addRow("Project", name)
         f.addRow("Board", cb)
         f.addRow("Arduino FQBN", QLabel(p.fqbn))
         f.addRow("Sketch", QLabel(str(p.sketch_main().relative_to(p.root))))
@@ -356,6 +362,10 @@ class Inspector(QScrollArea):
                       "A forward host:guest makes the firmware's TCP port reachable at localhost:host (Browser tab).")
         note.setWordWrap(True); note.setStyleSheet("color: #555")
         sf.addRow(note)
+        more = QPushButton("More settings...")
+        more.setToolTip("Several access points, networks and Bluetooth devices around, the console, flash and PSRAM")
+        more.clicked.connect(lambda: self.simSettings.emit())
+        sf.addRow("", more)
         self.lay.addWidget(sim)
 
         # faults for the running simulation: how does the firmware cope?
