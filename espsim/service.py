@@ -1217,6 +1217,57 @@ class Workspace:
         sketch = elf.parent.parent / elf.name.split(".")[0]
         return coverage.line_coverage(elf, elf.with_name(elf.name[:-4] + ".map"), s.opt.chip, s.blocks(), sketch)
 
+    def setup_vscode(self, port: int = 3333, origin: str = "user") -> dict:
+        """VS Code for this project: .vscode/launch.json (debug through espSim's GDB server: Simulation > Debug with
+        GDB first), c_cpp_properties.json (IntelliSense from the build's compile_commands.json) and tasks.json (a
+        headless run). Entries of espSim's own are added or replaced; the others stay."""
+        from .crash import addr2line_for
+        from .gdbserver import gdb_for
+        p = self._need_project()
+        chip = p.board.chip
+        tool = addr2line_for(chip)
+        gpp = tool.with_name(tool.name.replace("addr2line", "g++")) if tool else None
+        gdb = gdb_for(chip)
+        elf = p.build_dir / f"{p.sketch_dir.name}.ino.elf" if p.framework == "arduino" else next(p.build_dir.glob("*.elf"), p.build_dir / "app.elf")
+        cc = p.root / ".espsim" / "compile_commands.json"
+        if p.framework != "arduino" and (p.build_dir / "compile_commands.json").exists():
+            cc = p.build_dir / "compile_commands.json"
+        if p.framework == "arduino" and not cc.exists():            # e.g. the firmware came from the build cache
+            self.builders["arduino"].compilation_database(p)
+        vs = p.root / ".vscode"
+        vs.mkdir(exist_ok=True)
+        launch = {"name": "espSim (GDB)", "type": "cppdbg", "request": "launch", "program": str(elf),
+                  "cwd": "${workspaceFolder}", "MIMode": "gdb", "miDebuggerPath": str(gdb or "gdb"),
+                  "miDebuggerServerAddress": f"localhost:{port}", "stopAtEntry": False,
+                  "setupCommands": [{"text": "set remote hardware-watchpoint-limit 2"}]}
+        try:
+            moved = (p.root / ".espsim" / "build-origin").read_text().strip()
+            if moved:
+                launch["sourceFileMap"] = {moved: str(p.sketch_dir.resolve())}
+        except OSError:
+            pass
+        cpp = {"name": "espSim", "compileCommands": str(cc), "compilerPath": str(gpp) if gpp and gpp.exists() else "",
+               "cStandard": "c17", "cppStandard": "gnu++17", "intelliSenseMode": "linux-gcc-x86"}
+        task = {"label": "espSim: run headless", "type": "shell",
+                "command": f"{paths.ROOT / 'espsim.sh'} run ${{workspaceFolder}} --timeout 30", "problemMatcher": []}
+        written, kept = [], []
+        for name, key, entry, top, ident in (("launch.json", "configurations", launch, {"version": "0.2.0"}, "name"),
+                                             ("c_cpp_properties.json", "configurations", cpp, {"version": 4}, "name"),
+                                             ("tasks.json", "tasks", task, {"version": "2.0.0"}, "label")):
+            f = vs / name
+            try:
+                data = json.loads(f.read_text()) if f.exists() else dict(top)
+            except ValueError:                                  # comments or a typo: leave the user's file alone
+                kept.append(f"{name} (not plain JSON: add the espSim entry by hand)")
+                continue
+            items = [e for e in data.get(key, []) if e.get(ident) != entry[ident]]
+            data[key] = items + [entry]
+            f.write_text(json.dumps(data, indent=2) + "\n")
+            written.append(name)
+        self.log(origin, "vscode", f"set up {', '.join(written)}")
+        return {"folder": str(vs), "written": written, "left_alone": kept,
+                "note": "" if cc.exists() else "build once: IntelliSense uses the build's compile_commands.json"}
+
     @staticmethod
     def _sketch_dir_in_elf(elf: Path, chip: str) -> str | None:
         """The sketch folder the debug info names: where setup() was compiled from."""

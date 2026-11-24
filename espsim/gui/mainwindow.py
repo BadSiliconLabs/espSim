@@ -215,6 +215,8 @@ class MainWindow(QMainWindow):
         A = self._act
         self.a_new = A("New project...", "file-plus", "Ctrl+N", self.new_project)
         self.a_open = A("Open project...", "folder-open", "Ctrl+O", self.open_project_dialog)
+        self.a_vscode = A("Set up VS Code", "code", None, self.setup_vscode,
+                          "Debugging through espSim's GDB server and IntelliSense for this project (.vscode)")
         self.a_open_system = A("Open system (several boards)...", "folder-open", None, self.open_system_dialog,
                                "A folder with system.json: every board in a window of its own, wired to each other")
         self.a_run_all = A("Run all boards", "player-play", "Shift+F5", self.run_all_boards, "Start every board of the open system")
@@ -274,7 +276,7 @@ class MainWindow(QMainWindow):
         self.recent_menu = f.addMenu("Open recent")
         self.recent_menu.aboutToShow.connect(self._fill_recent)
         f.addSeparator()
-        for a in (self.a_save, self.a_folder, self.a_close):
+        for a in (self.a_save, self.a_folder, self.a_vscode, self.a_close):
             f.addAction(a)
         f.addSeparator()
         for a in (self.a_export, self.a_import, self.a_wokwi):
@@ -686,6 +688,17 @@ class MainWindow(QMainWindow):
                 self.settings.setValue("last_project", d)
                 if r.get("notes"):
                     QMessageBox.information(self, "Imported", "\n".join(r["notes"]))
+
+    def setup_vscode(self) -> None:
+        r = self._safe(lambda: self.ws.setup_vscode())
+        if r:
+            msg = f"VS Code: {', '.join(r['written'])} in {r['folder']}."
+            if r["left_alone"]:
+                msg += " Left alone: " + "; ".join(r["left_alone"]) + "."
+            if r["note"]:
+                msg += " " + r["note"][0].upper() + r["note"][1:] + "."
+            msg += " Debug: Simulation > Debug with GDB, then Run > espSim (GDB) in VS Code."
+            QMessageBox.information(self, "Set up VS Code", msg)
 
     def open_system_dialog(self) -> None:
         d = QFileDialog.getExistingDirectory(self, "Open a system: a folder with system.json", str(Path.home()))

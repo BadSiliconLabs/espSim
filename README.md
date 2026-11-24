@@ -61,6 +61,11 @@ the classic ESP32, the C3 and the C6, with watchpoints (`watch VAR`) and `set va
 xtensa-esp32s3-elf-gdb build/sketch.ino.elf -batch -ex "target remote :3333" -ex "break loop" -ex continue -ex bt
 ```
 
+**VS Code** (File > Set up VS Code; `setup_vscode` for agents): writes the project's `.vscode` files: a launch
+configuration that debugs through espSim's GDB server (start Simulation > Debug with GDB first, then Run > espSim
+(GDB) in VS Code, with the C/C++ extension), IntelliSense from the build's own `compile_commands.json` (the same
+includes and defines as the real build), and a task for a headless run. Entries of your own stay.
+
 **Faults** (Properties with nothing selected, while running; also for agents and recorded tests): noise on the
 ADC, a weak Wi-Fi signal (seen in scans and `WiFi.RSSI()`), lost packets (TCP retries, UDP and DNS timeouts; joining
 the network still works), a brown-out (the detector's message, then a reset with `ESP_RST_BROWNOUT`); per part, an

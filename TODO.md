@@ -172,7 +172,8 @@ Done so far from this list: `cardkb` (M5Stack CardKB keyboard), `max30102` (puls
 - [x] **Recorded tests:** Simulation > Record a test (`record_test`, `save_recorded_test`): the inputs with their
       times, written as a pytest file that replays them and checks the firmware's last lines.
 - [x] Screen checks in recorded tests (each display at the end, compared with a saved picture).
-- [ ] **VS Code extension** that opens a project in espSim and shows the board in a panel.
+- [ ] **VS Code extension** that opens a project in espSim and shows the board in a panel. (Since 2026-11-24: File >
+      Set up VS Code writes launch.json for debugging, IntelliSense and a run task.)
 - [x] **Share a project:** File > Share as zip / Open a shared zip (`export_project` / `import_project` over MCP).
 - [x] **Dark theme:** View > Dark theme (from the next start): the windows, editor, plots and icons; the
       circuit canvas stays a light sheet.

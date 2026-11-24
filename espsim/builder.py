@@ -259,11 +259,12 @@ class BuildCache:
                 if f.suffix in self.OUTPUTS:
                     shutil.copy2(f, out / f.name.replace("__SKETCH__", sketch_name))
             d.touch()                                         # recently used: kept longest
+            m["_dir"] = str(d)
             return m
         except (OSError, ValueError):
             return None
 
-    def put(self, key: str, out: Path, sketch_name: str, meta: dict) -> None:
+    def put(self, key: str, out: Path, sketch_name: str, meta: dict, extra: dict | None = None) -> None:
         import shutil
         if not self.enabled:
             return
@@ -275,6 +276,9 @@ class BuildCache:
             for f in out.iterdir():
                 if f.is_file() and f.suffix in self.OUTPUTS and f.name.startswith(sketch_name + "."):
                     shutil.copy2(f, tmp / ("__SKETCH__" + f.name[len(sketch_name):]))
+            for name, src in (extra or {}).items():            # e.g. compile_commands.json, for editors
+                if Path(src).exists():
+                    shutil.copy2(src, tmp / name)
             (tmp / "meta.json").write_text(json.dumps(meta))
             shutil.rmtree(d, ignore_errors=True)
             tmp.rename(d)
@@ -330,6 +334,13 @@ class ArduinoBuilder:
             hit = bc.get(key, out, sketch.name) if key else None
             if hit is not None:
                 fw = self.firmware_in(out, sketch.name)
+                cc = Path(hit.get("_dir", "")) / "compile_commands.json"   # for editors, with this copy's paths
+                if cc.exists():
+                    text = cc.read_text()
+                    if hit.get("sketch_dir"):
+                        text = text.replace(hit["sketch_dir"], str(sketch.resolve()))
+                    (project.root / ".espsim").mkdir(parents=True, exist_ok=True)
+                    (project.root / ".espsim" / "compile_commands.json").write_text(text)
                 origin = project.root / ".espsim" / "build-origin"      # where the debug info says the sources are
                 if hit.get("sketch_dir") and hit["sketch_dir"] != str(sketch.resolve()):
                     origin.parent.mkdir(parents=True, exist_ok=True)
@@ -381,11 +392,33 @@ class ArduinoBuilder:
             size["ram_bytes"], size["ram_pct"] = int(m[1]), int(m[2])
         fw = self.firmware_in(out, sketch.name)
         ok = rc == 0 and fw.exists()
+        if ok and (cache / "compile_commands.json").exists():         # for editors (VS Code's IntelliSense)
+            import shutil
+            shutil.copy2(cache / "compile_commands.json", project.root / ".espsim" / "compile_commands.json")
         if ok and key:
             bc.put(key, out, sketch.name, {"size": size, "log": log[-4000:], "diagnostics": [_diag_to_cache(d, sketch) for d in diags],
-                                           "sketch_dir": str(sketch.resolve())})
+                                           "sketch_dir": str(sketch.resolve())},
+                   extra={"compile_commands.json": cache / "compile_commands.json"})
             (project.root / ".espsim" / "build-origin").unlink(missing_ok=True)
         return BuildResult(ok, time.time() - t0, fw if ok else None, diags, log, size)
+
+    def compilation_database(self, project) -> Path | None:
+        """compile_commands.json for editors, without compiling (arduino-cli --only-compilation-database)."""
+        cache = project.root / ".espsim" / "build-cache"
+        cache.mkdir(parents=True, exist_ok=True)
+        cmd = self._base() + ["compile", "-b", project.fqbn, "--build-path", str(cache), "--only-compilation-database",
+                              "--no-color", str(project.sketch_dir)]
+        try:
+            subprocess.run(cmd, capture_output=True, text=True, timeout=300, stdin=subprocess.DEVNULL)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        src = cache / "compile_commands.json"
+        if not src.exists():
+            return None
+        dst = project.root / ".espsim" / "compile_commands.json"
+        import shutil
+        shutil.copy2(src, dst)
+        return dst
 
     def cancel(self) -> None:
         with self._lock:

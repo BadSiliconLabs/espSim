@@ -2159,3 +2159,23 @@ def test_gdb_server(ws, tmp_path, board):
     assert re.search(r"^\$1 = 1000$", out, re.M), out[-1500:]
     assert "watchpoint" in out.lower() and "New value = 1003" in out, out[-1500:]
     assert re.search(r"^\$2 = 1003$", out, re.M), out[-1500:]
+
+
+def test_setup_vscode(ws, tmp_path):
+    """Set up VS Code: launch.json (espSim's GDB server), c_cpp_properties.json (the build's compilation database,
+    made without compiling when the firmware came from the cache) and tasks.json; the user's own entries stay."""
+    import json
+    ws.new_project(str(tmp_path / "vsc"), template="blink")
+    assert ws.build()["ok"]
+    vs = tmp_path / "vsc" / ".vscode"
+    vs.mkdir()
+    (vs / "launch.json").write_text(json.dumps({"version": "0.2.0", "configurations": [{"name": "mine"}]}))
+    ws.setup_vscode()
+    ws.setup_vscode()                                     # again: replaced, not doubled
+    launch = json.loads((vs / "launch.json").read_text())["configurations"]
+    assert [c["name"] for c in launch] == ["mine", "espSim (GDB)"]
+    assert launch[1]["miDebuggerServerAddress"] == "localhost:3333" and launch[1]["program"].endswith(".elf")
+    cpp = json.loads((vs / "c_cpp_properties.json").read_text())["configurations"]
+    cc = json.loads(Path(cpp[0]["compileCommands"]).read_text())
+    assert any(e["file"].endswith("sketch.ino.cpp") for e in cc)
+    assert json.loads((vs / "tasks.json").read_text())["tasks"][0]["label"] == "espSim: run headless"
