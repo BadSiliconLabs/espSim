@@ -3,7 +3,7 @@
 Each release is on the repository's Releases page as `espSim-VERSION.tar.xz` (with its SHA-256): unpack it and run
 `./start.sh`, which installs what is missing on the first run. `tools/release.sh VERSION` makes one.
 
-## Unreleased
+## 0.3.0
 
 - A debugger in the app: breakpoints in the editor's margin (kept per project, set and cleared while running),
   Debug > Start debugging (Ctrl+Shift+D) from reset, an arrow on the line where it stopped, the call stack, the
