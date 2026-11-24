@@ -587,12 +587,16 @@ class Workspace:
         self._progress(0.74, f"preparing the {flash_mb} MB flash image (saved data + this build)")
         flash_image = self._compose_flash(fw, flash_mb)
         hostfwd = self._free_hostfwd(s.get("hostfwd", []))
+        nearby = s.get("wifi_nearby", [])
+        if nearby and not s.get("wifi"):                 # the engine puts nearby networks beside an access point
+            self._progress(0.76, "the networks around are left out: they need a Wi-Fi access point (Properties)")
+            nearby = []
         opt = SimOptions(chip=p.board.chip, flash_mb=flash_mb, flash_image=flash_image, psram_mb=s.get("psram_mb") if s.get("psram_mb") is not None else p.board.psram_mb,
                          console=self._console(p, s.get("console", "auto")), wifi=s.get("wifi", []), hostfwd=hostfwd,
                          extra_args=list(s.get("extra_args", [])) + list(getattr(self, "sim_extra_args", [])),
                          profile=bool(s.get("profile")),
                          gdb=bool(s.get("gdb")),
-                         ble=bool(s.get("ble")), ble_nearby=s.get("ble_nearby", []), wifi_nearby=s.get("wifi_nearby", []))
+                         ble=bool(s.get("ble")), ble_nearby=s.get("ble_nearby", []), wifi_nearby=nearby)
         names = {g: ", ".join(v) for g, v in p.pin_map().items()}
         sess = SimSession(fw, circuit, opt, names)
         old = self.session

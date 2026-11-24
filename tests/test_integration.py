@@ -2273,3 +2273,27 @@ void loop() { esp_sleep_enable_timer_wakeup(200000); esp_light_sleep_start(); de
     assert e["average_ma"] < 20, e                        # an awake S3 alone is about 45 mA
     ws.energy(reset=True)
     assert ws.energy()["seconds"] < 0.5
+
+
+def test_espos_idle_light_sleep(ws, tmp_path):
+    """espOS's "sleep" setting: idle with the screen off, it light-sleeps (the energy meter sees it); a key wakes it at
+    once and turns the screen on."""
+    import shutil
+    proj = tmp_path / "espos"
+    shutil.copytree(paths.ROOT / "examples" / "espos", proj, ignore=shutil.ignore_patterns("build", ".espsim", "sd"))
+    ws.open_project(str(proj))
+    ws.set_sim_config(hostfwd=[])
+    ws.start_sim()
+    assert ws.wait_serial("espOS ready", 90, since=0)["found"]
+    for c in ("config screen_off 1", "config sleep 2"):
+        ws.serial_send(c)
+        ws.run_for(0.3)
+    ws.run_for(3)
+    ws.energy(reset=True)
+    ws.run_for(3)
+    e = ws.energy()
+    assert e["by_state"].get("light_sleep", 0) > 0.5 * e["seconds"], e
+    assert ws.sim_state()["parts"]["tft"]["backlight"] is False
+    ws.type_text("t")
+    ws.run_for(0.3)
+    assert ws.sim_state()["parts"]["tft"]["backlight"] is True
