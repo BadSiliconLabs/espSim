@@ -2,10 +2,10 @@
 # espSim + espOS in one go: the first run installs everything (system packages, Python, Rust,
 # the simulation engine, arduino-cli and the ESP32 core, about 10 GB in all, inside this folder
 # except the system packages; Rust gets its own copy in tools/rust, whatever the system has), then
-# starts the espSim app with the espOS project open.
+# starts the espSim app on its start page (recent projects, the examples with espOS first, a new project).
 #
-#   ./start.sh                 set up if needed, then start espOS
-#   ./start.sh PROJECT_DIR     start with another project (examples/blink, ...)
+#   ./start.sh                 set up if needed, then the start page
+#   ./start.sh PROJECT_DIR     start with that project (examples/espos, ...)
 #   ./start.sh --setup         run the setup again (updates), then start
 #   ./start.sh --setup-only    only the setup
 set -euo pipefail
@@ -14,7 +14,7 @@ cd "$ROOT"
 MARK=".espsim-setup-done"
 say() { printf '\n== %s\n' "$*"; }
 
-SETUP=0; START=1; PROJECT="examples/espos"
+SETUP=0; START=1; PROJECT=""
 for a in "$@"; do
   case "$a" in
     --setup) SETUP=1 ;;
@@ -143,6 +143,10 @@ if [ -f .gitmodules ] && [ ! -e examples/espos/sketch ]; then
   say "Fetching espOS (examples/espos, a git submodule)"
   git submodule update --init examples/espos
 fi
-say "Starting espSim with $PROJECT"
-echo "Press Run (F5): it builds the firmware first (a minute or two the first time)."
-exec ./espsim.sh "$PROJECT"
+if [ -n "$PROJECT" ]; then
+  say "Starting espSim with $PROJECT"
+  echo "Press Run (F5): it builds the firmware first (a minute or two the first time)."
+  exec ./espsim.sh "$PROJECT"
+fi
+say "Starting espSim (the start page: recent projects, the examples, a new project)"
+exec ./espsim.sh
