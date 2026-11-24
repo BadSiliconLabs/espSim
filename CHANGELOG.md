@@ -38,3 +38,5 @@ The first published release.
 **Install**
 - `./start.sh` installs what is missing (apt, dnf, pacman or zypper), builds the engine and opens the start page.
   espOS (examples/espos) is included when available; espSim works the same without it.
+- Sound (the firmware's I2S audio on the PC) is optional: without the PulseAudio client library espSim runs silent
+  and `./espsim.sh doctor` says what to install.

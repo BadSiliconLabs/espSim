@@ -569,3 +569,21 @@ def test_start_sh_goes_on_without_espos():
     block = block[:block.index("\nfi\n") + 4]
     assert "git submodule update --init examples/espos" in block
     assert "if ! GIT_TERMINAL_PROMPT=0 timeout 120 git submodule update" in block      # a failure is caught
+
+
+def test_espsim_runs_without_sound(monkeypatch):
+    """No Qt Multimedia (libpulse missing, as on CI): espSim is silent instead of failing to start."""
+    import importlib
+    import sys
+    monkeypatch.setitem(sys.modules, "PySide6.QtMultimedia", None)           # importing it raises ImportError
+    from espsim.gui import audio
+    try:
+        importlib.reload(audio)
+        assert audio.AVAILABLE is False and audio.WHY
+        out = audio.AudioOut()
+        out.feed(b"\x00\x01" * 100, 16000)                                      # ignored, no error
+        out.set_volume(0.5)
+        out.close()
+    finally:
+        monkeypatch.undo()
+        importlib.reload(audio)

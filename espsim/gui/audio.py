@@ -1,11 +1,19 @@
 """Plays the firmware's I2S audio on the PC: the engine streams 16-bit mono samples, a QAudioSink plays them.
 
 The sink's buffer holds a little audio (about 150 ms) so playback keeps up with the emulator without lagging
-behind it; when the emulator runs slower than real time the sound has gaps, not a growing delay."""
+behind it; when the emulator runs slower than real time the sound has gaps, not a growing delay.
+
+Sound is optional: Qt Multimedia needs the system's audio libraries (libpulse on Linux); without them espSim runs
+the same, silent (`AVAILABLE` False, `WHY` says what is missing)."""
 from __future__ import annotations
 
 from PySide6.QtCore import QObject
-from PySide6.QtMultimedia import QAudioFormat, QAudioSink, QMediaDevices
+
+try:
+    from PySide6.QtMultimedia import QAudioFormat, QAudioSink, QMediaDevices
+    AVAILABLE, WHY = True, ""
+except ImportError as e:                       # e.g. libpulse.so.0 missing: no sound, everything else works
+    AVAILABLE, WHY = False, str(e)
 
 
 class AudioOut(QObject):
@@ -15,7 +23,7 @@ class AudioOut(QObject):
         self.dev = None
         self.rate = 0
         self.volume = 0.8
-        self.enabled = True
+        self.enabled = AVAILABLE
 
     def _open(self, rate: int) -> None:
         self.close()

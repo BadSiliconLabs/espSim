@@ -67,6 +67,12 @@ def checks() -> list[tuple[str, str]]:
             res.append(_line("ok", f"{mod} ({why})", getattr(m, "__version__", "")))
         except Exception as e:
             res.append(_line("fail", f"{mod} ({why})", f"{e}; ./start.sh --setup installs it"))
+    try:                                              # sound is optional: the firmware's I2S audio on the PC
+        importlib.import_module("PySide6.QtMultimedia")
+        res.append(_line("ok", "sound (I2S audio on the PC)"))
+    except Exception as e:
+        res.append(_line("warn", "sound (I2S audio on the PC)", f"off: {e}; install the PulseAudio client library "
+                         "(libpulse0 on Debian/Ubuntu, pulseaudio-libs on Fedora, libpulse on Arch/openSUSE)"))
     eng = paths.engine_binary()
     if not eng.exists():
         res.append(_line("fail", "engine", f"not built ({eng}); ./start.sh builds it"))
