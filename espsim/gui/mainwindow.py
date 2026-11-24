@@ -345,6 +345,8 @@ class MainWindow(QMainWindow):
         ag.addAction(A("Show activity", "activity", None, lambda: (self.d_bottom.show(), self.bottom.setCurrentWidget(self.activity))))
         hm = m.addMenu("&Help")
         hm.addAction(self.a_guide)
+        hm.addAction(A("Check installation", "check", None, self.doctor,
+                       "Python, the engine, toolchains, ports and engines left running (as ./espsim.sh doctor)"))
         hm.addAction(self.a_about)
 
         tb = QToolBar("Main")
@@ -701,6 +703,11 @@ class MainWindow(QMainWindow):
                 self.settings.setValue("last_project", d)
                 if r.get("notes"):
                     QMessageBox.information(self, "Imported", "\n".join(r["notes"]))
+
+    def doctor(self) -> None:
+        from ..doctor import checks
+        lines = [text for _level, text in checks()]
+        QMessageBox.information(self, "Check installation", "\n".join(lines))
 
     def setup_vscode(self) -> None:
         r = self._safe(lambda: self.ws.setup_vscode())

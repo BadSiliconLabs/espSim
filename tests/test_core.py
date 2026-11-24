@@ -436,3 +436,12 @@ def test_five_volt_modules_are_flagged(tmp_path):
     p.parts[-1]["supply"] = "5V, level-shifted"
     assert not [i for i in p.validate() if "5 V module" in i.message]
     assert any(pr.name == "supply" for pr in catalog.PARTS["ws2812"].props)
+
+
+def test_doctor_reports_every_check():
+    from espsim import doctor
+    res = doctor.checks()
+    assert res and all(level in ("ok", "warn", "fail") for level, _ in res)
+    text = "\n".join(t for _, t in res)
+    for what in ("Python", "engine", "arduino-cli", "mtools", "port 8088"):
+        assert what in text, text
