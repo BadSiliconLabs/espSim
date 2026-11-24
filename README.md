@@ -16,7 +16,9 @@ Linux (x86_64 or arm64). Needs `python3` (3.11+), `git`, `curl`, a C toolchain a
 The quickest way: `./start.sh` installs what is missing (system packages through apt, then everything below) on its first
 run and starts the app with the espOS project; later runs rebuild what changed in the engine (a second or two when
 nothing did) and start it. To update, unpack a new package over the folder (or `git pull --recurse-submodules`) and run
-`./start.sh` again: the installed toolchains are kept.
+`./start.sh` again: the installed toolchains are kept. `./espsim.sh doctor` checks an installation: Python and its packages, the
+engine (built, and current with its sources), ROMs, arduino-cli and the ESP32 core, GDB, mtools, ffmpeg, a display,
+the usual ports and engines left running; each line says what to do.
 
 ```sh
 tools/setup.sh            # Python venv, Rust + engine build, ROMs, arduino-cli + ESP32 core 3.3.8, base libraries
