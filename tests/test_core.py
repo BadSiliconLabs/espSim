@@ -414,6 +414,8 @@ def test_engine_stops_when_espsim_dies(tmp_path):
 
 def test_set_input_refuses_pins_the_board_does_not_have(tmp_path):
     from espsim.service import Workspace, WorkspaceError
+    if not paths.arduino_cli().exists() or not paths.engine_binary().exists():
+        pytest.skip("needs arduino-cli and the engine (the integration setup)")
     w = Workspace(headless=True)
     try:
         w.new_project(str(tmp_path / "p"), template="blink")
@@ -477,7 +479,8 @@ def test_start_page_lists_examples_and_returns_the_choice():
     app = QApplication.instance() or QApplication([])
     from espsim.gui.launcher import StartPage, examples
     ex = {f.name: k for _t, _l, f, k in examples()}
-    assert ex.get("espos") == "project" and ex.get("two_boards") == "system", ex
+    # (espOS is a submodule, absent in a plain checkout: the examples of espSim's own)
+    assert ex.get("sensors") == "project" and ex.get("two_boards") == "system", ex
     dlg = StartPage([str(paths.ROOT / "examples" / "sensors")])
     assert dlg.recent.count() == 1 and dlg.examples.count() == len(ex)
     it = next(dlg.examples.item(i) for i in range(dlg.examples.count()) if "espnow" in dlg.examples.item(i).text())
