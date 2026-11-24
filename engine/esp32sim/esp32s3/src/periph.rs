@@ -520,6 +520,14 @@ impl Peripherals {
         for g in &mut self.timg { g.frozen = asleep; }             // watchdogs) stop
         let mut irq_changed = Dispatch::tick(self, cycles);
         // espSim: a sleep ends when one of its wake sources fires (deep: the chip resets; light: it carries on)
+        if self.rtc.light_sleep.is_some_and(|s| s.gpio) {           // GPIO wake: a pin with WAKEUP_ENABLE at its level
+            let (input, pins) = (self.gpio.input, &self.gpio.pin);
+            self.rtc.gpio_wake_now = (0..49usize).any(|p| {
+                let c = pins[p];
+                let high = (input >> p) & 1 != 0;
+                c & (1 << 10) != 0 && match (c >> 7) & 7 { 4 => !high, 5 => high, _ => false }
+            });
+        }
         if (self.rtc.deep_sleep.is_some() || self.rtc.light_sleep.is_some()) && self.rtc.sleep_check(self.gpio.input) { irq_changed = true; }
         if !self.gpio.input_changes.is_empty() {
             let before = self.pcnt.irq();

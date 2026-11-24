@@ -2216,3 +2216,39 @@ def test_light_sleep(ws, tmp_path):
     assert "cause=2" not in ws.serial_read(off)["text"]
     ws.press("btn", ms=100)
     assert ws.wait_serial(r"woke cause=2 ", 5, since=off)["found"], ws.serial_read(off)["text"][-300:]
+
+
+GPIO_WAKE_SKETCH = r'''#include "esp_sleep.h"
+#include "driver/gpio.h"
+void setup() {
+  Serial.begin(115200); delay(100);
+  pinMode(5, INPUT_PULLUP);
+  gpio_wakeup_enable(GPIO_NUM_5, GPIO_INTR_LOW_LEVEL);      // the button pulls it low
+  esp_sleep_enable_gpio_wakeup();
+  Serial.println("sleeping");
+}
+void loop() {
+  esp_light_sleep_start();
+  Serial.printf("woke cause=%d\n", (int)esp_sleep_get_wakeup_cause());
+  while (digitalRead(5) == LOW) delay(10);                   // wait for the release
+  delay(20);
+}
+'''
+
+
+def test_light_sleep_gpio_wake(ws, tmp_path):
+    """Light sleep with GPIO wake (gpio_wakeup_enable + esp_sleep_enable_gpio_wakeup): asleep until the button."""
+    ws.new_project(str(tmp_path / "gw"), template="blink")
+    for q in list(ws.project.parts):
+        ws.remove_part(q["id"])
+    ws.add_part("button", id="btn", pins={"io": 5})
+    ws.set_sim_config(hostfwd=[])
+    ws.write_file("sketch/sketch.ino", GPIO_WAKE_SKETCH)
+    assert ws.build()["ok"]
+    ws.start_sim()
+    assert ws.wait_serial("sleeping", 10, since=0)["found"]
+    ws.run_for(1.5)
+    assert "woke" not in ws.serial_read(0)["text"]
+    assert int((ws.sim_state()["stat"] or {}).get("sleep") or 0) == 1      # the status says light sleep
+    ws.press("btn", ms=100)
+    assert ws.wait_serial(r"woke cause=7", 5, since=0)["found"], ws.serial_read(0)["text"][-300:]

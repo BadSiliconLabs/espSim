@@ -18,6 +18,8 @@ pub struct DeepSleep {
     pub ext1: Option<(u32, bool)>,
     /// RTC timer target in slow-clock ticks
     pub timer: Option<u64>,
+    /// espSim: GPIO wake (light sleep only; the pins armed with gpio_wakeup_enable: `RtcCntl::gpio_wake_now`)
+    pub gpio: bool,
 }
 pub fn reset_cause_name(c: u32) -> &'static str {
     match c { 1 => "POWERON", 3 => "RTC_SW_SYS_RESET", 5 => "DEEPSLEEP", 7 => "TG0WDT_SYS_RESET", 8 => "TG1WDT_SYS_RESET", 9 => "RTCWDT_SYS_RESET", 11 => "TG0WDT_CPU_RESET",
@@ -35,7 +37,9 @@ pub struct RtcCntl { pub ram: RegRam, pub slow_ticks: u64, pub time_latch: u64, 
                      /// espSim: deep sleep in progress, and how many times the chip went to sleep
                      pub deep_sleep: Option<DeepSleep>, pub deep_sleeps: u64,
                      /// espSim: a light sleep in progress (the same wake sources; the chip carries on, no reset)
-                     pub light_sleep: Option<DeepSleep>, pub light_sleeps: u64 }
+                     pub light_sleep: Option<DeepSleep>, pub light_sleeps: u64,
+                     /// espSim: a pin armed for GPIO wake is at its level now (the chip's GPIO model sets it)
+                     pub gpio_wake_now: bool }
 impl RtcCntl {
     pub fn preset_after_bootloader(&mut self) { self.ram.write(0xc0, 0xFFD7_0028); self.ram.write(0xc4, 0xFF0F_00F0); }
     fn request_reset(&mut self, cause: u32) { if !self.sw_reset { self.sw_reset = true; self.reset_cause = cause; } }
@@ -68,7 +72,7 @@ impl RtcCntl {
     pub fn with_wdt_base(wdt_base: u32) -> Self {
         let mut r = RtcCntl { ram: RegRam::new(), slow_ticks: 0, time_latch: 0, sw_reset: false, reset_cause: RST_POWERON, wdt_base, wdt_count: 0, wdt_stage: 0, wdt_unlocked: false,
                               sens_adc: false, analog: crate::analog::AnalogInputs::new(240_000_000), now_cycles: 0,
-                              deep_sleep: None, deep_sleeps: 0, light_sleep: None, light_sleeps: 0 };
+                              deep_sleep: None, deep_sleeps: 0, light_sleep: None, light_sleeps: 0, gpio_wake_now: false };
         r.ram.write(0x38, 1 | (1 << 6));           // RESET_STATE: reset cause POWERON for both CPUs
         r.ram.write(0x74, 0);                        // CLK_CONF
         r
@@ -110,15 +114,16 @@ impl RtcCntl {
         if self.ram.read(0x90) & (1 << 31) == 0 {
             // espSim: a light sleep lasts until one of its sources fires (the timer, ext0/ext1); with only sources
             // the model does not have (GPIO, UART, touch...), it wakes at once rather than never
-            if ext0.is_none() && ext1.is_none() && timer.is_none() {
+            let gpio = ena & 4 != 0;                                 // RTC_GPIO_TRIG_EN
+            if ext0.is_none() && ext1.is_none() && timer.is_none() && !gpio {
                 self.ram.write(0x44, self.ram.read(0x44) | 1);       // INT_RAW.SLP_WAKEUP
                 return;
             }
-            self.light_sleep = Some(DeepSleep { ext0, ext1, timer });
+            self.light_sleep = Some(DeepSleep { ext0, ext1, timer, gpio });
             self.light_sleeps += 1;
             return;
         }
-        self.deep_sleep = Some(DeepSleep { ext0, ext1, timer });
+        self.deep_sleep = Some(DeepSleep { ext0, ext1, timer, gpio: false });
         self.deep_sleeps += 1;
     }
 
@@ -134,6 +139,7 @@ impl RtcCntl {
             if mask != 0 && (if any_high { high != 0 } else { high == 0 }) { cause |= 2; }
         }
         if let Some(t) = ds.timer { if self.slow_ticks >= t { cause |= 8; } }
+        if ds.gpio && self.gpio_wake_now { cause |= 4; }
         if cause == 0 { return false; }
         self.ram.write(0x130, cause);                                // SLP_WAKEUP_CAUSE
         if light {                                                   // the CPU carries on where it slept

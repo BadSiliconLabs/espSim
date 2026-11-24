@@ -54,7 +54,7 @@ Roughly in order of priority. espOS has its own list in `examples/espos/TODO.md`
   - UART was already there; 1-Wire added: reset, presence, bytes, DS18B20 commands.
   - The engine records 1-Wire and DHT lines as open-drain lines, so pulses made only by the output enable show up.
   - Export to PulseView/sigrok (`.sr`) next to VCD: in the GUI, and `export_sigrok` over MCP.
-- [x] **Light sleep** in the engine (2026-11-24, S3): timer and ext0/ext1 wake; GPIO/UART/touch wake not yet.
+- [x] **Light sleep** in the engine (2026-11-24, S3): timer, ext0/ext1 and GPIO wake; UART/touch wake not yet.
 - [ ] **More boards:** ESP32-P4 (the C6 is in since 2026-11-24): needs the engine to run an Arduino P4 build.
 - [ ] **More project types:** PlatformIO projects and MicroPython projects next to Arduino and ESP-IDF.
 
