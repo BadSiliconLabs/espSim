@@ -2113,3 +2113,40 @@ def test_line_coverage(ws, tmp_path):
     assert 4 in ran and ran[4] > 10, ran                       # counter += v, every loop
     assert 6 in never and 6 not in ran, (ran, never)          # the println, never
     assert 10 in ran                                           # loop()
+
+
+GDB_SKETCH = '''volatile int counter = 0;
+void __attribute__((noinline)) bumpCounter(int by) {
+  counter += by;
+}
+void setup() { Serial.begin(115200); Serial.println("gdb test"); }
+void loop() { bumpCounter(3); delay(100); }
+'''
+
+
+@pytest.mark.parametrize("board", ["esp32s3-devkitc-1", "esp32c3-devkitm-1"])
+def test_gdb_server(ws, tmp_path, board):
+    """The toolchain's GDB against espSim's GDB server: a breakpoint stops in the sketch, the backtrace reaches loop(),
+    variables read, continue runs to the next hit (the counter grew), detach leaves the simulation running."""
+    import subprocess
+    ws.new_project(str(tmp_path / "gdb"), template="blink")
+    ws.set_board(board)
+    ws.set_sim_config(hostfwd=[], gdb=True)
+    ws.write_file("sketch/sketch.ino", GDB_SKETCH)
+    assert ws.build()["ok"]
+    ws.start_sim()
+    assert ws.wait_serial("gdb test", 30, since=0)["found"]
+    g = ws.start_gdb(0)
+    if not g["gdb"]:
+        pytest.skip("no GDB in the toolchain")
+    script = ["target remote :%d" % g["port"], "break bumpCounter", "continue", "bt", "print counter", "print by",
+              "continue", "print counter", "delete", "detach"]
+    r = subprocess.run([g["gdb"], "-batch", "-nx", g["elf"]] + sum((["-ex", c] for c in script), []),
+                       capture_output=True, text=True, timeout=300, stdin=subprocess.DEVNULL)
+    out = r.stdout
+    assert "Breakpoint 1, bumpCounter" in out and "sketch.ino:3" in out, out[-1500:]
+    assert re.search(r"#1 .* in loop \(\) at .*sketch\.ino:6", out), out[-1500:]
+    values = [int(v) for v in re.findall(r"^\$\d+ = (\d+)$", out, re.M)]
+    assert len(values) == 3 and values[1] == 3 and values[2] == values[0] + 3, values
+    ws.run_for(0.3)
+    assert ws.session.running

@@ -4,6 +4,7 @@
 pub mod block_profile;
 pub mod breakpoints;
 pub mod coverage;
+pub mod gdb;
 pub mod irq_latency;
 pub mod mmio_heat;
 pub mod pc_hist;
@@ -15,6 +16,7 @@ pub mod watch;
 pub use block_profile::BlockProfile;
 pub use breakpoints::Breakpoints;
 pub use coverage::Coverage;
+pub use gdb::{GdbCtl, GdbStops};
 pub use irq_latency::IrqLatency;
 pub use mmio_heat::MmioHeat;
 pub use pc_hist::PcHist;

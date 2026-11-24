@@ -194,15 +194,15 @@ def set_board(board: str) -> str:
 @mcp.tool()
 def set_sim_config(wifi: list[dict] | None = None, hostfwd: list[str] | None = None, flash_mb: int | None = None,
                    psram_mb: int | None = None, wifi_nearby: list[dict] | None = None, ble: bool | None = None,
-                   ble_nearby: list[dict] | None = None, profile: bool | None = None) -> str:
+                   ble_nearby: list[dict] | None = None, profile: bool | None = None, gdb: bool | None = None) -> str:
     """Simulation settings. wifi: access points the firmware can join, e.g. [{"ssid": "espsim", "psk": "espsim-pass"}]
     (DHCP, DNS, NTP and NAT to the real network). hostfwd: ["8080:80"] exposes the firmware's port 80 on localhost:8080.
     wifi_nearby: networks a scan sees but can't join, [{"ssid": "Home", "chan": 6, "rssi": -70, "secure": 1}].
     ble: the virtual Bluetooth LE controller (S3, C3, C6); ble_nearby: devices a BLE scan hears,
     [{"name": "Thermo", "rssi": -60}] or [{"adv": "hex advertising data", "rssi": -50}].
-    profile: run the CPU profiler from the next start (see the profile tool)."""
+    profile: run the CPU profiler from the next start (see the profile tool). gdb: debug mode for start_gdb."""
     return _j(B.call("set_sim_config", wifi=wifi, hostfwd=hostfwd, flash_mb=flash_mb, psram_mb=psram_mb,
-                     wifi_nearby=wifi_nearby, ble=ble, ble_nearby=ble_nearby, profile=profile))
+                     wifi_nearby=wifi_nearby, ble=ble, ble_nearby=ble_nearby, profile=profile, gdb=gdb))
 
 
 @mcp.tool()
@@ -546,6 +546,14 @@ def coverage() -> str:
     that never ran, since the start or the last profile(reset=True). Needs the profiler like profile does. Use it to
     check a test reached a branch, or to find code that never runs."""
     return _j(B.call("coverage"))
+
+
+@mcp.tool()
+def start_gdb(port: int = 3333) -> str:
+    """A GDB server for the running simulation (it must run in debug mode: set_sim_config(gdb=True) and restart;
+    much slower). Returns the port, the ELF file and the toolchain GDB's command line: run GDB in batch mode with
+    -ex commands (break FUNC, continue, bt, print VAR, next, detach) to inspect the firmware."""
+    return _j(B.call("start_gdb", port=port))
 
 
 _system = {"sys": None}

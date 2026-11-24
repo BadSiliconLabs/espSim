@@ -52,6 +52,15 @@ backtrace is turned into function, file and line with the toolchain's addr2line:
 entry (double-click a line to open it) and in `get_sim_state` for agents. Xtensa chips from the backtrace, RISC-V
 chips from MEPC and RA.
 
+**Debugging with GDB** (Simulation > Debug with GDB; `start_gdb` for agents): the simulation restarts in debug
+mode (much slower) and a GDB server listens on localhost:3333. The Build tab shows the toolchain GDB's command line
+and a VS Code `launch.json` (C/C++ extension): breakpoints, steps, the backtrace, variables and memory, on the S3,
+the classic ESP32, the C3 and the C6. With `-batch` and `-ex` commands GDB also works from scripts:
+
+```sh
+xtensa-esp32s3-elf-gdb build/sketch.ino.elf -batch -ex "target remote :3333" -ex "break loop" -ex continue -ex bt
+```
+
 **Faults** (Properties with nothing selected, while running; also for agents and recorded tests): noise on the
 ADC, a weak Wi-Fi signal (seen in scans and `WiFi.RSSI()`), lost packets (TCP retries, UDP and DNS timeouts; joining
 the network still works), a brown-out (the detector's message, then a reset with `ESP_RST_BROWNOUT`); per part, an

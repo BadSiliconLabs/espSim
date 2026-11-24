@@ -63,6 +63,7 @@ class SimOptions:
     psram_mb: int | None = None
     console: str = "both"                       # resolved ("auto" is decided by the workspace)
     profile: bool = False                       # the engine's block profiler (about 25 % slower at full speed)
+    gdb: bool = False                           # breakpoints and steps for the GDB server (much slower)
     wifi: list = field(default_factory=list)          # [{"ssid": .., "psk": ..}]
     hostfwd: list = field(default_factory=list)       # ["8080:80"]
     ble: bool = False                                  # the engine's virtual BLE controller (needs the app ELF)
@@ -124,6 +125,7 @@ class SimSession:
         self._serial_all = ""                     # bounded tail of everything, for regex waits
         self._serial_base = 0                     # offset of _serial_all[0] in the total stream
         self.crashes: list = []                   # decoded firmware crashes (crash.Crash), oldest first
+        self._dbg: dict = {}                      # GDB server replies by type (queues)
         self._crash_from = 0                      # stream offset after the last decoded crash
         self._crash_pending = False
         self.engine_log: deque[str] = deque(maxlen=5000)
@@ -155,6 +157,8 @@ class SimSession:
             cmd.append("--exit-with-parent")
         if o.profile:
             cmd.append("--profile-blocks")
+        if o.gdb:
+            cmd.append("--gdb")
         if o.flash_image:
             cmd += ["--flash-image", str(o.flash_image)]
         else:
@@ -333,6 +337,9 @@ class SimSession:
             with self._cond:
                 self._profile_reply = j
                 self._cond.notify_all()
+        elif t in ("dbg_stop", "dbg_regs", "dbg_mem"):     # for the GDB server
+            import queue
+            self._dbg.setdefault(t, queue.Queue()).put(j)
         elif t == "blocks":
             with self._cond:
                 self._blocks_reply = j.get("data", "")
@@ -611,6 +618,15 @@ class SimSession:
                 pc, n, r = item.split(",")
                 out.append((int(pc, 16), int(n), int(r)))
         return out
+
+    def dbg_wait(self, kind: str, timeout: float | None = 10.0):
+        """The next dbg_stop / dbg_regs / dbg_mem message from the engine (None after the timeout)."""
+        import queue
+        q = self._dbg.setdefault(kind, queue.Queue())
+        try:
+            return q.get(timeout=timeout)
+        except queue.Empty:
+            return None
 
     def air_input(self, frame: bytes) -> None:
         """A frame another simulated board sent (ESP-NOW), heard by this one's radio next."""

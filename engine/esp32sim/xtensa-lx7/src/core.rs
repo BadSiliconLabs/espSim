@@ -50,6 +50,17 @@ impl emu_core::Core for Cpu {
         for (i, n) in AR.iter().enumerate() { out.push((n, self.get_ar(i as u8))); }
         out.push(("ps", self.ps)); out.push(("wb", self.windowbase));
     }
+    fn debug_regs(&self, out: &mut Vec<(&'static str, u32)>) {
+        const PHYS: [&str; 64] = ["ar0", "ar1", "ar2", "ar3", "ar4", "ar5", "ar6", "ar7", "ar8", "ar9", "ar10", "ar11", "ar12", "ar13", "ar14", "ar15", "ar16", "ar17", "ar18", "ar19", "ar20", "ar21", "ar22", "ar23", "ar24", "ar25", "ar26", "ar27", "ar28", "ar29", "ar30", "ar31", "ar32", "ar33", "ar34", "ar35", "ar36", "ar37", "ar38", "ar39", "ar40", "ar41", "ar42", "ar43", "ar44", "ar45", "ar46", "ar47", "ar48", "ar49", "ar50", "ar51", "ar52", "ar53", "ar54", "ar55", "ar56", "ar57", "ar58", "ar59", "ar60", "ar61", "ar62", "ar63"];
+        out.push(("pc", self.pc));
+        for (i, n) in PHYS.iter().enumerate() { out.push((n, self.ar[i])); }
+        for (n, v) in [("lbeg", self.lbeg), ("lend", self.lend), ("lcount", self.lcount), ("sar", self.sar),
+                       ("windowbase", self.windowbase), ("windowstart", self.windowstart), ("ps", self.ps),
+                       ("threadptr", self.threadptr), ("scompare1", self.scompare1), ("exccause", self.exccause),
+                       ("excvaddr", self.excvaddr)] { out.push((n, v as u32)); }
+        const EPC: [&str; 7] = ["epc1", "epc2", "epc3", "epc4", "epc5", "epc6", "epc7"];
+        for (i, n) in EPC.iter().enumerate() { out.push((n, self.epc[i + 1])); }
+    }
     /// At a function's entry the window is still the caller's. A windowed function — it begins
     /// with `entry` — was reached by a `callN` that left the return address in a(4N) and the
     /// arguments from a(4N+2), N in PS.CALLINC. A call0-ABI function (ROM assembly, code built

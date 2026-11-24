@@ -42,6 +42,12 @@ impl emu_core::Core for Cpu {
         (budget, None)
     }
     fn regs(&self, out: &mut Vec<(&'static str, u32)>) { for (&name, &value) in X[1..].iter().zip(&self.x[1..]) { out.push((name, value)); } out.push(("mstatus", self.mstatus)); }
+    fn debug_regs(&self, out: &mut Vec<(&'static str, u32)>) {
+        for (&name, &value) in X.iter().zip(&self.x) { out.push((name, value)); }
+        out.push(("fp", self.x[8]));                       // GDB's other name for s0
+        out.push(("pc", self.pc));
+        out.push(("mstatus", self.mstatus));
+    }
     fn arg<B: emu_core::Bus>(&self, _bus: &mut B, n: usize) -> u32 { self.x[10 + n] }
     fn return_from_stub<B: emu_core::Bus>(&mut self, _bus: &mut B, v: u32) { self.x[10] = v; self.pc = self.x[1]; self.insn_count += 1; self.retired_count += 1; self.cycle_count += 1; }
     fn disasm(&self, pc: u32, bytes: [u8; 4]) -> String { crate::disasm::format_for(self.misa, &crate::decode::decode_for(self.isa(), pc, bytes)).replace('\t', " ") }

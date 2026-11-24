@@ -135,7 +135,7 @@ pub struct Opts {
     pub mic_wav: Vec<String>,
     pub wav: Option<String>, pub tft_png: Option<String>, pub gram_png: Option<String>, pub dump: bool,
     pub trace: bool, pub trace_from: u64, pub breaks: Vec<u32>, pub watch: Option<u32>, pub peeks: Vec<(u32, usize)>, pub pwm_pins: Vec<u8>, pub adc_pins: Vec<u8>, pub adc_raw: Vec<(u8, u16)>, pub disasms: Vec<(u32, usize)>,
-    pub profile: bool, pub profile_blocks: bool, pub coverage: Option<Option<String>>, pub irq_latency: bool, pub vcd: Option<String>,
+    pub profile: bool, pub profile_blocks: bool, pub gdb: bool, pub coverage: Option<Option<String>>, pub irq_latency: bool, pub vcd: Option<String>,
     pub regstat: Option<String>, pub regtrace: Option<String>, pub regtrace_max: u64, pub regtrace_from_pc: Option<u32>,
     pub stubs: Vec<String>, pub trace_fns: Vec<String>, pub stop_exc: u64, pub log_periph: bool, pub no_jit: bool, pub debug: Vec<String>,
     /// `--cooja`: run as a Cooja-NG external mote over NDJSON on stdin/stdout (ESP32-C6 only)
@@ -233,6 +233,7 @@ pub fn parse(args: &[String], default_chip: &str) -> Opts {
             "--disasm" => o.disasms.push(pair(&next(), 16)),
             "--profile" => o.profile = true,
             "--profile-blocks" => o.profile_blocks = true,
+            "--gdb" => o.gdb = true,
             "--coverage" => o.coverage = Some(None),
             "--coverage-file" => o.coverage = Some(Some(next())),
             "--irq-latency" => o.irq_latency = true,
@@ -871,6 +872,10 @@ fn run_with_reboots<S: Soc>(m: &mut Machine<S>, mut remaining: u64, reboot: bool
         let before = m.run_steps();
         let stop = m.run(remaining);
         remaining = remaining.saturating_sub(m.run_steps().saturating_sub(before));
+        if let (Stop::Breakpoint(_), true) = (&stop, m.gdb.is_some() && m.web.is_some()) {
+            m.gdb_stopped();                               // paused; the debugger continues or steps
+            continue;
+        }
         if let Stop::SwReset = stop {
             let cause = m.bus.reset_cause();
             eprintln!("[emu] chip reset at t={:.3}s: cause {:#x} ({})", m.seconds(), cause, esp_periph::reset_cause_name(cause));
@@ -1005,6 +1010,11 @@ fn prepare<S: Soc>(m: &mut Machine<S>, o: &Opts) -> String {
     if o.profile { m.add_observer(Box::new(PcHist::new(12))); }
     if let Some(wa) = o.watch { let v = m.bus.read32_unpriced(wa).unwrap_or(0); m.add_observer(Box::new(Watch { addr: wa, value: v })); }
     if o.profile_blocks { m.add_observer(Box::new(BlockProfile::new(if o.web_port.is_some() { 80 } else { 20 }))); }
+    if o.gdb {                                             // espSim's GDB server: stops pause the run
+        let ctl = std::sync::Arc::new(std::sync::Mutex::new(esp_soc::observers::GdbCtl::default()));
+        m.gdb = Some(ctl.clone());
+        m.add_observer(Box::new(esp_soc::observers::GdbStops { ctl }));
+    }
     if let Some(path) = &o.coverage { m.add_observer(Box::new(Coverage::new(path.clone()))); }
     if o.irq_latency { m.add_observer(Box::new(IrqLatency::new(S::CORES))); }
     if let Some(p) = &o.vcd { m.add_observer(Box::new(Vcd::new(p, S::CPU_HZ))); }

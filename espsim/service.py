@@ -373,13 +373,13 @@ class Workspace:
     def set_sim_config(self, wifi: list | None = None, hostfwd: list | None = None, console: str | None = None,
                        flash_mb: int | None = None, psram_mb: int | None = None, extra_args: list | None = None,
                        ble: bool | None = None, ble_nearby: list | None = None, wifi_nearby: list | None = None,
-                       profile: bool | None = None, origin: str = "user") -> dict:
+                       profile: bool | None = None, gdb: bool | None = None, origin: str = "user") -> dict:
         with self.lock:
             p = self._need_project()
             s = p.data["sim"]
             for k, v in (("wifi", wifi), ("hostfwd", hostfwd), ("console", console), ("flash_mb", flash_mb),
                          ("psram_mb", psram_mb), ("extra_args", extra_args), ("ble", ble), ("ble_nearby", ble_nearby),
-                         ("wifi_nearby", wifi_nearby), ("profile", profile)):
+                         ("wifi_nearby", wifi_nearby), ("profile", profile), ("gdb", gdb)):
                 if v is not None:
                     s[k] = v
             self.save_project(origin, "circuit")
@@ -591,6 +591,7 @@ class Workspace:
                          console=self._console(p, s.get("console", "auto")), wifi=s.get("wifi", []), hostfwd=hostfwd,
                          extra_args=list(s.get("extra_args", [])) + list(getattr(self, "sim_extra_args", [])),
                          profile=bool(s.get("profile")),
+                         gdb=bool(s.get("gdb")),
                          ble=bool(s.get("ble")), ble_nearby=s.get("ble_nearby", []), wifi_nearby=s.get("wifi_nearby", []))
         names = {g: ", ".join(v) for g, v in p.pin_map().items()}
         sess = SimSession(fw, circuit, opt, names)
@@ -1215,6 +1216,55 @@ class Workspace:
         elf = Path(s.fw.elf)
         sketch = elf.parent.parent / elf.name.split(".")[0]
         return coverage.line_coverage(elf, elf.with_name(elf.name[:-4] + ".map"), s.opt.chip, s.blocks(), sketch)
+
+    @staticmethod
+    def _sketch_dir_in_elf(elf: Path, chip: str) -> str | None:
+        """The sketch folder the debug info names: where setup() was compiled from."""
+        import subprocess
+        from .crash import addr2line_for
+        tool = addr2line_for(chip)
+        nm = tool.with_name(tool.name.replace("addr2line", "nm")) if tool else None
+        if not nm or not nm.exists():
+            return None
+        try:
+            out = subprocess.run([str(nm), "--defined-only", str(elf)], capture_output=True, text=True, timeout=60,
+                                 stdin=subprocess.DEVNULL).stdout
+            addr = next((l.split()[0] for l in out.splitlines() if l.endswith((" setup", " _Z5setupv"))), None)
+            if not addr:
+                return None
+            loc = subprocess.run([str(tool), "-e", str(elf), "0x" + addr], capture_output=True, text=True, timeout=60,
+                                 stdin=subprocess.DEVNULL).stdout.strip()
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        f = loc.rsplit(":", 1)[0]
+        return str(Path(f).parent) if f.startswith("/") else None
+
+    def start_gdb(self, port: int = 3333, origin: str = "user") -> dict:
+        """A GDB server for the running simulation (needs the debug mode: set_sim_config(gdb=True), then a restart).
+        Connect with the toolchain's GDB: target remote :PORT, with the build's ELF file."""
+        s = self._sess()
+        if not s.opt.gdb:
+            raise WorkspaceError("the simulation is not in debug mode: set_sim_config(gdb=True) (Simulation > Debug "
+                                 "with GDB) and restart it")
+        from .gdbserver import GdbServer, gdb_for
+        if getattr(self, "gdb_server", None):
+            self.gdb_server.close()
+        self.gdb_server = GdbServer(s, s.opt.chip, port)
+        gdb = gdb_for(s.opt.chip)
+        self.log(origin, "gdb", f"GDB server on port {self.gdb_server.port}")
+        p = self._need_project()
+        # a firmware from the build cache was compiled in another copy: its debug info names that copy's sources
+        moved = None
+        try:
+            moved = (p.root / ".espsim" / "build-origin").read_text().strip() or None
+        except OSError:
+            moved = self._sketch_dir_in_elf(Path(s.fw.elf), s.opt.chip) if s.fw.elf else None
+        if moved and Path(moved).resolve() == p.sketch_dir.resolve():
+            moved = None
+        subst = f" -ex 'set substitute-path {moved} {p.sketch_dir.resolve()}'" if moved else ""
+        return {"port": self.gdb_server.port, "elf": str(s.fw.elf), "gdb": str(gdb) if gdb else None,
+                "source_map": {moved: str(p.sketch_dir.resolve())} if moved else {},
+                "command": f"{gdb or 'gdb'} {s.fw.elf}{subst} -ex 'target remote :{self.gdb_server.port}'"}
 
     def brownout(self, origin: str = "user") -> dict:
         """The supply sags below the brown-out level: the detector's message, then a reset with the brown-out cause

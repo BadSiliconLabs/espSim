@@ -24,7 +24,7 @@ Roughly in order of priority. espOS has its own list in `examples/espos/TODO.md`
 - [x] Stretch: two boards in one project, wired by UART; ESP-NOW between them (system.json, headless).
 - [x] Systems in the app: File > Open system, a window per board side by side, Run all boards.
 - [x] A CPU profiler (Profile tab, `profile` tool).
-- [ ] A GDB server (breakpoints in VS Code): the engine has breakpoints (`--break`), but they end the run.
+- [x] A GDB server (2026-11-24): Simulation > Debug with GDB, port 3333, VS Code launch.json; S3, ESP32, C3, C6.
 
 ## Before going public
 
@@ -166,7 +166,7 @@ Done so far from this list: `cardkb` (M5Stack CardKB keyboard), `max30102` (puls
 - [x] More faults: brown-out, a weak Wi-Fi signal or dropped packets (2026-11-24).
 - [x] **Power estimate:** typical current per part from its live state and per chip state, with battery life
       (Simulation > Power estimate, `power_estimate` over MCP).
-- [ ] **Debugging:** a GDB server for the simulated chip (breakpoints in VS Code), and crash backtraces decoded with
+- [x] **Debugging:** a GDB server for the simulated chip (breakpoints in VS Code), and crash backtraces decoded with
       source lines.
 - [x] **Profiling and coverage** (2026-11-24): the Profile tab by function; line coverage in the editor's gutter.
 - [x] **Recorded tests:** Simulation > Record a test (`record_test`, `save_recorded_test`): the inputs with their

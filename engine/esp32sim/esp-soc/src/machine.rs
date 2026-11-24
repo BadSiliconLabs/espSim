@@ -87,6 +87,8 @@ pub struct Machine<S: Soc> {
     pub dbg: Debug,
     /// analyses watching the run (`add_observer`); `probes` is the union of what they want
     pub observers: Vec<Box<dyn Observer<S>>>,
+    /// espSim's GDB server (`--gdb`): breakpoints, steps and where the last stop happened
+    pub gdb: Option<std::sync::Arc<std::sync::Mutex<crate::observers::GdbCtl>>>,
     probes: Wants,
     prev_irq: Vec<u32>,
     pub exceptions: u64,
@@ -160,7 +162,7 @@ impl<S: Soc> Machine<S> {
             bb_max: std::env::var("ESP32SIM_BB").ok().and_then(|v| v.parse().ok()).unwrap_or(BB_DEFAULT).min(4096), bb_stats: [0; 8],
             bus, symbols: BTreeMap::new(),
             dbg: Debug { stop_on_unimplemented: true, stop_after_exceptions: u64::MAX },
-            observers: Vec::new(), probes: Wants::NONE, prev_irq: vec![0; S::CORES],
+            observers: Vec::new(), gdb: None, probes: Wants::NONE, prev_irq: vec![0; S::CORES],
             exceptions: 0, interrupts: 0, irq_hist: vec![[0; 32]; S::CORES],
             script: Script { events: Vec::new(), pos: 0, log: true, knob_next: 0, uart0_seen: Vec::new(), wait_mark: None }, max_cycles: u64::MAX,
             console: Console { all: Vec::new(), usb: Vec::new(), uart0: Vec::new(), mask: 3, prefix: false, capture: false },
@@ -1269,6 +1271,14 @@ impl<S: Soc> Machine<S> {
             pc += len;
         }
         s
+    }
+
+    /// A `--gdb` breakpoint or step stopped the run: pause (the web loop keeps serving) and tell espSim.
+    pub fn gdb_stopped(&mut self) {
+        let Some(ctl) = &self.gdb else { return };
+        let (core, pc) = ctl.lock().unwrap().stopped.unwrap_or((0, 0));
+        self.ws.paused = true;
+        if let Some(w) = &self.web { w.send_text(&format!("{{\"t\":\"dbg_stop\",\"core\":{},\"pc\":{}}}", core, pc)); }
     }
 
     pub fn peek(&mut self, addr: u32, words: usize) -> String {

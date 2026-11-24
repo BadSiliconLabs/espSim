@@ -330,6 +330,12 @@ class ArduinoBuilder:
             hit = bc.get(key, out, sketch.name) if key else None
             if hit is not None:
                 fw = self.firmware_in(out, sketch.name)
+                origin = project.root / ".espsim" / "build-origin"      # where the debug info says the sources are
+                if hit.get("sketch_dir") and hit["sketch_dir"] != str(sketch.resolve()):
+                    origin.parent.mkdir(parents=True, exist_ok=True)
+                    origin.write_text(hit["sketch_dir"])
+                else:
+                    origin.unlink(missing_ok=True)
                 if fw.exists():
                     note = f"identical sources were built before: the firmware comes from the build cache ({bc.root / key})"
                     if on_line:
@@ -376,7 +382,9 @@ class ArduinoBuilder:
         fw = self.firmware_in(out, sketch.name)
         ok = rc == 0 and fw.exists()
         if ok and key:
-            bc.put(key, out, sketch.name, {"size": size, "log": log[-4000:], "diagnostics": [_diag_to_cache(d, sketch) for d in diags]})
+            bc.put(key, out, sketch.name, {"size": size, "log": log[-4000:], "diagnostics": [_diag_to_cache(d, sketch) for d in diags],
+                                           "sketch_dir": str(sketch.resolve())})
+            (project.root / ".espsim" / "build-origin").unlink(missing_ok=True)
         return BuildResult(ok, time.time() - t0, fw if ok else None, diags, log, size)
 
     def cancel(self) -> None:

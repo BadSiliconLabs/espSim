@@ -149,6 +149,8 @@ pub trait Core {
     fn code_cache_stats(&self) -> Option<(u64, u64, u64, usize)> { None }
     /// Registers worth printing in a trace line, in the core's conventional order.
     fn regs(&self, out: &mut Vec<(&'static str, u32)>);
+    /// Every register a debugger shows, by GDB's names (espSim's GDB server); the usual set by default.
+    fn debug_regs(&self, out: &mut Vec<(&'static str, u32)>) { self.regs(out) }
     /// Argument `n` of the function about to be entered, per the core's calling convention
     /// (RISC-V: a0 + n; Xtensa: the frame the call set up, which the instruction at pc decides —
     /// hence the bus). For function probes and stubs.

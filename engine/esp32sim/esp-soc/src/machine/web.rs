@@ -225,6 +225,44 @@ impl<S: Soc> Machine<S> {
                     }
                     w.send_text(&format!("{{\"t\":\"blocks\",\"data\":\"{}\"}}", out));
                 }
+                // espSim's GDB server (--gdb): {"t":"dbg_break","pc":N,"on":true}, dbg_cont, dbg_step,
+                // dbg_regs {"core":N}, dbg_mem {"addr":N,"len":N}
+                "dbg_break" | "dbg_cont" | "dbg_step" | "dbg_regs" | "dbg_mem" if self.gdb.is_some() => {
+                    let num = |k: &'static str| field(k).and_then(|x| x.parse::<u64>().ok());
+                    let ctl = self.gdb.clone().unwrap();
+                    match t.as_str() {
+                        "dbg_break" => {
+                            let pc = num("pc").unwrap_or(0) as u32;
+                            let mut c = ctl.lock().unwrap();
+                            if matches!(field("on").as_deref(), Some("true" | "1")) { c.breaks.insert(pc); } else { c.breaks.remove(&pc); }
+                        }
+                        "dbg_cont" | "dbg_step" => {
+                            {
+                                let mut c = ctl.lock().unwrap();
+                                c.skip = c.stopped.take();
+                                c.step = if t == "dbg_step" { c.skip.map(|(core, _)| core).or(Some(num("core").unwrap_or(0) as usize)) } else { None };
+                            }
+                            if self.ws.paused { self.ws.paused = false; self.rt_resync(); }
+                        }
+                        "dbg_regs" => {
+                            let core = (num("core").unwrap_or(0) as usize).min(self.cores.len() - 1);
+                            let mut regs = Vec::new();
+                            self.cores[core].debug_regs(&mut regs);
+                            let body: Vec<String> = regs.iter().map(|(n, v)| format!("\"{}\":{}", n, v)).collect();
+                            w.send_text(&format!("{{\"t\":\"dbg_regs\",\"core\":{},\"regs\":{{{}}}}}", core, body.join(",")));
+                        }
+                        _ => {
+                            let addr = num("addr").unwrap_or(0) as u32;
+                            let len = num("len").unwrap_or(0).min(4096) as u32;
+                            let mut hex = String::new();
+                            let mut ok = true;
+                            for i in 0..len {
+                                match self.bus.read8_unpriced(addr.wrapping_add(i)) { Ok(b) => hex += &format!("{:02x}", b), Err(_) => { ok = false; break; } }
+                            }
+                            w.send_text(&format!("{{\"t\":\"dbg_mem\",\"addr\":{},\"ok\":{},\"hex\":\"{}\"}}", addr, ok, hex));
+                        }
+                    }
+                }
                 // {"t":"air","hex":...}: a frame another simulated board sent (ESP-NOW), heard next
                 "air" => {
                     if let Some(raw) = crate::web::hex_decode(&field("hex").unwrap_or_default()) {

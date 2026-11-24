@@ -239,6 +239,9 @@ class MainWindow(QMainWindow):
         self.a_profile = A("Profile", "cpu", None, None, "Count where the CPU's time goes, by function (restarts the "
                            "simulation; about 25 % slower). The Profile tab shows it.", checkable=True)
         self.a_profile.toggled.connect(self._set_profiling)
+        self.a_gdb = A("Debug with GDB", "bug", None, None, "Breakpoints, steps and variables with the toolchain's GDB "
+                       "or VS Code (restarts the simulation in debug mode, which runs much slower)", checkable=True)
+        self.a_gdb.toggled.connect(self._set_gdb)
         self.a_erase = A("Erase simulated flash", "eraser", None, self._erase_flash,
                          "Forget the board's flash (saved settings, LittleFS files); SD images are kept")
         self.a_shot = A("Screenshot", "camera", "F9", self.screenshot, "Save a picture of the board")
@@ -292,7 +295,7 @@ class MainWindow(QMainWindow):
         b.addAction(self.a_menuconfig)
         s = m.addMenu("&Simulation")
         for a in (self.a_run, self.a_run_all, self.a_pause, self.a_restart, self.a_stop, self.a_reset, self.a_runfor, self.a_erase,
-                  self.a_profile):
+                  self.a_profile, self.a_gdb):
             s.addAction(a)
         nz = s.addMenu("ADC noise")
         for mv in (0, 5, 20, 100):
@@ -377,6 +380,10 @@ class MainWindow(QMainWindow):
         idf = has and self.ws.project.framework == "esp-idf"
         self.a_libs.setEnabled(has and not idf)
         self.a_run_all.setEnabled(bool(self.system))
+        self.a_gdb.blockSignals(True)
+        self.a_gdb.setChecked(bool(has and self.ws.project.data["sim"].get("gdb")))
+        self.a_gdb.setEnabled(has)
+        self.a_gdb.blockSignals(False)
         self.a_profile.blockSignals(True)
         self.a_profile.setChecked(bool(has and self.ws.project.data["sim"].get("profile")))
         self.a_profile.setEnabled(has)
@@ -403,6 +410,45 @@ class MainWindow(QMainWindow):
         if on:
             self.d_bottom.show()
             self.bottom.setCurrentWidget(self.profile_view)
+
+    def _set_gdb(self, on: bool) -> None:
+        if not self.ws.project or bool(self.ws.project.data["sim"].get("gdb")) == on:
+            return
+        self._safe(lambda: self.ws.set_sim_config(gdb=on))
+        if on:
+            self._gdb_pending = True                       # the server starts when the debug-mode run is up
+            self.run(restart=bool(self.ws.session and self.ws.session.running))
+        elif getattr(self.ws, "gdb_server", None):
+            self.ws.gdb_server.close()
+            self.ws.gdb_server = None
+            if self.ws.session and self.ws.session.running:
+                self.run(restart=True)
+
+    def _gdb_ready(self) -> None:
+        """The debug-mode run is up: start the server and say how to connect."""
+        self._gdb_pending = False
+        import socket
+        port = 3333
+        for cand in range(3333, 3353):                     # the usual port, or the next free one
+            with socket.socket() as t:
+                try:
+                    t.bind(("127.0.0.1", cand))
+                    port = cand
+                    break
+                except OSError:
+                    continue
+        r = self._safe(lambda: self.ws.start_gdb(port))
+        if not r:
+            return
+        launch = ('{\n  "name": "espSim",\n  "type": "cppdbg",\n  "request": "launch",\n  "program": "%s",\n'
+                  '  "MIMode": "gdb",\n  "miDebuggerPath": "%s",\n  "miDebuggerServerAddress": "localhost:%d",\n'
+                  '  "cwd": "%s"%s\n}') % (r["elf"], r["gdb"], r["port"], self.ws.project.root,
+                                          "".join(f',\n  "sourceFileMap": {{"{a}": "{b}"}}' for a, b in r.get("source_map", {}).items()))
+        self.build_out.add(f"GDB server on port {r['port']}. In a terminal:\n  {r['command']}\n"
+                           f"VS Code (C/C++ extension), launch.json:\n{launch}")
+        self.d_bottom.show()
+        self.bottom.setCurrentWidget(self.build_out)
+        self.statusBar().showMessage(f"GDB server on localhost:{r['port']} (the Build tab says how to connect)", 15000)
 
     def _refresh_profile(self) -> None:
         import time as _time
@@ -493,6 +539,8 @@ class MainWindow(QMainWindow):
             self.a_pause.setChecked(False)
             if self.bottom.currentWidget() is not self.profile_view:     # someone watching the profile keeps it
                 self.bottom.setCurrentWidget(self.console)
+            if getattr(self, "_gdb_pending", False) or (s.opt.gdb and not getattr(self.ws, "gdb_server", None)):
+                self._gdb_ready()
             self.update_state()
         elif kind == "sim_stopped":
             self.audio.close()
