@@ -266,7 +266,8 @@ gets its own MAC address. `examples/espnow` is a remote whose button switches a 
 
 In the app, File > Open system... puts every board in a window of its own, side by side, wired to each other;
 Simulation > Run all boards (Shift+F5) starts them all, and each can be stopped, changed and restarted on its own (its
-links reconnect). Headless: the runner above, or `espsim.system.System` from Python.
+links reconnect). Headless: the runner above, or `espsim.system.System` from Python. Agents: `start_system`,
+`on_board` (any board method: wait_serial, press, set_voltage...) and `stop_system`.
 
 ## Headless runs (CI, scripts)
 

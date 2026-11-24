@@ -2061,3 +2061,24 @@ void loop() { busyWork(); delay(1); }
     assert p["total_instructions"] > 1_000_000
     ws.profile(reset=True)
     assert ws.profile()["total_instructions"] < p["total_instructions"]
+
+
+def test_system_tools_for_agents(tmp_path):
+    """MCP: start_system, on_board and stop_system drive a system of boards."""
+    import json, shutil
+    from espsim import mcp_server as M
+    root = tmp_path / "espnow"
+    shutil.copytree(paths.ROOT / "examples" / "espnow", root, ignore=shutil.ignore_patterns("build", ".espsim"))
+    try:
+        started = json.loads(M.start_system(str(root)))
+        assert set(started["boards"]) == {"remote", "lamp"} and started["espnow_groups"] == [["remote", "lamp"]]
+        for board, ready in (("remote", "remote ready"), ("lamp", "lamp ready")):
+            r = json.loads(M.on_board(board, "wait_serial", {"pattern": ready, "timeout": 30, "since": 0}))
+            assert r["result"]["found"], r
+        M.on_board("remote", "press", {"part": "btn", "ms": 120})
+        r = json.loads(M.on_board("lamp", "wait_serial", {"pattern": "lamp on", "timeout": 10, "since": 0}))
+        assert r["result"]["found"] and r["links"]["espnow_frames"] >= 1, r
+        with pytest.raises(Exception):
+            M.on_board("lamp", "open_project", {"path": "/"})
+    finally:
+        M.stop_system()

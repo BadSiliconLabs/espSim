@@ -36,6 +36,8 @@ Typical loop:
 8. flash_firmware writes the same build to a real board over USB.
 Editing espsim.json directly also works: the app reloads it and restarts a running simulation.
 Times are emulated seconds. The simulation runs in real time while started.
+Several boards wired together (UART, ESP-NOW): start_system(folder with system.json), then on_board(board, method,
+args) for each board, and stop_system.
 If the firmware crashes (Guru Meditation, abort, assert, watchdog), get_sim_state has "crash": the reason in words
 and the backtrace decoded to function, file and line, newest first.
 """
@@ -536,6 +538,69 @@ def wifi_conditions(signal_dbm: float | None = None, loss_pct: float = 0) -> str
     lost each way (0-100). The firmware sees the signal in scans and WiFi.RSSI(); lost packets mean TCP retries and
     UDP/DNS timeouts. Joining the network always works."""
     return _j(B.call("wifi_conditions", signal_dbm=signal_dbm, loss_pct=loss_pct))
+
+
+_system = {"sys": None}
+
+
+@mcp.tool()
+def start_system(path: str, build: bool = True) -> str:
+    """Several boards at once: `path` is a folder with system.json, naming the boards (each an espSim project) and
+    their links: {"uart": ["a:uart1", "b:uart1"]} wires TX to RX both ways, {"espnow": ["a", "b"]} puts boards on one
+    ESP-NOW radio (each board gets its own MAC). Builds and starts every board; then use on_board to watch and drive
+    each one, and stop_system at the end. Runs on its own, beside any project the other tools have open."""
+    from .system import System, SystemError_
+    if _system["sys"]:
+        _system["sys"].stop()
+        _system["sys"] = None
+    try:
+        s = System(path)
+        s.start(build=build)
+    except SystemError_ as e:
+        raise ToolError(str(e)) from None
+    _system["sys"] = s
+    return _j({"boards": {n: str(p) for n, p in s.boards.items()},
+               "uart_links": [f"{a}:{pa} <-> {b}:{pb}" for a, pa, b, pb in s.links], "espnow_groups": s.espnow})
+
+
+@mcp.tool()
+def on_board(board: str, method: str, args: dict | None = None) -> str:
+    """Call a workspace method on one board of the running system (start_system), for example
+    on_board("lamp", "wait_serial", {"pattern": "lamp on", "timeout": 10}). Methods (as the other tools use them):
+    serial_read {since}, wait_serial {pattern, timeout, since}, serial_send {text}, sim_state, press {part, ms},
+    release {part}, set_switch {part, on}, set_voltage {part_or_pin, volts}, set_sensor {part, values},
+    set_input {pin, level}, type_text {text}, run_for {seconds}, reset, screenshot {target}, profile,
+    wifi_conditions {signal_dbm, loss_pct}, brownout, adc_noise {mv}. Returns that method's result, plus the
+    UART bytes and ESP-NOW frames the links have carried so far."""
+    s = _system["sys"]
+    if s is None:
+        raise ToolError("no system is running: start_system first")
+    if board not in s.ws:
+        raise ToolError(f"no board '{board}' (boards: {', '.join(s.ws)})")
+    from .rpc import METHODS
+    if method not in METHODS or method in ("open_project", "new_project", "import_project", "flash"):
+        raise ToolError(f"'{method}' is not a method for a board here")
+    ws = s.ws[board]
+    try:
+        r = getattr(ws, method)(**(args or {}))
+    except TypeError as e:
+        raise ToolError(f"{method}: {e}") from None
+    except Exception as e:
+        raise ToolError(str(e) or type(e).__name__) from None
+    if method == "screenshot" and isinstance(r, dict):
+        r = {k: v for k, v in r.items() if k != "png_base64"}
+    return _j({"result": r, "links": {"uart_bytes": s.bytes_carried, "espnow_frames": s.frames_carried}})
+
+
+@mcp.tool()
+def stop_system() -> str:
+    """Stop every board of the running system."""
+    s = _system["sys"]
+    if s is None:
+        return _j({"stopped": False, "note": "no system was running"})
+    s.stop()
+    _system["sys"] = None
+    return _j({"stopped": True})
 
 
 @mcp.tool()
