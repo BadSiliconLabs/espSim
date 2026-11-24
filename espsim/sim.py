@@ -337,7 +337,7 @@ class SimSession:
             with self._cond:
                 self._profile_reply = j
                 self._cond.notify_all()
-        elif t in ("dbg_stop", "dbg_regs", "dbg_mem"):     # for the GDB server
+        elif t in ("dbg_stop", "dbg_regs", "dbg_mem", "dbg_setreg"):     # for the GDB server
             import queue
             self._dbg.setdefault(t, queue.Queue()).put(j)
         elif t == "blocks":

@@ -707,3 +707,77 @@ def test_selection_files_settings_rename_wiring(tmp_path, monkeypatch):
     finally:
         w.ws.watcher.stop()
         w.close()
+
+
+def test_gdb_mi_parser():
+    """The debugger reads GDB/MI: results, async stops with nested frames and lists, console text with escapes."""
+    from espsim.debugger import mi_quote, parse_line
+    k, tok, cls, res = parse_line('12^done,bkpt={number="1",type="breakpoint",file="sketch.ino",'
+                                  'fullname="/p/sketch/sketch.ino",line="11",thread-groups=["i1"]}\n')
+    assert (k, tok, cls) == ("result", 12, "done") and res["bkpt"]["line"] == "11" and res["bkpt"]["thread-groups"] == ["i1"]
+    k, tok, cls, res = parse_line('*stopped,reason="breakpoint-hit",bkptno="1",frame={addr="0x42001a17",func="bumpCounter",'
+                                  'args=[{name="by",value="3"}],file="sketch.ino",fullname="/p/s.ino",line="11"},thread-id="1"')
+    assert k == "exec" and cls == "stopped" and res["frame"]["func"] == "bumpCounter" and res["frame"]["args"][0]["value"] == "3"
+    k, _, _, res = parse_line('5^done,stack=[frame={level="0",func="a"},frame={level="1",func="b"}]')
+    assert [f["func"] for f in res["stack"]] == ["a", "b"]
+    k, _, _, text = parse_line('~"Hardware watchpoint 2: counter\\n"')
+    assert k == "console" and text == "Hardware watchpoint 2: counter\n"
+    _, _, _, res = parse_line('7^done,value="{raw = 1, s = \\"h\\\\303\\\\251\\"}"')
+    assert res["value"] == '{raw = 1, s = "h\\303\\251"}'
+    assert parse_line("(gdb)")[0] == "prompt"
+    assert parse_line('3^error,msg="No symbol \\"x\\" in current context."')[3]["msg"] == 'No symbol "x" in current context.'
+    assert mi_quote('a "b" \\c') == '"a \\"b\\" \\\\c"'
+
+
+def test_editor_breakpoints_and_stop_marker(tmp_path, monkeypatch):
+    """A click in the editor's margin sets a breakpoint (and clears it); the tabs keep them per file and say so; the
+    stop marker opens the file at the line; the Debug panel shows a stack, variables and watches."""
+    app = _gui_env(tmp_path, monkeypatch)
+    from PySide6.QtCore import QPointF, Qt
+    from PySide6.QtGui import QMouseEvent
+    from PySide6.QtCore import QEvent
+    from espsim.gui.debug_view import DebugView
+    from espsim.gui.editor import EditorTabs
+    f = tmp_path / "s.ino"
+    f.write_text("void setup() {\n  int a = 1;\n  a++;\n}\nvoid loop() {}\n")
+    tabs = EditorTabs()
+    tabs.resize(600, 400)
+    tabs.show()
+    got = []
+    tabs.breakpointToggled.connect(lambda p, l, on: got.append((p, l, on)))
+    ed = tabs.open(f)
+    app.processEvents()
+    top = ed.blockBoundingGeometry(ed.document().findBlockByNumber(1)).translated(ed.contentOffset()).top()
+    y = top + ed.blockBoundingRect(ed.document().findBlockByNumber(1)).height() / 2
+    ev = QMouseEvent(QEvent.MouseButtonPress, QPointF(8, y), QPointF(8, y), Qt.LeftButton, Qt.LeftButton, Qt.NoModifier)
+    ed.gutter.mousePressEvent(ev)                                    # a click in the margin, beside line 2
+    assert ed.breakpoints == {2} and got == [(str(f.resolve()), 2, True)]
+    assert tabs.breakpoints == {str(f.resolve()): {2}}
+    ed.toggle_breakpoint(2)
+    assert tabs.breakpoints == {} and got[-1][2] is False
+    tabs.set_all_breakpoints({str(f): {3}})
+    assert ed.breakpoints == {3}
+    tabs.set_exec(str(f), 3)
+    assert ed.exec_line == 3
+    tabs.set_exec(None, None)
+    assert ed.exec_line is None
+    dv = DebugView({})
+    dv.show_stack([{"func": "loop", "file": str(f), "line": 3, "addr": "0x1"}, {"func": "loopTask", "file": None, "line": None, "addr": "0x2"}])
+    dv.show_variables([{"name": "a", "type": "int", "value": "2", "arg": False}])
+    dv.watches = ["a * 2"]
+    dv.show_watches({"a * 2": "4"})
+    assert dv.stack.count() == 2 and dv.vars.item(0, 1).text() == "2" and dv.watch.item(0, 1).text() == "4"
+    edited = []
+    dv.variableEdited.connect(lambda n, v: edited.append((n, v)))
+    dv.vars.item(0, 1).setText("5")
+    assert edited == [("a", "5")]
+    tabs.close()
+
+
+def test_debug_builds_are_their_own():
+    """Debug mode builds Arduino sketches with -Og under their own cache key; ESP-IDF projects are left alone."""
+    from espsim.builder import debug_build
+    class P:
+        def __init__(self, gdb, fw):
+            self.data, self.framework = {"sim": {"gdb": gdb}}, fw
+    assert debug_build(P(True, "arduino")) and not debug_build(P(False, "arduino")) and not debug_build(P(True, "esp-idf"))

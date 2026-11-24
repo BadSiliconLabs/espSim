@@ -40,8 +40,10 @@ cursors, decode UART / I2C / SPI, export VCD.</li>
 firmware's page in the Browser tab.</li>
 <li><b>Crashes</b>: a firmware panic is decoded to function, file and line: in the console and in Problems
 (double-click opens the line).</li>
-<li><b>Debug</b>: Simulation &gt; Debug with GDB runs a GDB server (localhost:3333): breakpoints, steps, variables,
-watchpoints, from the toolchain's GDB or VS Code (File &gt; Set up VS Code writes launch.json and IntelliSense).</li>
+<li><b>Debug</b>: click in the editor's margin for a breakpoint, then Debug &gt; Start debugging (Ctrl+Shift+D): it
+stops there with an arrow on the line; the Debug tab shows the call stack, variables (double-click to change one)
+and watches. F8 continue, F10 step over, F11 step into, Shift+F11 step out, Shift+F8 stop. Debug &gt; GDB server
+serves the toolchain's GDB or VS Code instead (File &gt; Set up VS Code writes launch.json and IntelliSense).</li>
 <li><b>Profile</b>: Simulation &gt; Profile shows in the Profile tab which functions use the CPU; its checkbox marks
 the lines that ran (green) and never ran (red) in the editor.</li>
 <li><b>The board</b>: click it (or the empty canvas) for its properties: chip, clock, memory, GPIOs, ADC and
@@ -138,6 +140,7 @@ class MainWindow(QMainWindow):
         self.profile_view.resetRequested.connect(lambda: self.ws.session and self._safe(lambda: self.ws.profile(reset=True)))
         self.profile_view.enableRequested.connect(lambda: self.a_profile.setChecked(True))
         self.bottom.addTab(self.profile_view, icon("cpu"), "Profile")
+        self._make_debugger_ui()
         self.profile_view.lines.toggled.connect(lambda on: None if on else self.editors.set_coverage(None))
         self._profile_at = 0.0
 
@@ -235,6 +238,294 @@ class MainWindow(QMainWindow):
         a.setCheckable(checkable)
         return a
 
+    # ------------------------------------------------------------------ the debugger
+    def _make_debugger_ui(self) -> None:
+        """The Debug tab and its actions; breakpoints live in the editor's margin."""
+        from PySide6.QtCore import QObject, Signal as _Signal
+        from .debug_view import DebugView
+
+        class _Bridge(QObject):
+            event = _Signal(str, object)
+        self._dbg_bridge = _Bridge()
+        self._dbg_bridge.event.connect(self._dbg_event)
+        self.dbg = None
+        self._dbg_wanted = False
+        self._dbg_level = 0
+        A = self._act
+        self.a_dbg_start = A("Start debugging", "bug", "Ctrl+Shift+D", self.start_debugging,
+                             "Run the firmware under the debugger: it stops at the breakpoints set in the editor's margin")
+        self.a_dbg_cont = A("Continue", "player-play", "F8", lambda: self._dbg_do("cont"), "Run to the next breakpoint")
+        self.a_dbg_pause = A("Pause", "player-pause", None, lambda: self._dbg_do("interrupt"), "Stop where it is")
+        self.a_dbg_over = A("Step over", "debug-step-over", "F10", lambda: self._dbg_do("step_over"), "Run the line, calls included")
+        self.a_dbg_into = A("Step into", "debug-step-into", "F11", lambda: self._dbg_do("step_into"), "Into the function the line calls")
+        self.a_dbg_out = A("Step out", "debug-step-out", "Shift+F11", lambda: self._dbg_do("step_out"), "Run to the end of this function")
+        self.a_dbg_restart = A("Restart under the debugger", "refresh", None, self.debug_restart,
+                               "Reset the board: the firmware starts again from setup(), breakpoints kept")
+        self.a_dbg_stop = A("Stop debugging", "player-stop", "Shift+F8", self.stop_debugging)
+        self.debug_view = DebugView({"start": self.a_dbg_start, "continue": self.a_dbg_cont, "pause": self.a_dbg_pause,
+                                     "over": self.a_dbg_over, "into": self.a_dbg_into, "out": self.a_dbg_out,
+                                     "restart": self.a_dbg_restart, "stop": self.a_dbg_stop})
+        self.bottom.addTab(self.debug_view, icon("bug"), "Debug")
+        self.debug_view.frameSelected.connect(self._dbg_frame)
+        self.debug_view.variableEdited.connect(self._dbg_set_var)
+        self.debug_view.watchesChanged.connect(self._dbg_refresh_watches)
+        self.editors.breakpointToggled.connect(self._bp_toggled)
+        self._dbg_update_actions()
+
+    def _dbg_update_actions(self) -> None:
+        d = self.dbg
+        on = d is not None
+        stopped = on and d.state == "stopped"
+        self.a_dbg_start.setEnabled(not on and self.ws.project is not None and not self._dbg_wanted)
+        for a in (self.a_dbg_cont, self.a_dbg_over, self.a_dbg_into, self.a_dbg_out):
+            a.setEnabled(stopped)
+        self.a_dbg_pause.setEnabled(on and d.state == "running")
+        self.a_dbg_restart.setEnabled(on)
+        self.a_dbg_stop.setEnabled(on or self._dbg_wanted)
+
+    def _bp_file(self) -> Path | None:
+        return self.ws.project.root / ".espsim" / "breakpoints.json" if self.ws.project else None
+
+    def _load_breakpoints(self) -> None:
+        f = self._bp_file()
+        bps = {}
+        try:
+            raw = json.loads(f.read_text())
+            bps = {str(self.ws.project.root / rel): set(lines) for rel, lines in raw.items()}
+        except (OSError, ValueError, AttributeError):
+            pass
+        self.editors.set_all_breakpoints(bps)
+
+    def _save_breakpoints(self) -> None:
+        f = self._bp_file()
+        if f is None:
+            return
+        root = self.ws.project.root.resolve()
+        out = {}
+        for path, lines in self.editors.breakpoints.items():
+            try:
+                out[str(Path(path).relative_to(root))] = sorted(lines)
+            except ValueError:
+                out[path] = sorted(lines)
+        try:
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(json.dumps(out, indent=1))
+        except OSError:
+            pass
+
+    def _bp_toggled(self, path: str, line: int, on: bool) -> None:
+        self._save_breakpoints()
+        d = self.dbg
+        if d is None:
+            return
+        try:
+            resume = d.state == "running"
+            if resume:                                       # GDB changes breakpoints while the target is stopped
+                d.interrupt()
+                self._dbg_quiet_stop = True
+                import time as _t
+                end = _t.time() + 3
+                while d.state == "running" and _t.time() < end:
+                    _t.sleep(0.02)
+            if on:
+                r = d.set_breakpoint(path, line)
+                if r.get("line") and r["line"] != line:            # moved to the next line with code
+                    self.statusBar().showMessage(f"breakpoint at line {line} moved to {r['line']} (the next line with code)", 6000)
+            else:
+                d.clear_breakpoint(path, line)
+            if resume:
+                d.cont()
+        except Exception as e:
+            self.statusBar().showMessage(f"breakpoint: {e}", 8000)
+
+    def clear_breakpoints(self) -> None:
+        for path, lines in list(self.editors.breakpoints.items()):
+            for line in list(lines):
+                for ed in self.editors.editors():
+                    if str(ed.path) == path:
+                        ed.toggle_breakpoint(line)
+                        break
+                else:
+                    self.editors._bp_toggled(type("E", (), {"path": Path(path)})(), line, False)
+        self.editors.set_all_breakpoints({})
+        self._save_breakpoints()
+
+    def start_debugging(self) -> None:
+        """Debug mode, a GDB server, the toolchain's GDB behind the Debug tab; the breakpoints set, then the board
+        reset so the firmware starts from setup() and stops at the first one it reaches."""
+        if not self.ws.project or self.dbg is not None:
+            return
+        from ..gdbserver import gdb_for
+        if gdb_for(self.ws.project.board.chip) is None:
+            QMessageBox.warning(self, "Start debugging", "The toolchain's GDB for this chip is not installed "
+                                "(./start.sh --setup installs the ESP32 core with it).")
+            return
+        self.save_all()
+        self._dbg_wanted = True
+        self.debug_view.show_status("Starting: building if needed, then the simulation in debug mode (slower)...")
+        self.d_bottom.show()
+        self.bottom.setCurrentWidget(self.debug_view)
+        if not self.ws.project.data["sim"].get("gdb"):
+            self._safe(lambda: self.ws.set_sim_config(gdb=True))
+        if getattr(self.ws, "gdb_server", None):
+            self.ws.gdb_server.close()
+            self.ws.gdb_server = None
+        self.run(restart=bool(self.ws.session and self.ws.session.running))
+        self._dbg_update_actions()
+
+    def _attach_debugger(self, r: dict) -> None:
+        from ..debugger import Debugger
+        self.debug_view.show_status(f"Connecting the debugger (GDB server on port {r['port']})...")
+        d = Debugger(r["gdb"], r["elf"], r["port"], on_event=lambda k, v: self._dbg_bridge.event.emit(k, v),
+                     source_map=r.get("source_map"))
+        self._dbg_attaching = True
+
+        def started(_):
+            self.dbg = d
+            self._dbg_attaching = False
+            for path, lines in self.editors.breakpoints.items():
+                for line in sorted(lines):
+                    try:
+                        d.set_breakpoint(path, line)
+                    except Exception as e:
+                        self.debug_view.show_status(f"breakpoint {Path(path).name}:{line}: {e}")
+            try:
+                d.cont()
+                self.ws.reset()                               # from the start: breakpoints in setup() are reached
+            except Exception as e:
+                self.debug_view.show_status(f"could not run: {e}")
+            n = sum(len(v) for v in self.editors.breakpoints.values())
+            self.debug_view.show_status(f"Running under the debugger ({n} breakpoint(s)). Pause stops it where it is.")
+            self._dbg_update_actions()
+
+        def failed(e):
+            self._dbg_attaching = False
+            d.close()
+            self.debug_view.show_status(f"The debugger could not connect: {e}")
+            self._dbg_update_actions()
+        run_async(lambda: d.start(), started, failed)
+
+    def _dbg_event(self, kind: str, data) -> None:
+        d = self.dbg
+        if kind == "output":
+            return
+        if kind == "stopped":
+            if data.get("reason") == "attached" or getattr(self, "_dbg_attaching", False):
+                return                                        # the connect's own stop: it runs on at once
+            if getattr(self, "_dbg_quiet_stop", False):       # a pause to change a breakpoint
+                self._dbg_quiet_stop = False
+                return
+            self._dbg_level = 0
+            file, line = data.get("file"), data.get("line")
+            self.editors.set_exec(file, line)
+            if file and line and Path(file).exists():
+                self.tabs.setCurrentWidget(self.editors)
+            self.d_bottom.show()
+            self.bottom.setCurrentWidget(self.debug_view)
+            why = {"breakpoint-hit": "breakpoint", "end-stepping-range": "step", "function-finished": "step out",
+                   "watchpoint-trigger": "watchpoint", "signal-received": "paused"}.get(data.get("reason"), data.get("reason"))
+            where = f"{Path(file).name}:{line}" if file and line else data.get("addr", "")
+            self.debug_view.show_status(f"Stopped ({why}) in {data.get('func') or '??'}  {where}")
+            self._dbg_refresh()
+        elif kind == "running":
+            self.editors.set_exec(None, None)
+            self.debug_view.show_status("Running under the debugger. Pause stops it where it is.")
+        elif kind == "exited":
+            if d is not None:
+                self._dbg_cleanup("The debugger disconnected (the simulation stopped).")
+        self._dbg_update_actions()
+        self.a_pause.setEnabled(self.dbg is None and bool(self.ws.session and self.ws.session.running))
+
+    def _dbg_refresh(self) -> None:
+        d = self.dbg
+        if not d or d.state != "stopped":
+            return
+        try:
+            self.debug_view.show_stack(d.stack(), self._dbg_level)
+            self.debug_view.show_variables(d.variables(self._dbg_level))
+        except Exception as e:
+            self.debug_view.show_status(f"{self.debug_view.status.text()}  ({e})")
+        self._dbg_refresh_watches()
+
+    def _dbg_refresh_watches(self) -> None:
+        d = self.dbg
+        vals = {}
+        if d and d.state == "stopped":
+            vals = {e: d.evaluate(e, self._dbg_level) for e in self.debug_view.watches}
+        self.debug_view.show_watches(vals)
+
+    def _dbg_frame(self, level: int) -> None:
+        d = self.dbg
+        if not d or d.state != "stopped":
+            return
+        self._dbg_level = level
+        try:
+            f = d.stack()[level]
+            if f.get("file") and f.get("line") and Path(f["file"]).exists():
+                self.open_file(Path(f["file"]), f["line"])
+            self.debug_view.show_variables(d.variables(level))
+        except Exception as e:
+            self.statusBar().showMessage(f"frame {level}: {e}", 6000)
+        self._dbg_refresh_watches()
+
+    def _dbg_set_var(self, name: str, value: str) -> None:
+        d = self.dbg
+        if not d or d.state != "stopped":
+            return
+        try:
+            d.cmd(f"-stack-select-frame {self._dbg_level}")
+            d.set_variable(name, value)
+            self.statusBar().showMessage(f"{name} = {d.evaluate(name, self._dbg_level)}", 5000)
+        except Exception as e:
+            self.statusBar().showMessage(f"{name} = {value}: {e}", 8000)
+        self._dbg_refresh()
+
+    def _dbg_do(self, what: str) -> None:
+        d = self.dbg
+        if not d:
+            return
+        try:
+            getattr(d, what)()
+        except Exception as e:
+            self.statusBar().showMessage(f"debugger: {e}", 6000)
+        self._dbg_update_actions()
+
+    def debug_restart(self) -> None:
+        d = self.dbg
+        if not d:
+            return
+        try:
+            if d.state == "stopped":
+                d.cont()
+            self.ws.reset()
+        except Exception as e:
+            self.statusBar().showMessage(f"restart: {e}", 6000)
+
+    def _dbg_cleanup(self, message: str) -> None:
+        d, self.dbg = self.dbg, None
+        if d is not None:
+            try:
+                d.close()
+            except Exception:
+                pass
+        self.editors.set_exec(None, None)
+        self.debug_view.clear()
+        self.debug_view.show_status(message)
+        self._dbg_update_actions()
+
+    def stop_debugging(self) -> None:
+        """Detach, leave debug mode and stop the simulation (Run starts it again at full speed)."""
+        self._dbg_wanted = False
+        self._dbg_cleanup("Not debugging. Breakpoints stay in the editor's margin for the next time.")
+        if getattr(self.ws, "gdb_server", None):
+            self.ws.gdb_server.close()
+            self.ws.gdb_server = None
+        if self.ws.project and self.ws.project.data["sim"].get("gdb"):
+            self._safe(lambda: self.ws.set_sim_config(gdb=False))
+        if self.ws.session and self.ws.session.running:
+            self._safe(self.ws.stop_sim)
+        self.update_state()
+
     def _build_actions(self) -> None:
         A = self._act
         self.a_start = A("Start page", "home", None, self.show_start_page, "Recent projects, examples, a new project...")
@@ -277,13 +568,14 @@ class MainWindow(QMainWindow):
         self.a_profile = A("Profile", "cpu", None, None, "Count where the CPU's time goes, by function (restarts the "
                            "simulation; about 25 % slower). The Profile tab shows it.", checkable=True)
         self.a_profile.toggled.connect(self._set_profiling)
-        self.a_gdb = A("Debug with GDB", "bug", None, None, "Breakpoints, steps and variables with the toolchain's GDB "
-                       "or VS Code (restarts the simulation in debug mode, which runs much slower)", checkable=True)
+        self.a_gdb = A("GDB server (for a terminal or VS Code)", "terminal-2", None, None, "The toolchain's GDB or VS Code "
+                       "debugs through it (restarts the simulation in debug mode, which runs much slower). The Debug "
+                       "menu's own debugger needs nothing else", checkable=True)
         self.a_gdb.toggled.connect(self._set_gdb)
         self.a_erase = A("Erase simulated flash", "eraser", None, self._erase_flash,
                          "Forget the board's flash (saved settings, LittleFS files); SD images are kept")
         self.a_shot = A("Screenshot", "camera", "F9", self.screenshot, "Save a picture of the board")
-        self.a_rec = A("Record video", "player-record", "F10", self.toggle_record, "Record the board to MP4", checkable=True)
+        self.a_rec = A("Record video", "player-record", "Ctrl+F10", self.toggle_record, "Record the board to MP4", checkable=True)
         self.a_auto_restart = A("Restart on circuit change", None, None, lambda on: setattr(self.ws, "auto_restart", on), checkable=True)
         self.a_auto_rebuild = A("Rebuild on source change", None, None, lambda on: setattr(self.ws, "auto_rebuild", on), checkable=True)
         self.a_auto_restart.setChecked(True)
@@ -333,7 +625,7 @@ class MainWindow(QMainWindow):
         b.addAction(self.a_menuconfig)
         s = m.addMenu("&Simulation")
         for a in (self.a_run, self.a_run_all, self.a_stop_all, self.a_pause, self.a_restart, self.a_stop, self.a_reset, self.a_runfor, self.a_erase,
-                  self.a_profile, self.a_gdb, self.a_sim_settings):
+                  self.a_profile, self.a_sim_settings):
             s.addAction(a)
         nz = s.addMenu("ADC noise")
         for mv in (0, 5, 20, 100):
@@ -357,6 +649,13 @@ class MainWindow(QMainWindow):
         lu = s.addMenu("Live update")
         lu.addAction(self.a_auto_restart)
         lu.addAction(self.a_auto_rebuild)
+        dm = m.addMenu("&Debug")
+        for a in (self.a_dbg_start, self.a_dbg_cont, self.a_dbg_pause, self.a_dbg_over, self.a_dbg_into, self.a_dbg_out,
+                  self.a_dbg_restart, self.a_dbg_stop):
+            dm.addAction(a)
+        dm.addSeparator()
+        dm.addAction(A("Clear all breakpoints", "trash", None, self.clear_breakpoints))
+        dm.addAction(self.a_gdb)
         h = m.addMenu("&Hardware")
         h.addAction(self.a_flash)
         v = m.addMenu("&View")
@@ -426,6 +725,10 @@ class MainWindow(QMainWindow):
         self.a_gdb.setChecked(bool(has and self.ws.project.data["sim"].get("gdb")))
         self.a_gdb.setEnabled(has)
         self.a_gdb.blockSignals(False)
+        if hasattr(self, "debug_view"):
+            self._dbg_update_actions()
+            if self.dbg is not None:                  # the debugger holds the chip: its own Pause/Continue only
+                self.a_pause.setEnabled(False)
         self.a_profile.blockSignals(True)
         self.a_profile.setChecked(bool(has and self.ws.project.data["sim"].get("profile")))
         self.a_profile.setEnabled(has)
@@ -481,6 +784,11 @@ class MainWindow(QMainWindow):
                     continue
         r = self._safe(lambda: self.ws.start_gdb(port))
         if not r:
+            self._dbg_wanted = False
+            return
+        if getattr(self, "_dbg_wanted", False):          # Start debugging: the in-app debugger connects to it
+            self._dbg_wanted = False
+            self._attach_debugger(r)
             return
         launch = ('{\n  "name": "espSim",\n  "type": "cppdbg",\n  "request": "launch",\n  "program": "%s",\n'
                   '  "MIMode": "gdb",\n  "miDebuggerPath": "%s",\n  "miDebuggerServerAddress": "localhost:%d",\n'
@@ -774,6 +1082,7 @@ class MainWindow(QMainWindow):
             self.ws.open_project(path)
             if self.rpc is not None:                    # the main window only (a system's other boards: not)
                 self.settings.setValue("last_project", path)
+            self._load_breakpoints()
             self.open_file(self.ws.project.sketch_main()) if self.ws.project.sketch_main().exists() else None
             self.tabs.setCurrentIndex(0)
             self.circuit.fit() if self.ws.project.parts else None
@@ -1527,6 +1836,8 @@ class MainWindow(QMainWindow):
         if not self._confirm_unsaved():
             e.ignore()
             return
+        if getattr(self, "dbg", None) is not None:
+            self._dbg_cleanup("")
         self.settings.setValue("geometry", self.saveGeometry())
         self.settings.setValue("state", self.saveState())
         self.close_monitor()

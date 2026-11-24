@@ -197,6 +197,20 @@ class GdbServer:
             addr, n = (int(x, 16) for x in p[3:].split(",")[:2])
             self.s.send({"t": "dbg_watch", "addr": addr, "len": min(max(n, 1), 8), "on": "true" if p[0] == "Z" else "false"})
             return "OK"
+        if p.startswith("P") and "=" in p:                    # register write: P<index>=<value, target order>
+            idx, _, val = p[1:].partition("=")
+            i = int(idx, 16)
+            if i >= len(self.layout):
+                return "E01"
+            name, size = self.layout[i]
+            try:
+                value = int.from_bytes(bytes.fromhex(val)[:4], "little")
+            except ValueError:
+                return "E01"
+            self.s.send({"t": "dbg_setreg", "core": self.core, "name": name, "value": value})
+            j = self.s.dbg_wait("dbg_setreg", 5)
+            self._regs_cache = None
+            return "OK" if j and j.get("ok") else "E01"
         if p.startswith("M"):                                 # memory write: addr,len:hex
             head, _, data = p[1:].partition(":")
             addr = int(head.split(",")[0], 16)

@@ -2072,6 +2072,141 @@ def test_system_wifi_link_is_checked(tmp_path):
             System(root)
 
 
+DEBUG_SKETCH = r'''struct Reading { int raw; float volts; };
+volatile int counter = 0;
+Reading last;
+
+int __attribute__((noinline)) scale(int v) {
+  int doubled = v * 2;
+  return doubled + 1;
+}
+
+void __attribute__((noinline)) bumpCounter(int by) {
+  int next = counter + by;
+  last.raw = next;
+  last.volts = next * 0.5f;
+  last.raw = scale(next);
+  counter = next;
+}
+
+void setup() { Serial.begin(115200); }
+void loop() { bumpCounter(3); delay(50); }
+'''
+
+
+def _wait_stop(q, t=30):
+    import queue, time
+    end = time.time() + t
+    while time.time() < end:
+        try:
+            k, v = q.get(timeout=max(0.05, end - time.time()))
+        except queue.Empty:
+            break
+        if k == "stopped":
+            return v
+    raise AssertionError("the debugger did not stop")
+
+
+def test_debugger_session(ws, tmp_path):
+    """The in-app debugger (GDB/MI on espSim's GDB server, an -Og debug build): a breakpoint by file and line, the
+    call stack, arguments and locals, step over / into / out, a struct expression, a watchpoint, pause while running,
+    and changing a variable held in a register."""
+    import queue, time
+    from espsim.debugger import Debugger
+    ws.new_project(str(tmp_path / "dbg"), template="blink")
+    ws.set_sim_config(hostfwd=[], gdb=True)
+    ws.write_file("sketch/sketch.ino", DEBUG_SKETCH)
+    assert ws.build()["ok"]
+    ws.start_sim()
+    time.sleep(1)
+    g = ws.start_gdb(0)
+    q = queue.Queue()
+    d = Debugger(g["gdb"], g["elf"], g["port"], on_event=lambda k, v: q.put((k, v)), source_map=g.get("source_map"))
+    try:
+        d.start()
+        assert _wait_stop(q)["reason"] == "attached"
+        sk = str((tmp_path / "dbg" / "sketch" / "sketch.ino").resolve())
+        assert d.set_breakpoint(sk, 11)["line"] == 11
+        d.cont()
+        st = _wait_stop(q)
+        assert (st["reason"], st["line"], st["func"]) == ("breakpoint-hit", 11, "bumpCounter"), st
+        assert [f["func"] for f in d.stack()][:2] == ["bumpCounter", "loop"]
+        assert {"name": "by", "type": "int", "value": "3", "arg": True} in d.variables()
+        d.step_over()
+        assert _wait_stop(q)["line"] == 12
+        d.step_over(); _wait_stop(q); d.step_over()
+        st = _wait_stop(q)
+        assert st["line"] == 14 and any(v["name"] == "next" and v["value"].lstrip("-").isdigit() for v in d.variables())
+        d.step_into()
+        assert _wait_stop(q)["func"] == "scale"
+        d.step_out()
+        st = _wait_stop(q)
+        assert (st["func"], st["reason"]) == ("bumpCounter", "function-finished")
+        assert d.evaluate("last").startswith("{raw = ")
+        d.clear_breakpoint(sk, 11)
+        d.watch("counter")
+        d.cont()
+        st = _wait_stop(q)
+        assert (st["reason"], st["line"]) == ("watchpoint-trigger", 16), st
+        d.cmd("-break-delete")
+        d.cont()
+        time.sleep(1)
+        assert d.state == "running"
+        d.interrupt()
+        _wait_stop(q)
+        d.set_breakpoint(sk, 11)
+        d.cont()
+        _wait_stop(q)
+        assert d.set_variable("by", "7") == "7"                     # an argument, in a register
+        assert d.set_variable("counter", "1000") == "1000"           # a global, in memory
+    finally:
+        d.close()
+
+
+def test_debugger_in_the_app(tmp_path, monkeypatch):
+    """Debug > Start debugging: the breakpoint set in the editor's margin stops the firmware (from setup on), the
+    editor marks the line, the Debug tab shows the stack and variables; F10 steps; Stop debugging leaves debug mode."""
+    import os, time
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
+    monkeypatch.setenv("ESPSIM_STATE_DIR", str(tmp_path / "state"))
+    from PySide6.QtWidgets import QApplication
+    app = QApplication.instance() or QApplication([])
+    from espsim.gui.mainwindow import MainWindow
+    from espsim.project import Project
+    p = Project.create(tmp_path / "dbgapp", template="blink")
+    (p.sketch_main()).write_text(DEBUG_SKETCH)
+    w = MainWindow(serve_agents=False)
+
+    def until(cond, sec):
+        end = time.time() + sec
+        while time.time() < end:
+            app.processEvents()
+            time.sleep(0.01)
+            if cond():
+                return True
+        return False
+    try:
+        w.open_project(str(p.root))
+        w.ws.set_sim_config(hostfwd=[])
+        ed = w.editors.open(p.sketch_main())
+        ed.toggle_breakpoint(11)
+        w.start_debugging()
+        assert until(lambda: w.dbg is not None and w.dbg.state == "stopped" and ed.exec_line == 11, 300), w.debug_view.status.text()
+        assert "bumpCounter" in w.debug_view.stack.item(0).text()
+        assert any(w.debug_view.vars.item(r, 0).text().startswith("by") for r in range(w.debug_view.vars.rowCount()))
+        assert not w.a_pause.isEnabled()                          # the debugger holds the chip
+        w.a_dbg_over.trigger()
+        assert until(lambda: w.dbg.state == "stopped" and ed.exec_line == 12, 30)
+        w.stop_debugging()
+        assert w.dbg is None and not w.ws.project.data["sim"].get("gdb")
+    finally:
+        if w.dbg is not None:
+            w.stop_debugging()
+        w.ws.watcher.stop()
+        w.close()
+
+
 def test_profiler_finds_the_busy_function(ws, tmp_path):
     """The profiler (set_sim_config(profile=True)): the function that burns the CPU comes out on top; reset starts
     counting again; without the profiler the request says how to turn it on."""

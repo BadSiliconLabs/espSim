@@ -3,6 +3,16 @@
 Each release is on the repository's Releases page as `espSim-VERSION.tar.xz` (with its SHA-256): unpack it and run
 `./start.sh`, which installs what is missing on the first run. `tools/release.sh VERSION` makes one.
 
+## Unreleased
+
+- A debugger in the app: breakpoints in the editor's margin (kept per project, set and cleared while running),
+  Debug > Start debugging (Ctrl+Shift+D) from reset, an arrow on the line where it stopped, the call stack, the
+  arguments and locals (values editable, in memory or in a register), watch expressions; continue F8, step over F10,
+  step into F11, step out Shift+F11, pause, restart under the debugger, stop (Shift+F8). The toolchain's GDB/MI
+  behind it; debug builds use -Og so variables are not optimized away.
+- The GDB server takes register writes (GDB's `set var` on a variable held in a register).
+- Record video moves to Ctrl+F10 (F10 is step over); the GDB server for your own tools is Debug > GDB server.
+
 ## 0.2.0
 
 Things you could not do before, from a review of the whole app.

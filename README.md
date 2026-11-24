@@ -50,7 +50,7 @@ back.
 | **Output** panel | Console (simulated UART0 + USB-Serial/JTAG, input line, line endings, timestamps), Device (real board), Build log, Problems (compiler + circuit), Activity (every action by you, the agent or a file change). |
 
 Keys: F5 run (saves, builds when needed), Shift+F5 stop, Ctrl+F5 restart, Ctrl+Shift+F5 run all boards of a system, F6 pause/resume, Ctrl+R reset (EN),
-Ctrl+B build, F9 screenshot, F10 record video (MP4), Ctrl+U hardware, Ctrl+wheel zoom, Del delete part, F1 guide.
+Ctrl+B build, F9 screenshot, Ctrl+F10 record video (MP4), Ctrl+Shift+D debug (F8 continue, F10 step over, F11 step into, Shift+F11 step out), Ctrl+U hardware, Ctrl+wheel zoom, Del delete part, F1 guide.
 
 **Live update** (Simulation menu): when `espsim.json` changes (from the UI, an agent, or any editor) the
 project reloads and a running simulation restarts with the new wiring; when a source file changes, the firmware
@@ -65,7 +65,19 @@ backtrace is turned into function, file and line with the toolchain's addr2line:
 entry (double-click a line to open it) and in `get_sim_state` for agents. Xtensa chips from the backtrace, RISC-V
 chips from MEPC and RA.
 
-**Debugging with GDB** (Simulation > Debug with GDB; `start_gdb` for agents): the simulation restarts in debug
+**The debugger** (the Debug menu and the Debug tab): click in the editor's margin to set a breakpoint (a red dot;
+click again to clear it; they are kept per project), then **Debug > Start debugging** (Ctrl+Shift+D). The sketch is
+built for debugging (`-Og`: variables are not optimized away and steps follow the lines), the simulation runs in
+debug mode (slower) and the board starts from reset, so a breakpoint in `setup()` is reached too. Where it stops,
+the editor shows an arrow on the line and the Debug tab shows the call stack (click a frame for its variables and
+line), the arguments and locals with their types (double-click a value to change it, in memory or in a register)
+and watch expressions (`counter`, `last.volts`, `buf[3]`, `x * 2`). **Continue** F8, **Step over** F10, **Step
+into** F11, **Step out** Shift+F11, **Pause** stops a running firmware where it is, **Restart under the debugger**
+resets the board with the breakpoints kept, **Stop debugging** (Shift+F8) leaves debug mode. Breakpoints can be set
+and cleared while it runs. It is the toolchain's own GDB behind the panel (GDB/MI), so it reads the firmware's
+debug information exactly as GDB does; the S3, the classic ESP32, the C3 and the C6.
+
+**A GDB server for your own tools** (Debug > GDB server; `start_gdb` for agents): the simulation restarts in debug
 mode (much slower) and a GDB server listens on localhost:3333. The Build tab shows the toolchain GDB's command line
 and a VS Code `launch.json` (C/C++ extension): breakpoints, steps, the backtrace, variables and memory, on the S3,
 the classic ESP32, the C3 and the C6, with watchpoints (`watch VAR`) and `set var`. With `-batch` and `-ex` commands GDB also works from scripts:
@@ -75,7 +87,7 @@ xtensa-esp32s3-elf-gdb build/sketch.ino.elf -batch -ex "target remote :3333" -ex
 ```
 
 **VS Code** (File > Set up VS Code; `setup_vscode` for agents): writes the project's `.vscode` files: a launch
-configuration that debugs through espSim's GDB server (start Simulation > Debug with GDB first, then Run > espSim
+configuration that debugs through espSim's GDB server (start Debug > GDB server first, then Run > espSim
 (GDB) in VS Code, with the C/C++ extension), IntelliSense from the build's own `compile_commands.json` (the same
 includes and defines as the real build), and a task for a headless run. Entries of your own stay.
 
@@ -378,7 +390,8 @@ pattern appears, the firmware crashes (the backtrace is printed decoded) or the 
 - Engine maturity: ESP32-S3 is mature; the classic ESP32, C3 and C6 pass the same parts and sensor tests (beta); the
   P4 is not offered (the engine runs ESP-IDF's hello_world on it, not an Arduino build).
 - Light sleep (S3) wakes on the timer, ext0/ext1, GPIO and UART; touch wake is not modelled.
-- The GDB debug mode checks every instruction and runs much slower; the profiler costs about 25 % at full speed.
+- The debug mode (the debugger, the GDB server) checks every instruction and runs much slower; the profiler costs
+  about 25 % at full speed.
 - MicroPython projects are not supported yet.
   Peripherals the engine lacks are listed by `--log-periph`; see `engine/esp32sim/docs/peripherals.md`.
 - Arduino-ESP32 core 3.3.8 is the validated version. Some libraries have their own bugs: ESP32Servo 3.2.1 hangs on

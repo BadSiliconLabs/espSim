@@ -39,7 +39,7 @@ fn help(chip: &str, code: i32) -> ! {
     eprintln!("  --mic-wav [PORT:]F    play a 16-bit PCM WAV once into I2S RX (default controller 0), resampled");
     eprintln!("  --web PORT            serve the board UI at http://127.0.0.1:PORT/ in real time");
     eprintln!("  --exit-with-parent    stop when the program that started the engine exits (no orphans after a crash)");
-    eprintln!("  --gdb                 debug mode for espSim's GDB server: breakpoints, steps and watchpoints pause the run");
+    eprintln!("  --gdb                 debug mode for espSim's GDB server: breakpoints, steps and watchpoints pause the run; register writes (gdb-setreg)");
     eprintln!("  --elf F               symbols for logs, traces and profiles (repeatable)");
     eprintln!("  --trace-fn PREFIX, --break PC, --watch ADDR, --peek ADDR,N, --profile, --vcd F, --debug AREAS, --no-jit");
     eprintln!("                        debugging; --no-jit is the oracle when a result looks wrong");

@@ -227,7 +227,7 @@ impl<S: Soc> Machine<S> {
                 }
                 // espSim's GDB server (--gdb): {"t":"dbg_break","pc":N,"on":true}, dbg_cont, dbg_step,
                 // dbg_regs {"core":N}, dbg_mem {"addr":N,"len":N}
-                "dbg_break" | "dbg_cont" | "dbg_step" | "dbg_regs" | "dbg_mem" | "dbg_watch" | "dbg_write" if self.gdb.is_some() => {
+                "dbg_break" | "dbg_cont" | "dbg_step" | "dbg_regs" | "dbg_mem" | "dbg_watch" | "dbg_write" | "dbg_setreg" if self.gdb.is_some() => {
                     let num = |k: &'static str| field(k).and_then(|x| x.parse::<u64>().ok());
                     let ctl = self.gdb.clone().unwrap();
                     match t.as_str() {
@@ -256,6 +256,12 @@ impl<S: Soc> Machine<S> {
                             let bytes = crate::web::hex_decode(&field("hex").unwrap_or_default()).unwrap_or_default();
                             let ok = bytes.iter().enumerate().all(|(i, b)| self.bus.write8_unpriced(addr.wrapping_add(i as u32), *b).is_ok());
                             w.send_text(&format!("{{\"t\":\"dbg_mem\",\"addr\":{},\"ok\":{},\"hex\":\"\"}}", addr, ok));
+                        }
+                        "dbg_setreg" => {                  // {"core":N,"name":"ar7","value":N}: a debugger's register write
+                            let core = (num("core").unwrap_or(0) as usize).min(self.cores.len() - 1);
+                            let name = field("name").unwrap_or_default();
+                            let ok = self.cores[core].set_debug_reg(&name, num("value").unwrap_or(0) as u32);
+                            w.send_text(&format!("{{\"t\":\"dbg_setreg\",\"ok\":{}}}", ok));
                         }
                         "dbg_regs" => {
                             let core = (num("core").unwrap_or(0) as usize).min(self.cores.len() - 1);

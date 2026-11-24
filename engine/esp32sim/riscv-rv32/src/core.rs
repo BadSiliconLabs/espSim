@@ -48,6 +48,15 @@ impl emu_core::Core for Cpu {
         out.push(("pc", self.pc));
         out.push(("mstatus", self.mstatus));
     }
+    fn set_debug_reg(&mut self, name: &str, value: u32) -> bool {
+        let i = if name == "fp" { Some(8) } else { X.iter().position(|&n| n == name) };
+        match (name, i) {
+            ("pc", _) => self.pc = value,
+            (_, Some(i)) if i > 0 => self.x[i] = value,
+            _ => return false,
+        }
+        true
+    }
     fn arg<B: emu_core::Bus>(&self, _bus: &mut B, n: usize) -> u32 { self.x[10 + n] }
     fn return_from_stub<B: emu_core::Bus>(&mut self, _bus: &mut B, v: u32) { self.x[10] = v; self.pc = self.x[1]; self.insn_count += 1; self.retired_count += 1; self.cycle_count += 1; }
     fn disasm(&self, pc: u32, bytes: [u8; 4]) -> String { crate::disasm::format_for(self.misa, &crate::decode::decode_for(self.isa(), pc, bytes)).replace('\t', " ") }

@@ -1,5 +1,6 @@
 """Code editing: one tab per file, line numbers, syntax highlighting (syntax.py), build diagnostics on the
-lines they belong to, find, and reload when a file changes on disk (an agent's edit)."""
+lines they belong to, find, and reload when a file changes on disk (an agent's edit). For the debugger: a click in
+the gutter sets or clears a breakpoint (a red dot), and the line the firmware stopped at has an arrow."""
 from __future__ import annotations
 
 import re
@@ -24,6 +25,12 @@ class _Gutter(QWidget):
     def paintEvent(self, e) -> None:
         self.ed.paint_gutter(e)
 
+    def mousePressEvent(self, e) -> None:
+        if e.button() == Qt.LeftButton:
+            from PySide6.QtCore import QPoint
+            c = self.ed.cursorForPosition(QPoint(0, int(e.position().y())))     # the gutter and the text share y
+            self.ed.toggle_breakpoint(c.blockNumber() + 1)
+
 
 class CodeEdit(QPlainTextEdit):
     def __init__(self, path: Path):
@@ -36,7 +43,11 @@ class CodeEdit(QPlainTextEdit):
         self.setLineWrapMode(QPlainTextEdit.NoWrap)
         self.setTabStopDistance(self.fontMetrics().horizontalAdvance(" ") * 2)
         self.gutter = _Gutter(self)
+        self.gutter.setToolTip("Click to set or clear a breakpoint")
         self.diags: dict[int, tuple[str, str]] = {}
+        self.breakpoints: set[int] = set()
+        self.exec_line: int | None = None
+        self.on_breakpoint = lambda line, on: None          # set by EditorTabs
         self.blockCountChanged.connect(lambda _: self.setViewportMargins(self.gutter_width(), 0, 0, 0))
         self.updateRequest.connect(self._upd)
         self.cursorPositionChanged.connect(self._highlight)
@@ -62,7 +73,23 @@ class CodeEdit(QPlainTextEdit):
         self.document().setModified(False)
 
     def gutter_width(self) -> int:
-        return 14 + self.fontMetrics().horizontalAdvance("9") * max(3, len(str(self.blockCount())))
+        return 30 + self.fontMetrics().horizontalAdvance("9") * max(3, len(str(self.blockCount())))
+
+    def toggle_breakpoint(self, line: int) -> None:
+        on = line not in self.breakpoints
+        (self.breakpoints.add if on else self.breakpoints.discard)(line)
+        self.gutter.update()
+        self.on_breakpoint(line, on)
+
+    def set_breakpoints(self, lines) -> None:
+        self.breakpoints = set(lines)
+        self.gutter.update()
+
+    def set_exec_line(self, line: int | None) -> None:
+        """Where the firmware is stopped (an arrow and a highlight), or None."""
+        self.exec_line = line
+        self._highlight()
+        self.gutter.update()
 
     def resizeEvent(self, e) -> None:
         super().resizeEvent(e)
@@ -93,6 +120,21 @@ class CodeEdit(QPlainTextEdit):
                     p.fillRect(0, top, 4, h, QColor(tone("#3a9a4a", "#4fb85f")))
                 elif line in getattr(self, "cov_never", ()):
                     p.fillRect(0, top, 4, h, QColor(tone("#d08a8a", "#8a4a4a")))
+                if line in self.breakpoints:                              # a breakpoint: a red dot
+                    p.setRenderHint(QPainter.Antialiasing)
+                    p.setPen(Qt.NoPen)
+                    p.setBrush(QColor("#d63031"))
+                    r = min(h, 14) - 4
+                    p.drawEllipse(3, top + (h - r) // 2, r, r)
+                if line == self.exec_line:                                # where it stopped: an arrow
+                    p.setRenderHint(QPainter.Antialiasing)
+                    p.setPen(Qt.NoPen)
+                    p.setBrush(QColor("#f5b700"))
+                    y = top + h / 2
+                    from PySide6.QtCore import QPointF
+                    from PySide6.QtGui import QPolygonF
+                    x0 = 14 if line in self.breakpoints else 4            # beside the breakpoint's dot, not over it
+                    p.drawPolygon(QPolygonF([QPointF(x0, y - 4), QPointF(x0 + 6, y - 4), QPointF(x0 + 11, y), QPointF(x0 + 6, y + 4), QPointF(x0, y + 4)]))
                 p.setPen(QColor("#888"))
                 p.drawText(0, top, self.gutter.width() - 6, h, Qt.AlignRight, str(line))
             block = block.next()
@@ -126,6 +168,14 @@ class CodeEdit(QPlainTextEdit):
         cur.cursor = self.textCursor()
         cur.cursor.clearSelection()
         sels.append(cur)
+        if self.exec_line:
+            ex = QTextEdit.ExtraSelection()
+            ex.format.setBackground(QColor(tone("#fff3b0", "#4a4220")))
+            ex.format.setProperty(QTextFormat.FullWidthSelection, True)
+            blk = self.document().findBlockByNumber(self.exec_line - 1)
+            if blk.isValid():
+                ex.cursor = QTextCursor(blk)
+                sels.append(ex)
         for line, (level, _msg) in self.diags.items():
             s = QTextEdit.ExtraSelection()
             s.format.setUnderlineStyle(QTextCharFormat.WaveUnderline)
@@ -180,6 +230,7 @@ class CodeEdit(QPlainTextEdit):
 
 class EditorTabs(QWidget):
     saved = Signal(str)
+    breakpointToggled = Signal(str, int, bool)        # file, line, set
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -211,6 +262,8 @@ class EditorTabs(QWidget):
         QShortcut(QKeySequence.Find, self, self.show_find)
         QShortcut(QKeySequence.Save, self, self.save_current)
         self.diags: list[dict] = []
+        self.breakpoints: dict[str, set[int]] = {}     # resolved file path -> lines
+        self.exec_at: tuple[str, int] | None = None
 
     def editors(self) -> list[CodeEdit]:
         return [self.tabs.widget(i) for i in range(self.tabs.count())]
@@ -224,6 +277,10 @@ class EditorTabs(QWidget):
                     ed.goto(line)
                 return ed
         ed = CodeEdit(path)
+        ed.set_breakpoints(self.breakpoints.get(str(path), set()))
+        if self.exec_at and self.exec_at[0] == str(path):
+            ed.set_exec_line(self.exec_at[1])
+        ed.on_breakpoint = lambda line, on, ed=ed: self._bp_toggled(ed, line, on)
         ed.document().modificationChanged.connect(lambda m, ed=ed: self._title(ed))
         i = self.tabs.addTab(ed, path.name)
         self.tabs.setTabToolTip(i, str(path))
@@ -249,6 +306,26 @@ class EditorTabs(QWidget):
             if r == QMessageBox.Save:
                 ed.save()
         self.tabs.removeTab(i)
+
+    def _bp_toggled(self, ed, line: int, on: bool) -> None:
+        lines = self.breakpoints.setdefault(str(ed.path), set())
+        (lines.add if on else lines.discard)(line)
+        if not lines:
+            self.breakpoints.pop(str(ed.path), None)
+        self.breakpointToggled.emit(str(ed.path), line, on)
+
+    def set_all_breakpoints(self, bps: dict[str, set[int]]) -> None:
+        self.breakpoints = {str(Path(f).resolve()): set(v) for f, v in bps.items() if v}
+        for ed in self.editors():
+            ed.set_breakpoints(self.breakpoints.get(str(ed.path), set()))
+
+    def set_exec(self, file: str | None, line: int | None) -> None:
+        """Mark where the firmware stopped (opening the file), or clear the mark (None)."""
+        self.exec_at = (str(Path(file).resolve()), line) if file and line else None
+        for ed in self.editors():
+            ed.set_exec_line(line if self.exec_at and str(ed.path) == self.exec_at[0] else None)
+        if self.exec_at and Path(self.exec_at[0]).exists():
+            self.open(Path(self.exec_at[0]), line)
 
     def close_path(self, path: Path, ask: bool = True) -> bool:
         """Close the tab showing `path` (asking about unsaved changes when `ask`); False when the user cancelled."""

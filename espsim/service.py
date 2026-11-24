@@ -489,6 +489,8 @@ class Workspace:
             self.emit("build_start", {"fqbn": p.fqbn})
             res = self.builder.compile(p, on_line=lambda l: self.emit("build_line", l), clean=clean)
             self.last_build = res
+            from .builder import debug_build
+            self.last_build_debug = debug_build(p)
             self.emit("build_done", res.as_dict(0))
             self.log(origin, "build " + ("succeeded" if res.ok else "FAILED"),
                      f"{res.seconds:.1f}s" + (f", {len([d for d in res.diagnostics if d.level == 'error'])} errors" if not res.ok else ""))
@@ -608,6 +610,9 @@ class Workspace:
         if errors:
             raise WorkspaceError("fix the circuit first: " + "; ".join(str(i) for i in errors))
         fw = self.last_build.firmware if self.last_build and self.last_build.ok else None
+        from .builder import debug_build
+        if fw is not None and getattr(self, "last_build_debug", False) != debug_build(p):
+            fw = None                                              # built for the other mode (debugger / normal)
         if fw is None or build_first and self._sources_newer(fw):
             self._progress(0.05, "building the firmware (the first build takes a few minutes; its output is in the Output panel)")
             res = self.build(origin=origin)

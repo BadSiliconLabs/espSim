@@ -17,6 +17,12 @@ DIAG_RE = re.compile(r"^(?P<file>[^:\s][^:]*):(?P<line>\d+):(?:(?P<col>\d+):)?\s
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 
 
+def debug_build(project) -> bool:
+    """Arduino builds for the debugger (the project's debug mode, sim "gdb": true) use -Og: variables are not
+    optimized away and steps follow the lines as written."""
+    return bool(project.data.get("sim", {}).get("gdb")) and project.framework != "esp-idf"
+
+
 @dataclass
 class Diagnostic:
     file: str
@@ -228,6 +234,8 @@ class BuildCache:
         import hashlib
         h = hashlib.sha256()
         h.update(f"v1|{project.fqbn}|{cli}|".encode())
+        if debug_build(project):                    # built for the debugger: -Og, its own entry
+            h.update(b"debug|")
         try:
             h.update(str(cli.stat().st_mtime_ns).encode())
         except OSError:
@@ -353,10 +361,15 @@ class ArduinoBuilder:
                         on_line(note)
                     diags = [_diag_from_cache(d, sketch) for d in hit.get("diagnostics", [])]
                     return BuildResult(True, time.time() - t_start, fw, diags, note + "\n" + hit.get("log", ""), hit.get("size", {}))
-        cache = project.root / ".espsim" / "build-cache"
+        dbg = debug_build(project)
+        cache = project.root / ".espsim" / ("build-cache-debug" if dbg else "build-cache")
         cache.mkdir(parents=True, exist_ok=True)
         cmd = self._base() + ["compile", "-b", project.fqbn, "--output-dir", str(out), "--build-path", str(cache),
                               "--warnings", "default", "--no-color"]
+        if dbg:                                       # the core's debug flags (-Og -g3): every variable visible
+            cmd.append("--optimize-for-debug")
+            if on_line:
+                on_line("building for the debugger (-Og): variables and lines as written; a normal Run builds -Os again")
         if clean:
             cmd.append("--clean")
         cmd.append(str(sketch))

@@ -61,6 +61,20 @@ impl emu_core::Core for Cpu {
         const EPC: [&str; 7] = ["epc1", "epc2", "epc3", "epc4", "epc5", "epc6", "epc7"];
         for (i, n) in EPC.iter().enumerate() { out.push((n, self.epc[i + 1])); }
     }
+    fn set_debug_reg(&mut self, name: &str, value: u32) -> bool {
+        match name {
+            "pc" => self.pc = value,
+            "sar" => self.sar = value,
+            "lbeg" => self.lbeg = value,
+            "lend" => self.lend = value,
+            "lcount" => self.lcount = value,
+            _ => match name.strip_prefix("ar").and_then(|n| n.parse::<usize>().ok()) {
+                Some(i) if i < self.ar.len() => self.ar[i] = value,
+                _ => return false,
+            },
+        }
+        true
+    }
     /// At a function's entry the window is still the caller's. A windowed function — it begins
     /// with `entry` — was reached by a `callN` that left the return address in a(4N) and the
     /// arguments from a(4N+2), N in PS.CALLINC. A call0-ABI function (ROM assembly, code built
