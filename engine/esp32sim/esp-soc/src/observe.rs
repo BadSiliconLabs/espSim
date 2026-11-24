@@ -70,4 +70,6 @@ pub trait Observer<S: Soc> {
     fn report(&mut self, _cx: &Ctx) -> String { String::new() }
     /// Start counting again (espSim's profile "reset").
     fn reset(&mut self) {}
+    /// The blocks a block observer has seen: (start pc, instructions per run, runs).
+    fn blocks(&self) -> Vec<(u32, u64, u64)> { Vec::new() }
 }

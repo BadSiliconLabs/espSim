@@ -181,6 +181,9 @@ class ProfileView(QWidget):
         self.reset = QPushButton("Reset")
         self.reset.setToolTip("Count from now on (to look at one phase: press, then do the thing)")
         self.reset.clicked.connect(self.resetRequested.emit)
+        self.lines = QCheckBox("Show line coverage")
+        self.lines.setToolTip("Mark the sketch's lines in the editor: green ran, red has code that never ran")
+        top.addWidget(self.lines)
         top.addWidget(self.enable)
         top.addWidget(self.reset)
         lay.addLayout(top)
@@ -196,6 +199,7 @@ class ProfileView(QWidget):
         on = bool(p and p.get("available"))
         self.enable.setVisible(not on)
         self.reset.setEnabled(on)
+        self.lines.setEnabled(on)
         self.table.setVisible(on)
         if not on:
             return

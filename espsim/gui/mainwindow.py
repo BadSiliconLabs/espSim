@@ -119,6 +119,7 @@ class MainWindow(QMainWindow):
         self.profile_view.resetRequested.connect(lambda: self.ws.session and self._safe(lambda: self.ws.profile(reset=True)))
         self.profile_view.enableRequested.connect(lambda: self.a_profile.setChecked(True))
         self.bottom.addTab(self.profile_view, icon("cpu"), "Profile")
+        self.profile_view.lines.toggled.connect(lambda on: None if on else self.editors.set_coverage(None))
         self._profile_at = 0.0
 
         def dock(title, w, area, name):
@@ -413,6 +414,8 @@ class MainWindow(QMainWindow):
             self.profile_view.set_profile(None)
             return
         run_async(lambda: s.profile(), self.profile_view.set_profile, lambda e: print("profile refresh:", e))
+        if self.profile_view.lines.isChecked():
+            run_async(lambda: self.ws.coverage(), self.editors.set_coverage, lambda e: print("coverage:", e))
 
     def _tick(self) -> None:
         s = self.ws.session

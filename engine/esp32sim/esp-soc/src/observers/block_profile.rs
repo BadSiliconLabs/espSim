@@ -5,14 +5,21 @@ use crate::observe::{Ctx, Observer, Wants};
 use crate::soc::Soc;
 use std::collections::HashMap;
 
-pub struct BlockProfile { pub by_pc: HashMap<u32, u64>, pub top: usize, modeled: bool }
-impl BlockProfile { pub fn new(top: usize) -> Self { BlockProfile { by_pc: HashMap::new(), top, modeled: false } } }
+pub struct BlockProfile { pub by_pc: HashMap<u32, u64>, pub runs: HashMap<u32, u64>, pub top: usize, modeled: bool }
+impl BlockProfile { pub fn new(top: usize) -> Self { BlockProfile { by_pc: HashMap::new(), runs: HashMap::new(), top, modeled: false } } }
 impl<S: Soc> Observer<S> for BlockProfile {
     fn name(&self) -> &'static str { "profile-blocks" }
     fn wants(&self) -> Wants { Wants::BLOCK }
     fn on_modeled_run(&mut self) { self.modeled = true; }
-    fn on_block(&mut self, _cx: &Ctx, _core: usize, pc: u32, insns: u32) { *self.by_pc.entry(pc).or_insert(0) += insns as u64; }
-    fn reset(&mut self) { self.by_pc.clear(); }
+    fn on_block(&mut self, _cx: &Ctx, _core: usize, pc: u32, insns: u32) {
+        *self.by_pc.entry(pc).or_insert(0) += insns as u64;
+        *self.runs.entry(pc).or_insert(0) += 1;
+    }
+    fn reset(&mut self) { self.by_pc.clear(); self.runs.clear(); }
+    /// Every block seen: start, instructions per run, runs (espSim's line coverage walks them).
+    fn blocks(&self) -> Vec<(u32, u64, u64)> {
+        self.by_pc.iter().map(|(&pc, &n)| { let r = self.runs.get(&pc).copied().unwrap_or(1).max(1); (pc, n / r, r) }).collect()
+    }
     fn report(&mut self, cx: &Ctx) -> String {
         if self.modeled { return "[profile-blocks] unavailable during modeled single-step execution\n".into(); }
         // fold block starts into their symbols; a block never crosses a symbol in practice

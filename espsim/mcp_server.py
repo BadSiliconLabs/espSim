@@ -540,6 +540,14 @@ def wifi_conditions(signal_dbm: float | None = None, loss_pct: float = 0) -> str
     return _j(B.call("wifi_conditions", signal_dbm=signal_dbm, loss_pct=loss_pct))
 
 
+@mcp.tool()
+def coverage() -> str:
+    """Line coverage of the sketch: for each source file, the lines that ran (line: times) and the lines with code
+    that never ran, since the start or the last profile(reset=True). Needs the profiler like profile does. Use it to
+    check a test reached a branch, or to find code that never runs."""
+    return _j(B.call("coverage"))
+
+
 _system = {"sys": None}
 
 

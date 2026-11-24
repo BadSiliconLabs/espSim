@@ -134,11 +134,26 @@ class CodeEdit(QPlainTextEdit):
                 line = n + 1
                 if line in self.diags:
                     p.fillRect(0, top, self.gutter.width(), h, QColor(tone("#f4c7c3", "#5a2a2a")) if self.diags[line][0] == "error" else QColor(tone("#f7e3b0", "#5a4a20")))
+                cov = getattr(self, "cov_ran", {})
+                if line in cov:                                           # line coverage: ran / has code, never ran
+                    p.fillRect(0, top, 4, h, QColor(tone("#3a9a4a", "#4fb85f")))
+                elif line in getattr(self, "cov_never", ()):
+                    p.fillRect(0, top, 4, h, QColor(tone("#d08a8a", "#8a4a4a")))
                 p.setPen(QColor("#888"))
                 p.drawText(0, top, self.gutter.width() - 6, h, Qt.AlignRight, str(line))
             block = block.next()
             top += h
             n += 1
+
+    def set_coverage(self, ran: dict, never) -> None:
+        """Line coverage marks in the gutter ({line: runs} that ran; lines with code that never ran)."""
+        self.cov_ran, self.cov_never = dict(ran), set(never)
+        self.gutter.update()
+
+    def coverage_tip(self, line: int) -> str:
+        if line in getattr(self, "cov_ran", {}):
+            return f"ran {self.cov_ran[line]:,} time(s)"
+        return "never ran" if line in getattr(self, "cov_never", ()) else ""
 
     def set_diagnostics(self, diags: list[dict]) -> None:
         self.diags = {}
@@ -174,9 +189,14 @@ class CodeEdit(QPlainTextEdit):
         if e.type() == e.Type.ToolTip:
             c = self.cursorForPosition(e.pos())
             line = c.blockNumber() + 1
+            tip = []
             if line in self.diags:
+                tip.append(f"{self.diags[line][0]}: {self.diags[line][1]}")
+            if self.coverage_tip(line):
+                tip.append(f"line {line} {self.coverage_tip(line)}")
+            if tip:
                 from PySide6.QtWidgets import QToolTip
-                QToolTip.showText(e.globalPos(), f"{self.diags[line][0]}: {self.diags[line][1]}")
+                QToolTip.showText(e.globalPos(), "\n".join(tip))
                 return True
         return super().event(e)
 
@@ -255,6 +275,7 @@ class EditorTabs(QWidget):
         self.tabs.setTabToolTip(i, str(path))
         self.tabs.setCurrentIndex(i)
         ed.set_diagnostics([d for d in self.diags if Path(d["file"]).resolve() == path])
+        self._apply_coverage(ed)
         if line:
             ed.goto(line)
         return ed
@@ -306,6 +327,19 @@ class EditorTabs(QWidget):
                 else:
                     ed.load()
                     ed.set_diagnostics([d for d in self.diags if Path(d["file"]).resolve() == p])
+
+    def set_coverage(self, cov: dict | None) -> None:
+        """Line coverage for every open editor (None clears it); newly opened files get it too."""
+        self.coverage = cov
+        for ed in self.editors():
+            self._apply_coverage(ed)
+
+    def _apply_coverage(self, ed) -> None:
+        cov = getattr(self, "coverage", None) or {"ran": {}, "never": {}}
+        key = str(ed.path.resolve())
+        ran = next((v for f, v in cov["ran"].items() if str(Path(f).resolve()) == key), {})
+        never = next((v for f, v in cov["never"].items() if str(Path(f).resolve()) == key), [])
+        ed.set_coverage({int(k): v for k, v in ran.items()}, never)
 
     def set_diagnostics(self, diags: list[dict]) -> None:
         self.diags = diags

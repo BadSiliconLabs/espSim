@@ -215,6 +215,16 @@ impl<S: Soc> Machine<S> {
                     }
                     w.send_text(&format!("{{\"t\":\"profile\",\"available\":{},\"text\":\"{}\"}}", found, json_escape(&text)));
                 }
+                // {"t":"blocks"}: every block the profiler has seen, as "pc,insns,runs;..." (line coverage)
+                "blocks" => {
+                    let mut out = String::new();
+                    for o in &self.observers {
+                        if o.name() == "profile-blocks" {
+                            for (pc, n, r) in o.blocks() { out += &format!("{:x},{},{};", pc, n, r); }
+                        }
+                    }
+                    w.send_text(&format!("{{\"t\":\"blocks\",\"data\":\"{}\"}}", out));
+                }
                 // {"t":"air","hex":...}: a frame another simulated board sent (ESP-NOW), heard next
                 "air" => {
                     if let Some(raw) = crate::web::hex_decode(&field("hex").unwrap_or_default()) {

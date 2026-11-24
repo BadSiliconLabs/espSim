@@ -168,7 +168,7 @@ Done so far from this list: `cardkb` (M5Stack CardKB keyboard), `max30102` (puls
       (Simulation > Power estimate, `power_estimate` over MCP).
 - [ ] **Debugging:** a GDB server for the simulated chip (breakpoints in VS Code), and crash backtraces decoded with
       source lines.
-- [x] **Profiling** (2026-11-24): the Profile tab, by function. Coverage: not yet.
+- [x] **Profiling and coverage** (2026-11-24): the Profile tab by function; line coverage in the editor's gutter.
 - [x] **Recorded tests:** Simulation > Record a test (`record_test`, `save_recorded_test`): the inputs with their
       times, written as a pytest file that replays them and checks the firmware's last lines.
 - [x] Screen checks in recorded tests (each display at the end, compared with a saved picture).

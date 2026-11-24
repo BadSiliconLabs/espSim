@@ -333,6 +333,10 @@ class SimSession:
             with self._cond:
                 self._profile_reply = j
                 self._cond.notify_all()
+        elif t == "blocks":
+            with self._cond:
+                self._blocks_reply = j.get("data", "")
+                self._cond.notify_all()
         elif t == "air":                                   # an ESP-NOW frame for other boards (a system)
             try:
                 self._emit("air", bytes.fromhex(j.get("hex", "")))
@@ -588,6 +592,25 @@ class SimSession:
         for f, name in zip(funcs, demangle([f["function"] for f in funcs], self.opt.chip)):
             f["function"] = name
         return {"available": True, "functions": funcs, "total_instructions": total}
+
+    def blocks(self, timeout: float = 10.0) -> list[tuple[int, int, int]]:
+        """Every code block the profiler has seen: (start address, instructions per run, runs)."""
+        with self._cond:
+            self._blocks_reply = None
+        self.send({"t": "blocks"})
+        deadline = time.time() + timeout
+        with self._cond:
+            while getattr(self, "_blocks_reply", None) is None and time.time() < deadline and self.running:
+                self._cond.wait(0.1)
+            data = getattr(self, "_blocks_reply", None)
+        if data is None:
+            raise RuntimeError("the engine did not answer the blocks request")
+        out = []
+        for item in data.split(";"):
+            if item:
+                pc, n, r = item.split(",")
+                out.append((int(pc, 16), int(n), int(r)))
+        return out
 
     def air_input(self, frame: bytes) -> None:
         """A frame another simulated board sent (ESP-NOW), heard by this one's radio next."""

@@ -59,7 +59,9 @@ I2C chip that stops answering and an SD card whose writes fail.
 
 **Profiler** (Simulation > Profile, the Profile tab; `profile` for agents): which functions the CPU spends its
 time in, by their share of the instructions run, refreshed live; Reset counts from now on. It restarts the
-simulation with the engine's block profiler, about 25 % slower at full speed.
+simulation with the engine's block profiler, about 25 % slower at full speed. **Line coverage** (the Profile tab's checkbox; `coverage`
+for agents) marks the sketch's lines in the editor: green ran (the tooltip says how often), red has code that never
+ran.
 
 **Build cache:** a finished build is kept by what went into it (the sketch folder, board options, core and
 libraries) in `~/.cache/espsim/builds` (the last 30). Building the same sources again, in this project or a copy of

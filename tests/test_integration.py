@@ -2082,3 +2082,34 @@ def test_system_tools_for_agents(tmp_path):
             M.on_board("lamp", "open_project", {"path": "/"})
     finally:
         M.stop_system()
+
+
+COVERAGE_SKETCH = r'''volatile int counter = 0;
+void __attribute__((noinline)) handle(int v) {
+  if (v >= 0) {
+    counter += v;
+  } else {
+    Serial.println("negative");                            // a call: the compiler can't make this branch-free
+  }
+}
+void setup() { Serial.begin(115200); }
+void loop() { handle(5); delay(10); }
+'''
+
+
+def test_line_coverage(ws, tmp_path):
+    """Line coverage from the profiler: the branch that runs is marked with its runs, the one that never runs is
+    listed as code that never ran."""
+    ws.new_project(str(tmp_path / "cov"), template="blink")
+    ws.set_sim_config(hostfwd=[], profile=True)
+    ws.write_file("sketch/sketch.ino", COVERAGE_SKETCH)
+    assert ws.build()["ok"]
+    ws.start_sim()
+    ws.run_for(1.0)
+    c = ws.coverage()
+    sk = next(f for f in c["ran"] if f.endswith("sketch.ino"))
+    ran, never = c["ran"][sk], c["never"].get(sk, [])
+    assert str(tmp_path) in sk                                 # this project's file
+    assert 4 in ran and ran[4] > 10, ran                       # counter += v, every loop
+    assert 6 in never and 6 not in ran, (ran, never)          # the println, never
+    assert 10 in ran                                           # loop()

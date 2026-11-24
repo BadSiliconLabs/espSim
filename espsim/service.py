@@ -1202,6 +1202,20 @@ class Workspace:
             self.log(origin, "profile", "counts reset")
         return r
 
+    def coverage(self) -> dict:
+        """Which lines of the sketch ran since the start (or the last profile reset), and how often; the lines with
+        code that never ran. Needs the profiler on, like profile()."""
+        s = self._sess()
+        if not s.opt.profile:
+            raise WorkspaceError("coverage needs the profiler: turn it on (Simulation > Profile, or set_sim_config "
+                                 "profile=true) and restart the simulation")
+        if not s.fw.elf:
+            raise WorkspaceError("no ELF file for this build (coverage needs its debug information)")
+        from . import coverage
+        elf = Path(s.fw.elf)
+        sketch = elf.parent.parent / elf.name.split(".")[0]
+        return coverage.line_coverage(elf, elf.with_name(elf.name[:-4] + ".map"), s.opt.chip, s.blocks(), sketch)
+
     def brownout(self, origin: str = "user") -> dict:
         """The supply sags below the brown-out level: the detector's message, then a reset with the brown-out cause
         (esp_reset_reason() returns ESP_RST_BROWNOUT), as when a battery runs low or a motor pulls the rail down."""
