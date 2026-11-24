@@ -2297,3 +2297,33 @@ def test_espos_idle_light_sleep(ws, tmp_path):
     ws.type_text("t")
     ws.run_for(0.3)
     assert ws.sim_state()["parts"]["tft"]["backlight"] is True
+    ws.run_for(4)                                         # asleep again; a command on the serial console wakes it
+    assert int((ws.sim_state()["stat"] or {}).get("sleep") or 0) == 1
+    off = ws.sim_state()["serial_offset"]
+    ws.serial_send("echo awake")
+    assert ws.wait_serial(r"\nawake", 0.5, since=off)["found"], ws.serial_read(off)["text"][-300:]
+
+
+def test_light_sleep_uart_wake(ws, tmp_path):
+    """Light sleep with only UART0 wake: asleep until a byte arrives on the serial console."""
+    ws.new_project(str(tmp_path / "uw"), template="blink")
+    ws.set_sim_config(hostfwd=[])
+    ws.write_file("sketch/sketch.ino", r'''#include "esp_sleep.h"
+#include "driver/uart.h"
+void setup() { Serial.begin(115200); delay(100); Serial.println("sleeping"); Serial.flush(); }
+void loop() {
+  uart_set_wakeup_threshold(UART_NUM_0, 3);
+  esp_sleep_enable_uart_wakeup(0);
+  esp_light_sleep_start();
+  Serial.printf("woke cause=%d\n", (int)esp_sleep_get_wakeup_cause());
+  Serial.flush();
+  while (Serial.available()) Serial.read();
+}
+''')
+    assert ws.build()["ok"]
+    ws.start_sim()
+    assert ws.wait_serial("sleeping", 10, since=0)["found"]
+    ws.run_for(1.5)
+    assert "woke" not in ws.serial_read(0)["text"]
+    ws.serial_send("hello")
+    assert ws.wait_serial(r"woke cause=8", 3, since=0)["found"], ws.serial_read(0)["text"][-300:]

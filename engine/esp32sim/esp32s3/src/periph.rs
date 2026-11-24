@@ -311,6 +311,8 @@ pub struct Peripherals {
     pub usb: UsbSerialJtag,
     pub uart: [Uart; 3],
     pub systimer: Systimer,
+    /// espSim: UART byte counts when a light sleep with UART wake began
+    pub uart_wake_mark: Option<[u64; 2]>,
     pub timg: [TimerGroup; 2],
     pub intmatrix: IntMatrix,
     pub gpio: Gpio,
@@ -419,7 +421,7 @@ impl Peripherals {
     pub(crate) fn clock_cycles(&self) -> u64 { self.clock.cycles() }
     pub fn new(mac: [u8; 6]) -> Self {
         Peripherals {
-            usb: UsbSerialJtag::new(CPU_HZ), uart: [Uart::new(UartLayout::S3), Uart::new(UartLayout::S3), Uart::new(UartLayout::S3)], systimer: Systimer::new(),
+            usb: UsbSerialJtag::new(CPU_HZ), uart: [Uart::new(UartLayout::S3), Uart::new(UartLayout::S3), Uart::new(UartLayout::S3)], systimer: Systimer::new(), uart_wake_mark: None,
             timg: [TimerGroup::new(), TimerGroup::new()], intmatrix: IntMatrix::new(), gpio: Gpio::new(), ledc: Ledc::new(LedcLayout::S3), mcpwm: [Mcpwm::new(160, 9), Mcpwm::new(166, 9)], rtc: RtcCntl::new(),
             efuse: Efuse::new(mac), system: SystemRegs::new(0x30), extmem: Extmem::new(), spi0: SpiMem::new(false), spi1: SpiMem::new(true),
             i2c: [crate::i2c::I2c::new(), crate::i2c::I2c::new()], lcd_cam: LcdCam::new(), spi2: GpSpi::new(), spi3: GpSpi::with_host(3), pcnt: Pcnt::new(), wifi: WifiMac::new(CPU_HZ), fe: FeIq { word: 0 },
@@ -527,6 +529,14 @@ impl Peripherals {
                 let high = (input >> p) & 1 != 0;
                 c & (1 << 10) != 0 && match (c >> 7) & 7 { 4 => !high, 5 => high, _ => false }
             });
+        }
+        match self.rtc.light_sleep {                                 // UART wake: a byte since the sleep began
+            Some(ls) if ls.uart != 0 => {
+                let seen = [self.uart[0].rx_seen, self.uart[1].rx_seen];
+                let mark = *self.uart_wake_mark.get_or_insert(seen);
+                self.rtc.uart_wake_now = (ls.uart & 1 != 0 && seen[0] > mark[0]) || (ls.uart & 2 != 0 && seen[1] > mark[1]);
+            }
+            _ => { self.uart_wake_mark = None; self.rtc.uart_wake_now = false; }
         }
         if (self.rtc.deep_sleep.is_some() || self.rtc.light_sleep.is_some()) && self.rtc.sleep_check(self.gpio.input) { irq_changed = true; }
         if !self.gpio.input_changes.is_empty() {
