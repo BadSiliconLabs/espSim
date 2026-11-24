@@ -38,6 +38,18 @@ type in the Console. F6 pauses, Ctrl+F5 restarts, Shift+F5 stops.</li>
 cursors, decode UART / I2C / SPI, export VCD.</li>
 <li><b>Web</b>: give the board a Wi-Fi access point and a port forward (Properties with nothing selected), then open the
 firmware's page in the Browser tab.</li>
+<li><b>Crashes</b>: a firmware panic is decoded to function, file and line: in the console and in Problems
+(double-click opens the line).</li>
+<li><b>Debug</b>: Simulation &gt; Debug with GDB runs a GDB server (localhost:3333): breakpoints, steps, variables,
+watchpoints, from the toolchain's GDB or VS Code (File &gt; Set up VS Code writes launch.json and IntelliSense).</li>
+<li><b>Profile</b>: Simulation &gt; Profile shows in the Profile tab which functions use the CPU; its checkbox marks
+the lines that ran (green) and never ran (red) in the editor.</li>
+<li><b>Faults</b>: Properties with nothing selected: ADC noise, a weak Wi-Fi signal, lost packets, a brown-out;
+per part, an I2C chip that stops answering or an SD card whose writes fail.</li>
+<li><b>Several boards</b>: File &gt; Open system opens a folder with <code>system.json</code>: every board in its own
+window, wired by UART or ESP-NOW; Shift+F5 runs them all.</li>
+<li><b>Scripts and CI</b>: <code>./espsim.sh run PROJECT --expect REGEX</code> builds, runs and exits 0 or 1, no
+window needed.</li>
 <li><b>Hardware</b>: the Hardware tab flashes the same build to a real board and opens its serial monitor.</li>
 <li><b>Agents</b>: Agent &gt; Connect an agent shows how to register the MCP server. Agent actions appear in Activity.</li>
 </ol>"""
@@ -480,7 +492,8 @@ class MainWindow(QMainWindow):
         if s.running:
             st = s.stat
             sp = st.get("speed")
-            self.st_sim.setText(f"{'PAUSED' if s.paused else 'running'}  t = {s.sim_time:8.2f} s" + (f"  x{sp:.2f}" if sp else ""))
+            sleep = {1: "  light sleep", 2: "  deep sleep"}.get(int((s.stat or {}).get("sleep") or 0), "")
+            self.st_sim.setText(f"{'PAUSED' if s.paused else 'running'}  t = {s.sim_time:8.2f} s" + (f"  x{sp:.2f}" if sp else "") + sleep)
 
     # ------------------------------------------------------------------ events
     def on_event(self, kind: str, payload) -> None:

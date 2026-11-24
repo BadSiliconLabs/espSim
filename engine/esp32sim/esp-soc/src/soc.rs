@@ -252,6 +252,8 @@ pub trait SocBus: Bus {
     /// Captured audio so far (left channel) and its sample rate.
     fn audio(&self) -> (&[i16], u32);
     fn camera_frames(&self) -> u64 { 0 }
+    /// espSim: 0 awake, 1 in light sleep, 2 in deep sleep (the status line and the power estimate show it)
+    fn sleep_state(&self) -> u8 { 0 }
     /// Peripheral source numbers routed to CPU interrupt `line` of `core` (for the end-of-run report).
     fn irq_sources_of(&self, core: usize, line: u32) -> Vec<usize>;
     /// Apply the debug areas to the devices and to the bus's own logging.

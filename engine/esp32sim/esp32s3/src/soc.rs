@@ -300,6 +300,7 @@ impl esp_soc::SocBus for SocBus {
     }
     fn audio(&self) -> (&[i16], u32) { let a = self.periph.audio(); (&a.pcm, a.sample_rate) }
     fn camera_frames(&self) -> u64 { self.periph.lcd_cam.frames }
+    fn sleep_state(&self) -> u8 { if self.periph.rtc.deep_sleep.is_some() { 2 } else if self.periph.rtc.light_sleep.is_some() { 1 } else { 0 } }
     fn irq_sources_of(&self, core: usize, line: u32) -> Vec<usize> { (0..NUM_SOURCES).filter(|&s| self.periph.intmatrix.map[core][s] == line).collect() }
 }
 

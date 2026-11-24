@@ -1160,7 +1160,8 @@ class Workspace:
         st = self.session.snapshot() if self.session and self.session.running else {}
         wifi = bool(p.data["sim"].get("wifi")) and bool(self.session and self.session.running)
         ble = bool(p.data["sim"].get("ble")) and bool(self.session and self.session.running)
-        state = chip_state or ("deep_sleep" if st.get("sleeping") else "active")
+        sleep = int((st.get("stat") or {}).get("sleep") or 0)           # the engine says: 1 light, 2 deep
+        state = chip_state or {1: "light_sleep", 2: "deep_sleep"}.get(sleep, "active")
         return estimate(p, live, state, wifi, ble)
 
     def inject_fault(self, part: str, fault: str = "nack", origin: str = "user") -> dict:
