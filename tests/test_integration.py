@@ -2179,3 +2179,40 @@ def test_setup_vscode(ws, tmp_path):
     cc = json.loads(Path(cpp[0]["compileCommands"]).read_text())
     assert any(e["file"].endswith("sketch.ino.cpp") for e in cc)
     assert json.loads((vs / "tasks.json").read_text())["tasks"][0]["label"] == "espSim: run headless"
+
+
+LIGHT_SLEEP_SKETCH = r'''#include "esp_sleep.h"
+void setup() { Serial.begin(115200); delay(100); pinMode(4, INPUT_PULLUP); Serial.println("start"); }
+void loop() {
+  static int round = 0;
+  uint32_t t0 = millis();
+  if (++round <= 2) esp_sleep_enable_timer_wakeup(500000);           // rounds 1-2: the timer
+  else { esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_TIMER);     // then: the button on GPIO 4 only
+         esp_sleep_enable_ext0_wakeup(GPIO_NUM_4, 0); }
+  esp_light_sleep_start();
+  Serial.printf("woke cause=%d after %lu ms\n", (int)esp_sleep_get_wakeup_cause(), (unsigned long)(millis() - t0));
+  delay(50);
+}
+'''
+
+
+def test_light_sleep(ws, tmp_path):
+    """Light sleep sleeps: a timer wake after its 500 ms (millis() counts them once: the system timer is stopped while
+    asleep and ESP-IDF adds the RTC's measure), and an ext0 wake only when the button is pressed."""
+    ws.new_project(str(tmp_path / "ls"), template="blink")
+    for q in list(ws.project.parts):
+        ws.remove_part(q["id"])
+    ws.add_part("button", id="btn", pins={"io": 4})
+    ws.set_sim_config(hostfwd=[])
+    ws.write_file("sketch/sketch.ino", LIGHT_SLEEP_SKETCH)
+    assert ws.build()["ok"]
+    ws.start_sim()
+    r = ws.wait_serial(r"woke cause=(\d+) after (\d+) ms", 10, since=0)
+    assert r["found"] and r["groups"][0] == "4" and 480 <= int(r["groups"][1]) <= 560, r
+    t_wake = ws.sim_state()["sim_time"]
+    assert t_wake >= 0.55, t_wake                         # it really slept
+    off = ws.sim_state()["serial_offset"]
+    ws.run_for(2.0)                                       # round 3: asleep until the button
+    assert "cause=2" not in ws.serial_read(off)["text"]
+    ws.press("btn", ms=100)
+    assert ws.wait_serial(r"woke cause=2 ", 5, since=off)["found"], ws.serial_read(off)["text"][-300:]

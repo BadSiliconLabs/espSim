@@ -12,13 +12,17 @@ pub struct Systimer {
     pub target: [u64; 3], pub target_conf: [u32; 3], pub period_start: [u64; 3],
     pub int_ena: u32, pub int_raw: u32,
     ticks_acc: u64,
+    /// espSim: stopped during a light sleep (the crystal is off; ESP-IDF advances esp_timer by the RTC's
+    /// measure of the sleep when it wakes)
+    pub frozen: bool,
 }
 impl Systimer {
     /// CONF resets to 0x4600_0000: TIMER_UNIT0_WORK_EN and unit 1's two stall enables set (IDF
     /// v5.5.4 components/soc/esp32s3/register/soc/systimer_reg.h; the C3's, C6's and P4's are the same).
     /// esp-hal never writes it: `Instant::now` reads unit 0, counting from power-on.
-    pub fn new() -> Self { Systimer { conf: 0x4600_0000, unit: [0; 2], unit_latch: [0; 2], load: [0; 2], target: [0; 3], target_conf: [0; 3], period_start: [0; 3], int_ena: 0, int_raw: 0, ticks_acc: 0, armed: [false; 3] } }
+    pub fn new() -> Self { Systimer { conf: 0x4600_0000, unit: [0; 2], unit_latch: [0; 2], load: [0; 2], target: [0; 3], target_conf: [0; 3], period_start: [0; 3], int_ena: 0, int_raw: 0, ticks_acc: 0, armed: [false; 3], frozen: false } }
     pub fn tick(&mut self, ticks: u64) {
+        if self.frozen { return; }
         for u in 0..2 {
             if self.conf & (1 << (30 - u as u32)) != 0 { self.unit[u] = (self.unit[u] + ticks) & ((1u64 << 52) - 1); }
         }

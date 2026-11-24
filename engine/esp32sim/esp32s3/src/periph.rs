@@ -515,9 +515,12 @@ impl Peripherals {
     /// Advance device time by `cycles` CPU cycles (every clocked device gets its own clock's
     /// ticks), then route GPIO input edges to the pulse counters.
     pub fn tick(&mut self, cycles: u64) -> bool {
+        let asleep = self.rtc.light_sleep.is_some();               // the crystal is off in light sleep: the system
+        self.systimer.frozen = asleep;                             // timer and the timer groups (with their
+        for g in &mut self.timg { g.frozen = asleep; }             // watchdogs) stop
         let mut irq_changed = Dispatch::tick(self, cycles);
-        // espSim: a deep sleep ends when one of its wake sources fires (the chip then resets)
-        if self.rtc.deep_sleep.is_some() && self.rtc.sleep_check(self.gpio.input) { irq_changed = true; }
+        // espSim: a sleep ends when one of its wake sources fires (deep: the chip resets; light: it carries on)
+        if (self.rtc.deep_sleep.is_some() || self.rtc.light_sleep.is_some()) && self.rtc.sleep_check(self.gpio.input) { irq_changed = true; }
         if !self.gpio.input_changes.is_empty() {
             let before = self.pcnt.irq();
             let gpio = &mut self.gpio;

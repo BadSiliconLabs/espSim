@@ -33,7 +33,9 @@ pub struct RtcCntl { pub ram: RegRam, pub slow_ticks: u64, pub time_latch: u64, 
                      /// `now_cycles` before each access so a waveform source is sampled at the right emulated time.
                      pub sens_adc: bool, pub analog: crate::analog::AnalogInputs, pub now_cycles: u64,
                      /// espSim: deep sleep in progress, and how many times the chip went to sleep
-                     pub deep_sleep: Option<DeepSleep>, pub deep_sleeps: u64 }
+                     pub deep_sleep: Option<DeepSleep>, pub deep_sleeps: u64,
+                     /// espSim: a light sleep in progress (the same wake sources; the chip carries on, no reset)
+                     pub light_sleep: Option<DeepSleep>, pub light_sleeps: u64 }
 impl RtcCntl {
     pub fn preset_after_bootloader(&mut self) { self.ram.write(0xc0, 0xFFD7_0028); self.ram.write(0xc4, 0xFF0F_00F0); }
     fn request_reset(&mut self, cause: u32) { if !self.sw_reset { self.sw_reset = true; self.reset_cause = cause; } }
@@ -41,6 +43,8 @@ impl RtcCntl {
     pub fn wdt_tick(&mut self, ticks: u64) {
         let conf0 = self.ram.read(self.wdt_base);
         if conf0 & (1 << 31) == 0 { return; }
+        // WDTCONFIG0.PAUSE_IN_SLP (bit 9): no counting while asleep (ESP-IDF's light-sleep safety net counts awake time)
+        if conf0 & (1 << 9) != 0 && (self.light_sleep.is_some() || self.deep_sleep.is_some()) { return; }
         self.wdt_count += ticks;
         while self.wdt_stage < 4 {
             let timeout = self.ram.read(self.wdt_base + 4 + 4 * self.wdt_stage as u32) as u64;
@@ -64,7 +68,7 @@ impl RtcCntl {
     pub fn with_wdt_base(wdt_base: u32) -> Self {
         let mut r = RtcCntl { ram: RegRam::new(), slow_ticks: 0, time_latch: 0, sw_reset: false, reset_cause: RST_POWERON, wdt_base, wdt_count: 0, wdt_stage: 0, wdt_unlocked: false,
                               sens_adc: false, analog: crate::analog::AnalogInputs::new(240_000_000), now_cycles: 0,
-                              deep_sleep: None, deep_sleeps: 0 };
+                              deep_sleep: None, deep_sleeps: 0, light_sleep: None, light_sleeps: 0 };
         r.ram.write(0x38, 1 | (1 << 6));           // RESET_STATE: reset cause POWERON for both CPUs
         r.ram.write(0x74, 0);                        // CLK_CONF
         r
@@ -84,6 +88,7 @@ impl RtcCntl {
             0x0 => { if v & (1 << 31) != 0 { self.request_reset(RST_SW_SYS); } else if v & (1 << 5) != 0 { self.request_reset(RST_SW_CPU); } self.ram.write(off, v & !((1 << 31) | (1 << 5))); }   // OPTIONS0.SW_SYS_RST / SW_PROCPU_RST
             0xc => { if v & (1 << 31) != 0 { self.time_latch = self.slow_ticks; } self.ram.write(off, v); }
             0x18 if v & (1 << 31) != 0 => { self.ram.write(off, v & !(1 << 31)); self.enter_sleep(); }     // STATE0.SLEEP_EN
+            0x4c => { self.ram.write(0x44, self.ram.read(0x44) & !v); }    // INT_CLR: write 1 to clear INT_RAW
             0x80c | 0x830 if self.sens_adc => self.sens_meas(off, v),
             _ if off == wdt + 0x18 => { self.wdt_unlocked = v == 0x50D8_3AA1; self.ram.write(off, v); }
             _ if (wdt..=wdt + 0x10).contains(&off) => { if self.wdt_unlocked { if off == wdt && (v ^ self.ram.read(wdt)) & (1 << 31) != 0 { self.wdt_count = 0; self.wdt_stage = 0; } self.ram.write(off, v); } }
@@ -98,14 +103,21 @@ impl RtcCntl {
     /// a light sleep, which wakes at once (the model has no low-power clock domain to stop).
     fn enter_sleep(&mut self) {
         let ena = self.ram.read(0x3c) >> 15;                         // WAKEUP_STATE.WAKEUP_ENA
-        if self.ram.read(0x90) & (1 << 31) == 0 {
-            self.ram.write(0x44, self.ram.read(0x44) | 1);           // INT_RAW.SLP_WAKEUP
-            return;
-        }
         let conf = self.ram.read(0x64);                              // EXT_WAKEUP_CONF
         let ext0 = (ena & 1 != 0).then(|| (((self.ram.read(0x4dc) >> 27) & 0x1f) as u8, conf & (1 << 30) != 0));  // RTC_IO_EXT_WAKEUP0.SEL
         let ext1 = (ena & 2 != 0).then(|| (self.ram.read(0xe0) & 0x3f_ffff, conf & (1 << 31) != 0));
         let timer = (ena & 8 != 0).then(|| self.ram.read(0x4) as u64 | ((self.ram.read(0x8) & 0xffff) as u64) << 32);
+        if self.ram.read(0x90) & (1 << 31) == 0 {
+            // espSim: a light sleep lasts until one of its sources fires (the timer, ext0/ext1); with only sources
+            // the model does not have (GPIO, UART, touch...), it wakes at once rather than never
+            if ext0.is_none() && ext1.is_none() && timer.is_none() {
+                self.ram.write(0x44, self.ram.read(0x44) | 1);       // INT_RAW.SLP_WAKEUP
+                return;
+            }
+            self.light_sleep = Some(DeepSleep { ext0, ext1, timer });
+            self.light_sleeps += 1;
+            return;
+        }
         self.deep_sleep = Some(DeepSleep { ext0, ext1, timer });
         self.deep_sleeps += 1;
     }
@@ -113,7 +125,8 @@ impl RtcCntl {
     /// During a deep sleep: wake (reset through the ROM) when a source fires. `gpio_in` holds the
     /// pad levels. Returns true when the chip woke.
     pub fn sleep_check(&mut self, gpio_in: u64) -> bool {
-        let Some(ds) = self.deep_sleep else { return false };
+        let light = self.deep_sleep.is_none();
+        let Some(ds) = self.deep_sleep.or(self.light_sleep) else { return false };
         let mut cause = 0;
         if let Some((pin, level)) = ds.ext0 { if ((gpio_in >> pin) & 1 != 0) == level { cause |= 1; } }
         if let Some((mask, any_high)) = ds.ext1 {
@@ -123,6 +136,11 @@ impl RtcCntl {
         if let Some(t) = ds.timer { if self.slow_ticks >= t { cause |= 8; } }
         if cause == 0 { return false; }
         self.ram.write(0x130, cause);                                // SLP_WAKEUP_CAUSE
+        if light {                                                   // the CPU carries on where it slept
+            self.light_sleep = None;
+            self.ram.write(0x44, self.ram.read(0x44) | 1);           // INT_RAW.SLP_WAKEUP
+            return true;
+        }
         self.deep_sleep = None;
         self.request_reset(RST_DEEPSLEEP);
         true

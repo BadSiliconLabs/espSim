@@ -9,6 +9,8 @@ pub struct TimerGroup {
     ram: RegRam,
     pub t: [Timer; 2],
     pub int_raw: u32, pub int_ena: u32,
+    /// espSim: stopped during a light sleep (its clock is gated: the watchdogs must not bite a sleeping chip)
+    pub frozen: bool,
 }
 #[derive(Default, Clone, Copy)]
 pub struct Timer { pub config: u32, pub count: u64, pub latch: u64, pub alarm: u64, pub load: u64, pub prescale_acc: u64 }
@@ -102,9 +104,10 @@ impl TimerGroup {
     /// than 1.6 ms round to zero ticks and never fire.
     pub fn new() -> Self {
         let t = Timer { config: 0x6000_2000, ..Timer::default() };
-        TimerGroup { ram: RegRam::new(), t: [t; 2], int_raw: 0, int_ena: 0 }
+        TimerGroup { ram: RegRam::new(), t: [t; 2], int_raw: 0, int_ena: 0, frozen: false }
     }
     pub fn tick(&mut self, apb_ticks: u64) {
+        if self.frozen { return; }
         for i in 0..2 {
             self.t[i].step(apb_ticks, (1 << 54) - 1, || self.int_raw |= 1 << i);
         }
