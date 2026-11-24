@@ -49,6 +49,10 @@ Ctrl+B build, F9 screenshot, F10 record video (MP4), Ctrl+U hardware, Ctrl+wheel
 project reloads and a running simulation restarts with the new wiring; when a source file changes, the firmware
 rebuilds and the simulation restarts.
 
+**Syntax highlighting** in the editor for C/C++ and Arduino sketches, Lua (espOS apps), Python, JSON, CMake, Kconfig and
+sdkconfig, shell scripts, YAML, INI, CSV and Markdown; strings and comments are recognised first, so a `//` or `--`
+inside a string stays part of the string.
+
 **Crashes, decoded:** when the firmware panics (Guru Meditation, `abort()`, a failed `assert`, a watchdog), the
 backtrace is turned into function, file and line with the toolchain's addr2line: in the console, as a Problems
 entry (double-click a line to open it) and in `get_sim_state` for agents. Xtensa chips from the backtrace, RISC-V

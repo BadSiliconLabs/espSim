@@ -1,65 +1,17 @@
-"""Code editing: one tab per file, line numbers, C/C++ highlighting, build diagnostics on the
+"""Code editing: one tab per file, line numbers, syntax highlighting (syntax.py), build diagnostics on the
 lines they belong to, find, and reload when a file changes on disk (an agent's edit)."""
 from __future__ import annotations
 
 import re
 from pathlib import Path
 
-from PySide6.QtCore import QRect, QRegularExpression, QSize, Qt, Signal
-from PySide6.QtGui import (QColor, QFont, QFontDatabase, QKeySequence, QPainter, QShortcut, QSyntaxHighlighter,
-                           QTextCharFormat, QTextCursor, QTextFormat)
+from PySide6.QtCore import QRect, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QFontDatabase, QKeySequence, QPainter, QShortcut, QTextCharFormat, QTextCursor, QTextFormat
 from PySide6.QtWidgets import (QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QTabWidget,
                                QTextEdit, QVBoxLayout, QWidget)
 
 from .. import paths
 from .common import MONO, icon
-
-KEYWORDS = ("auto break case char const continue default do double else enum extern float for goto if inline int long "
-            "register return short signed sizeof static struct switch typedef union unsigned void volatile while bool true "
-            "false class public private protected virtual template typename namespace using new delete this nullptr "
-            "constexpr override uint8_t uint16_t uint32_t uint64_t int8_t int16_t int32_t int64_t size_t String byte "
-            "boolean HIGH LOW INPUT OUTPUT INPUT_PULLUP INPUT_PULLDOWN").split()
-
-
-def _fmt(color: str, bold=False, italic=False) -> QTextCharFormat:
-    f = QTextCharFormat()
-    f.setForeground(QColor(color))
-    if bold:
-        f.setFontWeight(QFont.Bold)
-    f.setFontItalic(italic)
-    return f
-
-
-class CppHighlighter(QSyntaxHighlighter):
-    def __init__(self, doc):
-        super().__init__(doc)
-        from .common import tone
-        self.rules = [(QRegularExpression(r"\b(" + "|".join(KEYWORDS) + r")\b"), _fmt(tone("#0b3d91", "#7aa2f7"), bold=True)),
-                      (QRegularExpression(r"^\s*#\s*\w+.*$"), _fmt(tone("#7a4a00", "#e0af68"))),
-                      (QRegularExpression(r"\b0x[0-9A-Fa-f]+\b|\b\d+(\.\d+)?[fFuUlL]*\b"), _fmt(tone("#8a1f8a", "#c792ea"))),
-                      (QRegularExpression(r"\"(\\.|[^\"\\])*\"|'(\\.|[^'\\])'"), _fmt(tone("#1d7a1d", "#9ece6a"))),
-                      (QRegularExpression(r"\b[A-Za-z_]\w*(?=\s*\()"), _fmt(tone("#004c66", "#7dcfff"))),
-                      (QRegularExpression(r"//[^\n]*"), _fmt(tone("#7a7a7a", "#7f8490"), italic=True))]
-        self.comment = _fmt(tone("#7a7a7a", "#7f8490"), italic=True)
-
-    def highlightBlock(self, text: str) -> None:
-        for rx, f in self.rules:
-            it = rx.globalMatch(text)
-            while it.hasNext():
-                m = it.next()
-                self.setFormat(m.capturedStart(), m.capturedLength(), f)
-        # block comments
-        self.setCurrentBlockState(0)
-        start = 0 if self.previousBlockState() == 1 else text.find("/*")
-        while start >= 0:
-            end = text.find("*/", start + 2 if self.previousBlockState() != 1 or start else start)
-            if end < 0:
-                self.setCurrentBlockState(1)
-                self.setFormat(start, len(text) - start, self.comment)
-                break
-            self.setFormat(start, end - start + 2, self.comment)
-            start = text.find("/*", end + 2)
-
 
 class _Gutter(QWidget):
     def __init__(self, ed: "CodeEdit"):
@@ -89,8 +41,10 @@ class CodeEdit(QPlainTextEdit):
         self.updateRequest.connect(self._upd)
         self.cursorPositionChanged.connect(self._highlight)
         self.setViewportMargins(self.gutter_width(), 0, 0, 0)
-        if path.suffix in (".ino", ".cpp", ".c", ".h", ".hpp"):
-            self.hl = CppHighlighter(self.document())
+        from .syntax import Highlighter, lang_for
+        lang = lang_for(path)                      # C/C++, Lua, Python, JSON, CMake, Kconfig, shell, YAML...
+        if lang:
+            self.hl = Highlighter(self.document(), lang)
         self.load()
 
     def load(self) -> None:

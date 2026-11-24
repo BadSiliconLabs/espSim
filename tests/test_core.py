@@ -445,3 +445,26 @@ def test_doctor_reports_every_check():
     text = "\n".join(t for _, t in res)
     for what in ("Python", "engine", "arduino-cli", "mtools", "port 8088"):
         assert what in text, text
+
+
+def test_syntax_scanner_knows_strings_and_comments():
+    """Keywords and comments only in code: "//" or "--" inside a string stays a string; block comments and long
+    strings carry over lines."""
+    from espsim.gui.syntax import LANGS, lang_for, scan
+
+    def styles(lang, lines):
+        out, st = [], 0
+        for line in lines:
+            spans, st = scan(line, LANGS[lang], st)
+            out.append({line[s:s + n]: k for s, n, k in spans})
+        return out
+    c = styles("cpp", ['const char *u = "http://x"; // c', "/* a", "b */ return 1;"])
+    assert c[0]['"http://x"'] == "string" and c[0]["// c"] == "comment" and c[0]["const"] == "keyword"
+    assert c[1]["/* a"] == "comment" and c[2]["b */"] == "comment" and c[2]["return"] == "keyword"
+    lua = styles("lua", ['local s = "a -- b" -- c', "--[[ x", "y ]] print(s)"])
+    assert lua[0]['"a -- b"'] == "string" and lua[0]["-- c"] == "comment"
+    assert lua[2]["y ]]"] == "comment" and lua[2]["print"] == "builtin"
+    py = styles("python", ['x = """a', 'b""" # c'])
+    assert py[0]['"""a'] == "string" and py[1]['b"""'] == "string" and py[1]["# c"] == "comment"
+    assert [lang_for(p).name for p in ("s.ino", "app.lua", "CMakeLists.txt", "sdkconfig.defaults", "espsim.json")] == \
+        ["cpp", "lua", "cmake", "kconfig", "json"]
