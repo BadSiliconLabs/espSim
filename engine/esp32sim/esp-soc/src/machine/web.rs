@@ -227,7 +227,7 @@ impl<S: Soc> Machine<S> {
                 }
                 // espSim's GDB server (--gdb): {"t":"dbg_break","pc":N,"on":true}, dbg_cont, dbg_step,
                 // dbg_regs {"core":N}, dbg_mem {"addr":N,"len":N}
-                "dbg_break" | "dbg_cont" | "dbg_step" | "dbg_regs" | "dbg_mem" if self.gdb.is_some() => {
+                "dbg_break" | "dbg_cont" | "dbg_step" | "dbg_regs" | "dbg_mem" | "dbg_watch" | "dbg_write" if self.gdb.is_some() => {
                     let num = |k: &'static str| field(k).and_then(|x| x.parse::<u64>().ok());
                     let ctl = self.gdb.clone().unwrap();
                     match t.as_str() {
@@ -243,6 +243,19 @@ impl<S: Soc> Machine<S> {
                                 c.step = if t == "dbg_step" { c.skip.map(|(core, _)| core).or(Some(num("core").unwrap_or(0) as usize)) } else { None };
                             }
                             if self.ws.paused { self.ws.paused = false; self.rt_resync(); }
+                        }
+                        "dbg_watch" => {                   // {"addr":N,"len":N,"on":true}
+                            let addr = num("addr").unwrap_or(0) as u32;
+                            let len = num("len").unwrap_or(4).clamp(1, 8) as u32;
+                            let now: Vec<u8> = (0..len).map(|i| self.bus.read8_unpriced(addr.wrapping_add(i)).unwrap_or(0)).collect();
+                            let mut c = ctl.lock().unwrap();
+                            if matches!(field("on").as_deref(), Some("true" | "1")) { c.watches.insert(addr, (len, now)); } else { c.watches.remove(&addr); }
+                        }
+                        "dbg_write" => {                   // {"addr":N,"hex":"..."}
+                            let addr = num("addr").unwrap_or(0) as u32;
+                            let bytes = crate::web::hex_decode(&field("hex").unwrap_or_default()).unwrap_or_default();
+                            let ok = bytes.iter().enumerate().all(|(i, b)| self.bus.write8_unpriced(addr.wrapping_add(i as u32), *b).is_ok());
+                            w.send_text(&format!("{{\"t\":\"dbg_mem\",\"addr\":{},\"ok\":{},\"hex\":\"\"}}", addr, ok));
                         }
                         "dbg_regs" => {
                             let core = (num("core").unwrap_or(0) as usize).min(self.cores.len() - 1);

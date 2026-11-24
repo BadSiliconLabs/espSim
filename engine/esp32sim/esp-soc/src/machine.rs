@@ -1276,9 +1276,16 @@ impl<S: Soc> Machine<S> {
     /// A `--gdb` breakpoint or step stopped the run: pause (the web loop keeps serving) and tell espSim.
     pub fn gdb_stopped(&mut self) {
         let Some(ctl) = &self.gdb else { return };
-        let (core, pc) = ctl.lock().unwrap().stopped.unwrap_or((0, 0));
+        let (core, pc, watch) = {
+            let mut c = ctl.lock().unwrap();
+            match c.watch_hit.take() {
+                Some((core, pc, addr)) => (core, pc, Some(addr)),
+                None => { let (core, pc) = c.stopped.unwrap_or((0, 0)); (core, pc, None) }
+            }
+        };
         self.ws.paused = true;
-        if let Some(w) = &self.web { w.send_text(&format!("{{\"t\":\"dbg_stop\",\"core\":{},\"pc\":{}}}", core, pc)); }
+        let watch = watch.map_or(String::new(), |a| format!(",\"watch\":{}", a));
+        if let Some(w) = &self.web { w.send_text(&format!("{{\"t\":\"dbg_stop\",\"core\":{},\"pc\":{}{}}}", core, pc, watch)); }
     }
 
     pub fn peek(&mut self, addr: u32, words: usize) -> String {

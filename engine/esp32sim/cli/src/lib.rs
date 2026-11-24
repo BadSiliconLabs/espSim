@@ -872,7 +872,7 @@ fn run_with_reboots<S: Soc>(m: &mut Machine<S>, mut remaining: u64, reboot: bool
         let before = m.run_steps();
         let stop = m.run(remaining);
         remaining = remaining.saturating_sub(m.run_steps().saturating_sub(before));
-        if let (Stop::Breakpoint(_), true) = (&stop, m.gdb.is_some() && m.web.is_some()) {
+        if let (Stop::Breakpoint(_) | Stop::Watch(..), true) = (&stop, m.gdb.is_some() && m.web.is_some()) {
             m.gdb_stopped();                               // paused; the debugger continues or steps
             continue;
         }

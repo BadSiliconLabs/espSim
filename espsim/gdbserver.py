@@ -141,7 +141,7 @@ class GdbServer:
                     self.running = False
                     self.core = int(j.get("core", self.core))
                     self._regs_cache = None
-                    self._send("S05")
+                    self._send(f"T05watch:{int(j['watch']):x};" if j.get("watch") is not None else "S05")
             try:
                 chunk = self.conn.recv(65536)
             except socket.timeout:
@@ -193,6 +193,17 @@ class GdbServer:
             self.s.send({"t": "dbg_mem", "addr": addr, "len": min(n, 4096)})
             j = self.s.dbg_wait("dbg_mem", 5)
             return j["hex"] if j and j.get("ok") and j.get("hex") else "E01"
+        if p[:2] in ("Z2", "z2"):                             # write watchpoint: addr,length
+            addr, n = (int(x, 16) for x in p[3:].split(",")[:2])
+            self.s.send({"t": "dbg_watch", "addr": addr, "len": min(max(n, 1), 8), "on": "true" if p[0] == "Z" else "false"})
+            return "OK"
+        if p.startswith("M"):                                 # memory write: addr,len:hex
+            head, _, data = p[1:].partition(":")
+            addr = int(head.split(",")[0], 16)
+            self.s.send({"t": "dbg_write", "addr": addr, "hex": data})
+            j = self.s.dbg_wait("dbg_mem", 5)
+            self._regs_cache = None
+            return "OK" if j and j.get("ok") else "E01"
         if p[:2] in ("Z0", "Z1", "z0", "z1"):
             addr = int(p[3:].split(",")[0], 16)
             self.s.send({"t": "dbg_break", "pc": addr, "on": "true" if p[0] == "Z" else "false"})

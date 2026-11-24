@@ -2150,3 +2150,12 @@ def test_gdb_server(ws, tmp_path, board):
     assert len(values) == 3 and values[1] == 3 and values[2] == values[0] + 3, values
     ws.run_for(0.3)
     assert ws.session.running
+    # a watchpoint stops where the variable is written; set var writes memory
+    script = ["target remote :%d" % g["port"], "set var counter = 1000", "print counter", "watch counter", "continue",
+              "print counter", "delete", "detach"]
+    r = subprocess.run([g["gdb"], "-batch", "-nx", g["elf"]] + sum((["-ex", c] for c in script), []),
+                       capture_output=True, text=True, timeout=300, stdin=subprocess.DEVNULL)
+    out = r.stdout
+    assert re.search(r"^\$1 = 1000$", out, re.M), out[-1500:]
+    assert "watchpoint" in out.lower() and "New value = 1003" in out, out[-1500:]
+    assert re.search(r"^\$2 = 1003$", out, re.M), out[-1500:]

@@ -55,7 +55,7 @@ chips from MEPC and RA.
 **Debugging with GDB** (Simulation > Debug with GDB; `start_gdb` for agents): the simulation restarts in debug
 mode (much slower) and a GDB server listens on localhost:3333. The Build tab shows the toolchain GDB's command line
 and a VS Code `launch.json` (C/C++ extension): breakpoints, steps, the backtrace, variables and memory, on the S3,
-the classic ESP32, the C3 and the C6. With `-batch` and `-ex` commands GDB also works from scripts:
+the classic ESP32, the C3 and the C6, with watchpoints (`watch VAR`) and `set var`. With `-batch` and `-ex` commands GDB also works from scripts:
 
 ```sh
 xtensa-esp32s3-elf-gdb build/sketch.ino.elf -batch -ex "target remote :3333" -ex "break loop" -ex continue -ex bt
