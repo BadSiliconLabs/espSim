@@ -13,7 +13,7 @@ Chips: ESP32-S3, classic ESP32 and ESP32-C3. Frameworks: Arduino and ESP-IDF.
 
 Linux (x86_64 or arm64). Needs `python3` (3.11+), `git`, `curl`, a C toolchain and optionally `ffmpeg`.
 
-The quickest way: `./start.sh` installs what is missing (system packages through apt, then everything below) on its first
+The quickest way: `./start.sh` installs what is missing (system packages through apt, dnf, pacman or zypper, then everything below) on its first
 run and starts the app on its start page (espOS is among the examples; `./start.sh examples/espos` opens it directly); later runs rebuild what changed in the engine (a second or two when
 nothing did) and start it. To update, unpack a new package over the folder (or `git pull --recurse-submodules`) and run
 `./start.sh` again: the installed toolchains are kept. `./espsim.sh doctor` checks an installation: Python and its packages, the
@@ -134,6 +134,14 @@ my_project/
 ```
 
 `pins` maps the part's pin names to GPIO numbers; other keys are part properties; `x`, `y`, `scale` are layout.
+`sim` also takes `console`: `auto` (the default: the port the build's `Serial` uses, as you would watch on a real
+board), `usb`, `uart0`, `both` (the ROM and a panic print on both, so those lines come twice) or `all` (with UART1/2);
+`profile` and `gdb` (true: the profiler, the GDB debug mode); `wifi_nearby`, `ble`, `ble_nearby`, `extra_args`.
+
+The **circuit check** (Properties with nothing selected, `validate_circuit` for agents) reports pins wired twice, input-only
+or strapping pins, ADC pins, I2C address clashes, missing wiring, and 5 V modules on 3.3 V pins (HC-SR04 echo, LCD
+backpacks, CardKB, MQ-2, WS2812, MAX7219) with the fix in words; a module's `supply` property (`5V`,
+`5V, level-shifted`, `3.3V`) says how this one is powered.
 Templates (File > New project): Arduino `empty`, `blink`, `oled`, `tft`, `neopixel`, `webserver`;
 ESP-IDF `idf-hello`, `idf-blink`. An ESP-IDF project has `"framework": "esp-idf"` and its CMake project in
 `firmware/` (`firmware/main/main.c`, `sdkconfig.defaults`); Build > menuconfig opens IDF's configuration in a terminal.
@@ -247,13 +255,25 @@ While the app is open the MCP tools drive it (RPC on 127.0.0.1 with a per-run to
 the user sees each change, and the Activity panel marks agent actions. With the app closed, the tools run a
 headless workspace with the same behaviour.
 
-Tools: `get_status`, `list_catalog`, `open_project`, `new_project`, `add_part`, `update_part`, `remove_part`, `arrange_parts`, `set_board`, `set_sim_config`, `validate_circuit`, `list_files`, `read_file`, `write_file`, `build`,
-`search_libraries`, `install_library`, `list_libraries`, `start_simulation`, `stop_simulation`, `erase_sim_flash`,
-`rebuild_and_restart`, `pause_simulation`, `resume_simulation`, `reset_board`, `get_sim_state`, `run_for`,
-`press_button`, `release_button`, `set_switch`, `press_key`, `type_keys`, `type_text`, `turn_encoder`, `set_voltage`, `set_sensor`, `set_gpio_input`, `send_serial`, `touch`,
-`read_serial`, `wait_for_serial`, `screenshot` (returns the image), `start_recording`, `stop_recording`,
-`list_signals`, `measure_signal`, `decode_signal`, `bus_log`, `export_vcd`, `sd_list`, `sd_read`, `sd_write`, `sd_delete`, `list_serial_ports`, `flash_firmware`,
-`get_activity_log`.
+Tools (83), by what they are for:
+- **Project:** `get_status`, `open_project`, `new_project`, `export_project`, `import_project`, `import_wokwi`,
+  `list_files`, `read_file`, `write_file`, `undo`, `redo`.
+- **Circuit:** `list_catalog`, `add_part`, `update_part`, `remove_part`, `paste_parts`, `arrange_parts`, `set_board`,
+  `set_sim_config`, `validate_circuit`.
+- **Build:** `build`, `search_libraries`, `install_library`, `list_libraries`.
+- **Run:** `start_simulation`, `stop_simulation`, `rebuild_and_restart`, `pause_simulation`, `resume_simulation`,
+  `reset_board`, `run_for`, `step`, `set_speed`, `erase_sim_flash`, `get_sim_state` (with a decoded `crash` when the
+  firmware panicked).
+- **Interact:** `press_button`, `release_button`, `set_switch`, `set_voltage`, `set_sensor`, `set_gpio_input`,
+  `turn_encoder`, `touch`, `press_key`, `type_keys`, `type_text`, `type_on_part`, `send_serial`, `radio_say`.
+- **Observe:** `read_serial`, `wait_for_serial`, `screenshot` (returns the image), `start_recording`,
+  `stop_recording`, `list_signals`, `measure_signal`, `decode_signal`, `bus_log`, `export_vcd`, `export_sigrok`,
+  `save_pcap`, `save_audio`, `get_activity_log`.
+- **Test:** `record_test`, `save_recorded_test`, `inject_fault`, `adc_noise`, `wifi_conditions`, `brownout`.
+- **Performance and power:** `profile`, `coverage`, `power_estimate`, `energy`.
+- **Debug:** `start_gdb` (with `set_sim_config(gdb=true)`).
+- **Several boards:** `start_system`, `on_board`, `stop_system`.
+- **SD card and hardware:** `sd_list`, `sd_read`, `sd_write`, `sd_delete`, `list_serial_ports`, `flash_firmware`.
 
 ## How it works
 
@@ -326,8 +346,11 @@ pattern appears, the firmware crashes (the backtrace is printed decoded) or the 
 - Hardware SPI/I2C traffic is shown as decoded transactions (bus lanes, transaction table, `bus_log`), not as
   bit-level waveforms; the GPIO traces show software-driven pins and bit-banged buses. I2C transactions to addresses
   no part answers are not recorded.
-- Engine maturity: ESP32-S3 is mature; the classic ESP32 and C3 pass the same parts and sensor tests (beta); C6/P4 are
-  not offered yet.
+- Engine maturity: ESP32-S3 is mature; the classic ESP32, C3 and C6 pass the same parts and sensor tests (beta); the
+  P4 is not offered (the engine runs ESP-IDF's hello_world on it, not an Arduino build).
+- Light sleep (S3) wakes on the timer, ext0/ext1, GPIO and UART; touch wake is not modelled.
+- The GDB debug mode checks every instruction and runs much slower; the profiler costs about 25 % at full speed.
+- MicroPython projects are not supported yet.
   Peripherals the engine lacks are listed by `--log-periph`; see `engine/esp32sim/docs/peripherals.md`.
 - Arduino-ESP32 core 3.3.8 is the validated version. Some libraries have their own bugs: ESP32Servo 3.2.1 hangs on
   the S3 (it reads `timerCount[-1]` after taking an MCPWM timer); drive servos with `ledcAttach`/`ledcWrite`.
