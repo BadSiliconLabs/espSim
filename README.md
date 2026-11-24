@@ -31,6 +31,11 @@ Everything installs inside this folder (`.venv`, `tools/`, `engine/esp32sim/targ
 
 ## The app
 
+Started without a project, espSim opens on its **start page**: recent projects (with their board and description),
+New project, Open project, the examples (projects and multi-board systems), Open system, a shared zip or a Wokwi
+project, and Check installation. Untick "Show at startup" to reopen the last project instead; File > Start page brings
+it back.
+
 | Area | What it does |
 | --- | --- |
 | **Circuit** tab | The dev board with its headers and the parts. Drag parts from the **Parts** panel (or double-click: free pins are chosen for you). Wire a pin by dragging from the part's pin square onto a board pin, or choose GPIOs in **Properties**. Wires are colour-coded (blue output, green input, orange analog, purple bus). While the simulation runs the same canvas is live: displays draw, LEDs glow with PWM brightness, NeoPixels, LCD text, servo arms; click buttons (or press their key), toggle switches, drag pot sliders, click touch panels. |

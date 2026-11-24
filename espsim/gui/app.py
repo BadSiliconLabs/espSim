@@ -45,12 +45,17 @@ def main(argv: list[str] | None = None) -> int:
     w = MainWindow()
     w.show()
     target = next((a for a in argv[1:] if not a.startswith("-")), None)
-    if target is None:
+    if target and (Path(target) / "system.json").exists():
+        w.open_system(target)
+    elif target:
+        w.open_project(target)
+    elif w.settings.value("start_page", True, type=bool):
+        from PySide6.QtCore import QTimer
+        QTimer.singleShot(0, w.show_start_page)            # over the main window, once it is up
+    else:
         last = w.settings.value("last_project")
         if last and (Path(last) / "espsim.json").exists():
-            target = last
-    if target:
-        w.open_project(target)
+            w.open_project(last)
     return app.exec()
 
 

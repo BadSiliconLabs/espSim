@@ -225,6 +225,7 @@ class MainWindow(QMainWindow):
 
     def _build_actions(self) -> None:
         A = self._act
+        self.a_start = A("Start page", "home", None, self.show_start_page, "Recent projects, examples, a new project...")
         self.a_new = A("New project...", "file-plus", "Ctrl+N", self.new_project)
         self.a_open = A("Open project...", "folder-open", "Ctrl+O", self.open_project_dialog)
         self.a_vscode = A("Set up VS Code", "code", None, self.setup_vscode,
@@ -283,7 +284,7 @@ class MainWindow(QMainWindow):
 
         m = self.menuBar()
         f = m.addMenu("&File")
-        for a in (self.a_new, self.a_open, self.a_open_system):
+        for a in (self.a_start, self.a_new, self.a_open, self.a_open_system):
             f.addAction(a)
         self.recent_menu = f.addMenu("Open recent")
         self.recent_menu.aboutToShow.connect(self._fill_recent)
@@ -719,6 +720,38 @@ class MainWindow(QMainWindow):
                 msg += " " + r["note"][0].upper() + r["note"][1:] + "."
             msg += " Debug: Simulation > Debug with GDB, then Run > espSim (GDB) in VS Code."
             QMessageBox.information(self, "Set up VS Code", msg)
+
+    def show_start_page(self) -> None:
+        """The start page: open a recent project or an example, make a new one, import, check the installation."""
+        from .launcher import StartPage
+        while True:
+            dlg = StartPage(Workspace.recent_projects(), self)
+            dlg.exec()
+            c = dlg.choice
+            if c is None:
+                return
+            kind = c[0]
+            if kind == "doctor":                       # then back to the start page
+                self.doctor()
+                continue
+            if kind == "open":
+                self.leave_system()
+                self.open_project(c[1])
+            elif kind == "system":
+                self.open_system(c[1])
+            elif kind == "new":
+                self.leave_system()
+                self.new_project()
+            elif kind == "open_dialog":
+                self.open_project_dialog()
+            elif kind == "system_dialog":
+                self.open_system_dialog()
+            elif kind == "zip":
+                self.import_project()
+            elif kind == "wokwi":
+                self.import_wokwi()
+            if self.ws.project or kind in ("open", "system"):
+                return                                     # something is open (a cancelled dialog: back to the page)
 
     def open_system_dialog(self) -> None:
         d = QFileDialog.getExistingDirectory(self, "Open a system: a folder with system.json", str(Path.home()))

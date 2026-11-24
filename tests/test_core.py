@@ -468,3 +468,20 @@ def test_syntax_scanner_knows_strings_and_comments():
     assert py[0]['"""a'] == "string" and py[1]['b"""'] == "string" and py[1]["# c"] == "comment"
     assert [lang_for(p).name for p in ("s.ino", "app.lua", "CMakeLists.txt", "sdkconfig.defaults", "espsim.json")] == \
         ["cpp", "lua", "cmake", "kconfig", "json"]
+
+
+def test_start_page_lists_examples_and_returns_the_choice():
+    import os
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+    app = QApplication.instance() or QApplication([])
+    from espsim.gui.launcher import StartPage, examples
+    ex = {f.name: k for _t, _l, f, k in examples()}
+    assert ex.get("espos") == "project" and ex.get("two_boards") == "system", ex
+    dlg = StartPage([str(paths.ROOT / "examples" / "sensors")])
+    assert dlg.recent.count() == 1 and dlg.examples.count() == len(ex)
+    it = next(dlg.examples.item(i) for i in range(dlg.examples.count()) if "espnow" in dlg.examples.item(i).text())
+    dlg.examples.itemActivated.emit(it)
+    assert dlg.choice == ("system", str(paths.ROOT / "examples" / "espnow"))
+    dlg.close()
+    del app
