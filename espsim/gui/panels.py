@@ -159,3 +159,52 @@ class Activity(QTreeWidget):
         self.scrollToBottom()
         while self.topLevelItemCount() > 1000:
             self.takeTopLevelItem(0)
+
+
+class ProfileView(QWidget):
+    """Where the firmware spends its CPU time (the engine's profiler): functions by their share of the instructions."""
+    resetRequested = Signal()
+    enableRequested = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(4, 4, 4, 4)
+        top = QHBoxLayout()
+        from PySide6.QtWidgets import QLabel
+        self.info = QLabel("The profiler is off. Turn it on with Simulation > Profile (the simulation restarts; it "
+                           "runs about 25 % slower).")
+        self.info.setWordWrap(True)
+        top.addWidget(self.info, 1)
+        self.enable = QPushButton("Turn on")
+        self.enable.clicked.connect(self.enableRequested.emit)
+        self.reset = QPushButton("Reset")
+        self.reset.setToolTip("Count from now on (to look at one phase: press, then do the thing)")
+        self.reset.clicked.connect(self.resetRequested.emit)
+        top.addWidget(self.enable)
+        top.addWidget(self.reset)
+        lay.addLayout(top)
+        self.table = QTreeWidget()
+        self.table.setHeaderLabels(["Function", "Share", "Instructions"])
+        self.table.setRootIsDecorated(False)
+        self.table.setFont(QFont(MONO, 9))
+        self.table.setColumnWidth(0, 420)
+        lay.addWidget(self.table, 1)
+        self.set_profile(None)
+
+    def set_profile(self, p: dict | None) -> None:
+        on = bool(p and p.get("available"))
+        self.enable.setVisible(not on)
+        self.reset.setEnabled(on)
+        self.table.setVisible(on)
+        if not on:
+            return
+        total = p.get("total_instructions", 0)
+        self.info.setText(f"{total:,} instructions counted. The functions the CPU spends its time in, busiest first "
+                          "(time spent idle or asleep is not counted).")
+        self.table.clear()
+        for f in p.get("functions", []):
+            it = QTreeWidgetItem([f["function"], f"{f['percent']:.2f} %", f"{f['instructions']:,}"])
+            it.setTextAlignment(1, Qt.AlignRight | Qt.AlignVCenter)
+            it.setTextAlignment(2, Qt.AlignRight | Qt.AlignVCenter)
+            self.table.addTopLevelItem(it)

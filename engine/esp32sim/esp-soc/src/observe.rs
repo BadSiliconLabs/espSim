@@ -66,6 +66,8 @@ pub trait Observer<S: Soc> {
     fn on_mmio(&mut self, _cx: &Ctx, _pc: u32, _addr: u32, _value: u32, _write: bool) {}
     fn on_gpio(&mut self, _cycle: u64, _pin: u8, _level: bool) {}
     fn on_round(&mut self, _cx: &Ctx) {}
-    /// The end-of-run report (files are written here too).
+    /// The end-of-run report (files are written here too); espSim also asks for it during a run.
     fn report(&mut self, _cx: &Ctx) -> String { String::new() }
+    /// Start counting again (espSim's profile "reset").
+    fn reset(&mut self) {}
 }

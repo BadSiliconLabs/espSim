@@ -373,13 +373,13 @@ class Workspace:
     def set_sim_config(self, wifi: list | None = None, hostfwd: list | None = None, console: str | None = None,
                        flash_mb: int | None = None, psram_mb: int | None = None, extra_args: list | None = None,
                        ble: bool | None = None, ble_nearby: list | None = None, wifi_nearby: list | None = None,
-                       origin: str = "user") -> dict:
+                       profile: bool | None = None, origin: str = "user") -> dict:
         with self.lock:
             p = self._need_project()
             s = p.data["sim"]
             for k, v in (("wifi", wifi), ("hostfwd", hostfwd), ("console", console), ("flash_mb", flash_mb),
                          ("psram_mb", psram_mb), ("extra_args", extra_args), ("ble", ble), ("ble_nearby", ble_nearby),
-                         ("wifi_nearby", wifi_nearby)):
+                         ("wifi_nearby", wifi_nearby), ("profile", profile)):
                 if v is not None:
                     s[k] = v
             self.save_project(origin, "circuit")
@@ -590,6 +590,7 @@ class Workspace:
         opt = SimOptions(chip=p.board.chip, flash_mb=flash_mb, flash_image=flash_image, psram_mb=s.get("psram_mb") if s.get("psram_mb") is not None else p.board.psram_mb,
                          console=self._console(p, s.get("console", "auto")), wifi=s.get("wifi", []), hostfwd=hostfwd,
                          extra_args=list(s.get("extra_args", [])) + list(getattr(self, "sim_extra_args", [])),
+                         profile=bool(s.get("profile")),
                          ble=bool(s.get("ble")), ble_nearby=s.get("ble_nearby", []), wifi_nearby=s.get("wifi_nearby", []))
         names = {g: ", ".join(v) for g, v in p.pin_map().items()}
         sess = SimSession(fw, circuit, opt, names)
@@ -1189,6 +1190,17 @@ class Workspace:
         self._sess().send({"t": "wifi_conditions", "signal": "" if sig is None else sig, "loss": loss})
         self.log(origin, "fault", f"Wi-Fi signal {'-40 (default)' if sig is None else sig} dBm, {loss} % packets lost")
         return {"signal_dbm": sig if sig is not None else -40, "loss_pct": loss}
+
+    def profile(self, reset: bool = False, origin: str = "user") -> dict:
+        """Where the firmware spends its CPU time: functions by their share of the instructions executed since the
+        start (or the last reset). Needs the profiler on (set_sim_config(profile=True), then a restart)."""
+        r = self._sess().profile(reset=reset)
+        if not r["available"]:
+            raise WorkspaceError("the profiler is off: turn it on (Simulation > Profile, or set_sim_config profile=true) "
+                                 "and restart the simulation")
+        if reset:
+            self.log(origin, "profile", "counts reset")
+        return r
 
     def brownout(self, origin: str = "user") -> dict:
         """The supply sags below the brown-out level: the detector's message, then a reset with the brown-out cause

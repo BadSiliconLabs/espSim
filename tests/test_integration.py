@@ -2032,3 +2032,32 @@ def test_espnow_between_boards(tmp_path):
         assert System.mac_for("remote") != System.mac_for("lamp")
     finally:
         s.stop()
+
+
+def test_profiler_finds_the_busy_function(ws, tmp_path):
+    """The profiler (set_sim_config(profile=True)): the function that burns the CPU comes out on top; reset starts
+    counting again; without the profiler the request says how to turn it on."""
+    from espsim.service import WorkspaceError
+    ws.new_project(str(tmp_path / "prof"), template="blink")
+    ws.set_sim_config(hostfwd=[])
+    ws.write_file("sketch/sketch.ino", r'''
+volatile uint32_t sink;
+void __attribute__((noinline)) busyWork() { for (uint32_t i = 0; i < 200000; i++) sink += i * 7; }
+void setup() { Serial.begin(115200); Serial.println("profiling"); }
+void loop() { busyWork(); delay(1); }
+''')
+    assert ws.build()["ok"]
+    ws.start_sim()
+    ws.run_for(1.0)
+    with pytest.raises(WorkspaceError):
+        ws.profile()
+    ws.stop_sim()
+    ws.set_sim_config(profile=True)
+    ws.start_sim()
+    ws.run_for(2.0)
+    p = ws.profile()
+    top = p["functions"][0]
+    assert top["function"].startswith("busyWork") and top["percent"] > 50, p["functions"][:5]
+    assert p["total_instructions"] > 1_000_000
+    ws.profile(reset=True)
+    assert ws.profile()["total_instructions"] < p["total_instructions"]

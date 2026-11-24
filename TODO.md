@@ -23,7 +23,8 @@ Roughly in order of priority. espOS has its own list in `examples/espos/TODO.md`
 - [x] **High-DPI icons:** pre-rendered at every pixel size 1x to 3x displays need (exact matches, no blur).
 - [x] Stretch: two boards in one project, wired by UART; ESP-NOW between them (system.json, headless).
 - [x] Systems in the app: File > Open system, a window per board side by side, Run all boards.
-- [ ] A GDB server (breakpoints in VS Code).
+- [x] A CPU profiler (Profile tab, `profile` tool).
+- [ ] A GDB server (breakpoints in VS Code): the engine has breakpoints (`--break`), but they end the run.
 
 ## Before going public
 
@@ -167,7 +168,7 @@ Done so far from this list: `cardkb` (M5Stack CardKB keyboard), `max30102` (puls
       (Simulation > Power estimate, `power_estimate` over MCP).
 - [ ] **Debugging:** a GDB server for the simulated chip (breakpoints in VS Code), and crash backtraces decoded with
       source lines.
-- [ ] **Coverage and profiling:** which functions run and how long they take.
+- [x] **Profiling** (2026-11-24): the Profile tab, by function. Coverage: not yet.
 - [x] **Recorded tests:** Simulation > Record a test (`record_test`, `save_recorded_test`): the inputs with their
       times, written as a pytest file that replays them and checks the firmware's last lines.
 - [x] Screen checks in recorded tests (each display at the end, compared with a saved picture).

@@ -57,6 +57,10 @@ ADC, a weak Wi-Fi signal (seen in scans and `WiFi.RSSI()`), lost packets (TCP re
 the network still works), a brown-out (the detector's message, then a reset with `ESP_RST_BROWNOUT`); per part, an
 I2C chip that stops answering and an SD card whose writes fail.
 
+**Profiler** (Simulation > Profile, the Profile tab; `profile` for agents): which functions the CPU spends its
+time in, by their share of the instructions run, refreshed live; Reset counts from now on. It restarts the
+simulation with the engine's block profiler, about 25 % slower at full speed.
+
 **Build cache:** a finished build is kept by what went into it (the sketch folder, board options, core and
 libraries) in `~/.cache/espsim/builds` (the last 30). Building the same sources again, in this project or a copy of
 it, takes no time. `ESPSIM_BUILD_CACHE=0` turns it off; Clean build always compiles.

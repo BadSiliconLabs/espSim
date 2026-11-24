@@ -114,6 +114,12 @@ class MainWindow(QMainWindow):
         self.plotter = Plotter()
         self.bottom.addTab(self.plotter, icon("wave-square"), "Plotter")
         self.bottom.addTab(self.activity, icon("activity"), "Activity")
+        from .panels import ProfileView
+        self.profile_view = ProfileView()
+        self.profile_view.resetRequested.connect(lambda: self.ws.session and self._safe(lambda: self.ws.profile(reset=True)))
+        self.profile_view.enableRequested.connect(lambda: self.a_profile.setChecked(True))
+        self.bottom.addTab(self.profile_view, icon("cpu"), "Profile")
+        self._profile_at = 0.0
 
         def dock(title, w, area, name):
             d = QDockWidget(title, self)
@@ -229,6 +235,9 @@ class MainWindow(QMainWindow):
         self.a_pause = A("Pause", "player-pause", "F6", self.toggle_pause, checkable=True)
         self.a_reset = A("Reset board (EN)", "power", "Ctrl+R", lambda: self._safe(self.ws.reset))
         self.a_runfor = A("Run for...", "player-track-next", None, self.run_for)
+        self.a_profile = A("Profile", "cpu", None, None, "Count where the CPU's time goes, by function (restarts the "
+                           "simulation; about 25 % slower). The Profile tab shows it.", checkable=True)
+        self.a_profile.toggled.connect(self._set_profiling)
         self.a_erase = A("Erase simulated flash", "eraser", None, self._erase_flash,
                          "Forget the board's flash (saved settings, LittleFS files); SD images are kept")
         self.a_shot = A("Screenshot", "camera", "F9", self.screenshot, "Save a picture of the board")
@@ -281,7 +290,8 @@ class MainWindow(QMainWindow):
         b.addAction(self.a_libs)
         b.addAction(self.a_menuconfig)
         s = m.addMenu("&Simulation")
-        for a in (self.a_run, self.a_run_all, self.a_pause, self.a_restart, self.a_stop, self.a_reset, self.a_runfor, self.a_erase):
+        for a in (self.a_run, self.a_run_all, self.a_pause, self.a_restart, self.a_stop, self.a_reset, self.a_runfor, self.a_erase,
+                  self.a_profile):
             s.addAction(a)
         nz = s.addMenu("ADC noise")
         for mv in (0, 5, 20, 100):
@@ -366,6 +376,10 @@ class MainWindow(QMainWindow):
         idf = has and self.ws.project.framework == "esp-idf"
         self.a_libs.setEnabled(has and not idf)
         self.a_run_all.setEnabled(bool(self.system))
+        self.a_profile.blockSignals(True)
+        self.a_profile.setChecked(bool(has and self.ws.project.data["sim"].get("profile")))
+        self.a_profile.setEnabled(has)
+        self.a_profile.blockSignals(False)
         self.a_agent.setEnabled(self.rpc is not None)
         self.a_menuconfig.setEnabled(idf)
         if has:
@@ -379,10 +393,32 @@ class MainWindow(QMainWindow):
             self.st_sim.setText("simulation stopped")
         self.st_agent.setText(f"agent: {self.agent_calls} calls" if self.agent_calls else "agent: idle")
 
+    def _set_profiling(self, on: bool) -> None:
+        if not self.ws.project or bool(self.ws.project.data["sim"].get("profile")) == on:
+            return
+        self._safe(lambda: self.ws.set_sim_config(profile=on))
+        if self.ws.session and self.ws.session.running:
+            self.run(restart=True)
+        if on:
+            self.d_bottom.show()
+            self.bottom.setCurrentWidget(self.profile_view)
+
+    def _refresh_profile(self) -> None:
+        import time as _time
+        if self.bottom.currentWidget() is not self.profile_view or _time.time() - self._profile_at < 2.0:
+            return
+        self._profile_at = _time.time()
+        s = self.ws.session
+        if not (s and s.running and s.opt.profile):
+            self.profile_view.set_profile(None)
+            return
+        run_async(lambda: s.profile(), self.profile_view.set_profile, lambda e: print("profile refresh:", e))
+
     def _tick(self) -> None:
         s = self.ws.session
         if not s:
             return
+        self._refresh_profile()
         self.circuit.update_live(s)
         text, off = s.serial_text(self._serial_off)
         if text:
@@ -452,7 +488,8 @@ class MainWindow(QMainWindow):
             self.analyzer.set_session(s, s.pin_names)
             self.browser.set_targets(s.opt.hostfwd, s.port)       # the ports really used (a busy one moves)
             self.a_pause.setChecked(False)
-            self.bottom.setCurrentWidget(self.console)
+            if self.bottom.currentWidget() is not self.profile_view:     # someone watching the profile keeps it
+                self.bottom.setCurrentWidget(self.console)
             self.update_state()
         elif kind == "sim_stopped":
             self.audio.close()

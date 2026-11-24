@@ -204,6 +204,17 @@ impl<S: Soc> Machine<S> {
                 }
                 // {"t":"brownout"}: the supply sagged below the brown-out level: the message ESP-IDF's detector prints, then a
                 // reset with the brown-out cause (esp_reset_reason() == ESP_RST_BROWNOUT, the ROM shows BROWNOUT_RST)
+                // espSim's profiler (--profile-blocks): {"t":"profile","reset":true|false} answers with the report so far
+                "profile" => {
+                    let reset = matches!(field("reset").as_deref(), Some("1" | "true"));
+                    let cx = crate::observe::Ctx { symbols: &self.symbols, cycles: self.bus.cycles(), cpu_hz: S::CPU_HZ };
+                    let mut text = String::new();
+                    let mut found = false;
+                    for o in &mut self.observers {
+                        if o.name() == "profile-blocks" { found = true; text += &o.report(&cx); if reset { o.reset(); } }
+                    }
+                    w.send_text(&format!("{{\"t\":\"profile\",\"available\":{},\"text\":\"{}\"}}", found, json_escape(&text)));
+                }
                 // {"t":"air","hex":...}: a frame another simulated board sent (ESP-NOW), heard next
                 "air" => {
                     if let Some(raw) = crate::web::hex_decode(&field("hex").unwrap_or_default()) {

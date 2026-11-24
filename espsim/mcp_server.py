@@ -192,14 +192,15 @@ def set_board(board: str) -> str:
 @mcp.tool()
 def set_sim_config(wifi: list[dict] | None = None, hostfwd: list[str] | None = None, flash_mb: int | None = None,
                    psram_mb: int | None = None, wifi_nearby: list[dict] | None = None, ble: bool | None = None,
-                   ble_nearby: list[dict] | None = None) -> str:
+                   ble_nearby: list[dict] | None = None, profile: bool | None = None) -> str:
     """Simulation settings. wifi: access points the firmware can join, e.g. [{"ssid": "espsim", "psk": "espsim-pass"}]
     (DHCP, DNS, NTP and NAT to the real network). hostfwd: ["8080:80"] exposes the firmware's port 80 on localhost:8080.
     wifi_nearby: networks a scan sees but can't join, [{"ssid": "Home", "chan": 6, "rssi": -70, "secure": 1}].
     ble: the virtual Bluetooth LE controller (S3, C3, C6); ble_nearby: devices a BLE scan hears,
-    [{"name": "Thermo", "rssi": -60}] or [{"adv": "hex advertising data", "rssi": -50}]."""
+    [{"name": "Thermo", "rssi": -60}] or [{"adv": "hex advertising data", "rssi": -50}].
+    profile: run the CPU profiler from the next start (see the profile tool)."""
     return _j(B.call("set_sim_config", wifi=wifi, hostfwd=hostfwd, flash_mb=flash_mb, psram_mb=psram_mb,
-                     wifi_nearby=wifi_nearby, ble=ble, ble_nearby=ble_nearby))
+                     wifi_nearby=wifi_nearby, ble=ble, ble_nearby=ble_nearby, profile=profile))
 
 
 @mcp.tool()
@@ -535,6 +536,14 @@ def wifi_conditions(signal_dbm: float | None = None, loss_pct: float = 0) -> str
     lost each way (0-100). The firmware sees the signal in scans and WiFi.RSSI(); lost packets mean TCP retries and
     UDP/DNS timeouts. Joining the network always works."""
     return _j(B.call("wifi_conditions", signal_dbm=signal_dbm, loss_pct=loss_pct))
+
+
+@mcp.tool()
+def profile(reset: bool = False) -> str:
+    """Where the firmware spends its CPU time: the busiest functions with their share of the instructions run since
+    the simulation started (or the last reset=True). Needs the profiler: set_sim_config(profile=True) and restart
+    (it makes the engine about 25 % slower). Use it to find what makes a sketch slow or keeps the CPU from sleeping."""
+    return _j(B.call("profile", reset=reset))
 
 
 @mcp.tool()

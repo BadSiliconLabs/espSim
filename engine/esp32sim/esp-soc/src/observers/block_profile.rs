@@ -12,6 +12,7 @@ impl<S: Soc> Observer<S> for BlockProfile {
     fn wants(&self) -> Wants { Wants::BLOCK }
     fn on_modeled_run(&mut self) { self.modeled = true; }
     fn on_block(&mut self, _cx: &Ctx, _core: usize, pc: u32, insns: u32) { *self.by_pc.entry(pc).or_insert(0) += insns as u64; }
+    fn reset(&mut self) { self.by_pc.clear(); }
     fn report(&mut self, cx: &Ctx) -> String {
         if self.modeled { return "[profile-blocks] unavailable during modeled single-step execution\n".into(); }
         // fold block starts into their symbols; a block never crosses a symbol in practice

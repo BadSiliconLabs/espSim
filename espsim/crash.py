@@ -109,6 +109,20 @@ def addr2line_for(chip: str) -> Path | None:
     return None
 
 
+def demangle(names: list[str], chip: str) -> list[str]:
+    """C++ symbol names readable (_Z8busyWorkv -> busyWork()), with the toolchain's c++filt; unchanged if missing."""
+    tool = addr2line_for(chip)
+    filt = tool.with_name(tool.name.replace("addr2line", "c++filt")) if tool else None
+    if not names or filt is None or not filt.exists():
+        return list(names)
+    try:
+        r = subprocess.run([str(filt)], input="\n".join(names) + "\n", capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return list(names)
+    out = r.stdout.splitlines()
+    return out if len(out) == len(names) else list(names)
+
+
 def decode(addrs: list[str], elf: Path | None, chip: str) -> list[Frame]:
     """Each address as function, file and line (inlined callers too). Unknown addresses stay as they are."""
     tool = addr2line_for(chip)

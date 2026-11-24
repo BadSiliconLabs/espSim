@@ -62,6 +62,7 @@ class SimOptions:
     flash_mb: int | None = None
     psram_mb: int | None = None
     console: str = "both"                       # resolved ("auto" is decided by the workspace)
+    profile: bool = False                       # the engine's block profiler (about 25 % slower at full speed)
     wifi: list = field(default_factory=list)          # [{"ssid": .., "psk": ..}]
     hostfwd: list = field(default_factory=list)       # ["8080:80"]
     ble: bool = False                                  # the engine's virtual BLE controller (needs the app ELF)
@@ -152,6 +153,8 @@ class SimSession:
         cmd = [str(paths.engine_binary()), "--chip", o.chip, "--boot", "rom", "--console", o.console, "--no-dump"]
         if _engine_supports("--exit-with-parent"):             # no engine left running if espSim crashes
             cmd.append("--exit-with-parent")
+        if o.profile:
+            cmd.append("--profile-blocks")
         if o.flash_image:
             cmd += ["--flash-image", str(o.flash_image)]
         else:
@@ -326,6 +329,10 @@ class SimSession:
                 self._cond.notify_all()
             self.signals.advance(self.sim_time)
             self._emit("stat", j)
+        elif t == "profile":
+            with self._cond:
+                self._profile_reply = j
+                self._cond.notify_all()
         elif t == "air":                                   # an ESP-NOW frame for other boards (a system)
             try:
                 self._emit("air", bytes.fromhex(j.get("hex", "")))
@@ -553,6 +560,34 @@ class SimSession:
 
     def reset(self) -> None:
         self.send({"t": "reset"})
+
+    def profile(self, reset: bool = False, timeout: float = 5.0) -> dict:
+        """Where the CPU's instructions went since the start (or the last reset), by function."""
+        with self._cond:
+            self._profile_reply = None
+        self.send({"t": "profile", "reset": "true" if reset else "false"})
+        deadline = time.time() + timeout
+        with self._cond:
+            while getattr(self, "_profile_reply", None) is None and time.time() < deadline and self.running:
+                self._cond.wait(0.1)
+            j = getattr(self, "_profile_reply", None)
+        if not j:
+            raise RuntimeError("the engine did not answer the profile request")
+        if not j.get("available"):
+            return {"available": False, "functions": [], "total_instructions": 0}
+        funcs, total = [], 0
+        for line in j.get("text", "").splitlines():
+            m = re.match(r"\[profile-blocks\] top \d+ functions of (\d+) instructions", line)
+            if m:
+                total += int(m.group(1))
+                continue
+            m = re.match(r"\s*([\d.]+)%\s+(\d+)\s+(.+)$", line)
+            if m:
+                funcs.append({"function": m.group(3).strip(), "percent": float(m.group(1)), "instructions": int(m.group(2))})
+        from .crash import demangle
+        for f, name in zip(funcs, demangle([f["function"] for f in funcs], self.opt.chip)):
+            f["function"] = name
+        return {"available": True, "functions": funcs, "total_instructions": total}
 
     def air_input(self, frame: bytes) -> None:
         """A frame another simulated board sent (ESP-NOW), heard by this one's radio next."""
