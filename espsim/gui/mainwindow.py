@@ -8,7 +8,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QSettings, Qt, QTimer, QUrl
 from PySide6.QtGui import QAction, QDesktopServices, QIcon, QKeySequence
-from PySide6.QtWidgets import (QApplication, QComboBox, QDockWidget, QFileDialog, QLabel, QMainWindow, QMessageBox,
+from PySide6.QtWidgets import (QApplication, QComboBox, QDockWidget, QFileDialog, QInputDialog, QLabel, QMainWindow, QMessageBox,
                                QTabWidget, QToolBar, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from .. import __version__, catalog, flasher
@@ -44,10 +44,13 @@ firmware's page in the Browser tab.</li>
 watchpoints, from the toolchain's GDB or VS Code (File &gt; Set up VS Code writes launch.json and IntelliSense).</li>
 <li><b>Profile</b>: Simulation &gt; Profile shows in the Profile tab which functions use the CPU; its checkbox marks
 the lines that ran (green) and never ran (red) in the editor.</li>
-<li><b>Faults</b>: Properties with nothing selected: ADC noise, a weak Wi-Fi signal, lost packets, a brown-out;
-per part, an I2C chip that stops answering or an SD card whose writes fail.</li>
-<li><b>Several boards</b>: File &gt; Open system opens a folder with <code>system.json</code>: every board in its own
-window, wired by UART or ESP-NOW; Shift+F5 runs them all.</li>
+<li><b>The board</b>: click it (or the empty canvas) for its properties: chip, clock, memory, GPIOs, ADC and
+reserved pins; and the faults: ADC noise, a weak Wi-Fi signal, lost packets, a brown-out; per part, an I2C chip that
+stops answering or an SD card whose writes fail.</li>
+<li><b>Several boards</b>: File &gt; New system makes boards that work together, each with its own sketch; File &gt;
+Open system opens one (a folder with <code>system.json</code>): every board in its own window, linked by UART,
+ESP-NOW or a shared Wi-Fi network (an address each: TCP, UDP, HTTP between them). File &gt; Edit system adds boards
+and links; Ctrl+Shift+F5 runs them all.</li>
 <li><b>Scripts and CI</b>: <code>./espsim.sh run PROJECT --expect REGEX</code> builds, runs and exits 0 or 1, no
 window needed.</li>
 <li><b>Hardware</b>: the Hardware tab flashes the same build to a real board and opens its serial monitor.</li>
@@ -63,6 +66,8 @@ class MainWindow(QMainWindow):
         self.board_name = board_name
         self.system = None                     # an open system (espsim.system.System), on its first window
         self.system_windows: list = []         # that system's other boards' windows
+        self.system_of = None                  # the system this window's board is in (any of its windows)
+        self.system_owner = None               # the window that opened it (holds `system`)
         self.setWindowTitle("espSim")
         self.resize(1500, 950)
         self.settings = QSettings("espsim", "espsim")
@@ -150,6 +155,7 @@ class MainWindow(QMainWindow):
         # signals from the widgets
         c = self.circuit
         c.partSelected.connect(self.select_part)
+        c.boardSelected.connect(lambda: self.select_part(None))
         c.partMoved.connect(lambda pid, x, y: self._safe(lambda: self.ws.update_part(pid, x=int(x), y=int(y), layout_only=True)))
         c.wireRequested.connect(lambda pid, pin, g: self._safe(lambda: self.ws.update_part(pid, pins={pin: None if g < 0 else g})))
         c.addRequested.connect(lambda t, x, y: self._add_part(t, int(x), int(y)))
@@ -164,6 +170,8 @@ class MainWindow(QMainWindow):
         c.encoderTurned.connect(lambda pid, n: self.ws.session and self.ws.session.running and self._safe(lambda: self.ws.turn_encoder(pid, n)))
         c.touched.connect(lambda pid, x, y, d: self.ws.session and self.ws.session.running and self._safe(lambda: self.ws.touch(pid, x, y, d)))
         ins = self.inspector
+        ins.system_info_fn = self._system_info
+        ins.editSystem.connect(self.edit_system)
         ins.pinChanged.connect(lambda pid, pin, g: self._safe(lambda: self.ws.update_part(pid, pins={pin: None if g < 0 else g})))
         ins.propChanged.connect(lambda pid, k, v: self._safe(lambda: self.ws.update_part(pid, props={k: v})))
         ins.idChanged.connect(self._rename)
@@ -232,7 +240,11 @@ class MainWindow(QMainWindow):
                           "Debugging through espSim's GDB server and IntelliSense for this project (.vscode)")
         self.a_open_system = A("Open system (several boards)...", "folder-open", None, self.open_system_dialog,
                                "A folder with system.json: every board in a window of its own, wired to each other")
-        self.a_run_all = A("Run all boards", "player-play", "Shift+F5", self.run_all_boards, "Start every board of the open system")
+        self.a_run_all = A("Run all boards", "player-play", "Ctrl+Shift+F5", self.run_all_boards, "Start every board of the open system")
+        self.a_new_system = A("New system (several boards)...", "file-plus", None, self.new_system,
+                              "Boards that work together, each with its own sketch, linked by UART, ESP-NOW or Wi-Fi")
+        self.a_edit_system = A("Edit system...", "settings", None, self.edit_system,
+                               "Add or remove boards, change the links between them")
         self.a_save = A("Save all", "device-floppy", "Ctrl+Shift+S", self.save_all)
         self.a_close = A("Close project", None, None, self.close_project)
         self.a_export = A("Share as zip...", "download", None, self.export_project, "The project in one zip file to share")
@@ -284,7 +296,7 @@ class MainWindow(QMainWindow):
 
         m = self.menuBar()
         f = m.addMenu("&File")
-        for a in (self.a_start, self.a_new, self.a_open, self.a_open_system):
+        for a in (self.a_start, self.a_new, self.a_open, self.a_new_system, self.a_open_system, self.a_edit_system):
             f.addAction(a)
         self.recent_menu = f.addMenu("Open recent")
         self.recent_menu.aboutToShow.connect(self._fill_recent)
@@ -396,7 +408,8 @@ class MainWindow(QMainWindow):
         self.d_parts.setEnabled(has)
         idf = has and self.ws.project.framework == "esp-idf"
         self.a_libs.setEnabled(has and not idf)
-        self.a_run_all.setEnabled(bool(self.system))
+        self.a_run_all.setEnabled(bool(self.system or self.system_of))
+        self.a_edit_system.setEnabled(bool(self.system_of))
         self.a_gdb.blockSignals(True)
         self.a_gdb.setChecked(bool(has and self.ws.project.data["sim"].get("gdb")))
         self.a_gdb.setEnabled(has)
@@ -742,6 +755,8 @@ class MainWindow(QMainWindow):
             elif kind == "new":
                 self.leave_system()
                 self.new_project()
+            elif kind == "new_system":
+                self.new_system()
             elif kind == "open_dialog":
                 self.open_project_dialog()
             elif kind == "system_dialog":
@@ -750,7 +765,7 @@ class MainWindow(QMainWindow):
                 self.import_project()
             elif kind == "wokwi":
                 self.import_wokwi()
-            if self.ws.project or kind in ("open", "system"):
+            if self.ws.project or kind in ("open", "system") or (kind == "new_system" and self.system):
                 return                                     # something is open (a cancelled dialog: back to the page)
 
     def open_system_dialog(self) -> None:
@@ -781,16 +796,25 @@ class MainWindow(QMainWindow):
             self.system_windows.append(w)
         sysm.attach({n: w.ws for n, w in windows.items()})
         self.system = sysm
+        for w in windows.values():
+            w.system_of, w.system_owner = sysm, self
+            w.update_state()
+            if w.ws.project:
+                w.inspector.show_project(w.ws.project, w.selected)
         screen = self.screen().availableGeometry() if self.screen() else None
         if screen:                                  # side by side
             width = screen.width() // len(windows)
             for i, w in enumerate(windows.values()):
                 w.setGeometry(screen.x() + i * width, screen.y(), width, screen.height())
         self.update_state()
-        self.statusBar().showMessage(f"system {sysm.root.name}: {len(windows)} boards, "
-                                     f"{len(sysm.links)} UART link(s), {len(sysm.espnow)} ESP-NOW group(s). Run all boards: Shift+F5", 15000)
+        self.statusBar().showMessage(f"system {sysm.root.name}: {len(windows)} boards, {len(sysm.links)} UART link(s), "
+                                     f"{len(sysm.espnow)} ESP-NOW group(s), {len(sysm.wifi)} Wi-Fi network(s). "
+                                     "Run all boards: Ctrl+Shift+F5", 15000)
 
     def run_all_boards(self) -> None:
+        if not self.system and self.system_owner is not None and self.system_owner is not self:
+            self.system_owner.run_all_boards()
+            return
         if not self.system:
             self.run()
             return
@@ -808,6 +832,61 @@ class MainWindow(QMainWindow):
         for w in list(self.system_windows):
             w.close()
         self.system_windows, self.system, self.board_name = [], None, None
+        self.system_of = self.system_owner = None
+        self.update_state()
+
+    def _system_info(self) -> dict | None:
+        """This board's place in the open system, for its Properties."""
+        s = self.system_of
+        if not s or not self.board_name or self.board_name not in s.boards:
+            return None
+        from .system_editor import links_of
+        net = s.network_of(self.board_name)
+        return {"system": s.root.name, "name": self.board_name, "mac": s.mac_for(self.board_name),
+                "ip": s.ip_for(self.board_name), "ssid": net["ssid"] if net else None,
+                "links": links_of(self.board_name, s.data.get("links") or [])}
+
+    def new_system(self) -> None:
+        """A new system: a folder, then its boards and links in the system editor."""
+        name, ok = QInputDialog.getText(self, "New system", "The system's name (a folder of that name is made):",
+                                        text="my_system")
+        if not ok or not name.strip():
+            return
+        base = QFileDialog.getExistingDirectory(self, "Where the system's folder goes", str(Path.home() / "espsim-projects"))
+        if not base:
+            return
+        root = Path(base) / name.strip()
+        if (root / "system.json").exists() or (root.exists() and any(root.iterdir())):
+            QMessageBox.warning(self, "New system", f"{root} exists and is not empty: pick another name or place.")
+            return
+        from .system_editor import SystemEditor
+        root.mkdir(parents=True, exist_ok=True)
+        dlg = SystemEditor(root, self, new=True)
+        dlg.exec()
+        if dlg.saved:
+            self.open_system(str(root))
+        elif not any(root.iterdir()):
+            root.rmdir()
+
+    def edit_system(self) -> None:
+        s = self.system_of
+        if not s:
+            return
+        owner = self.system_owner or self
+        for w in [owner] + owner.system_windows:          # the editor may change projects: save what is open
+            if w.ws.project:
+                w.save_all()
+        from .system_editor import SystemEditor
+        dlg = SystemEditor(s.root, self)
+        dlg.exec()
+        if dlg.saved:
+            running = any(w.ws.session and w.ws.session.running for w in [owner] + owner.system_windows)
+            for w in [owner] + owner.system_windows:
+                if w.ws.session:
+                    w._safe(w.ws.stop_sim)
+            owner.open_system(str(s.root))
+            if running:
+                owner.run_all_boards()
 
     def new_project(self) -> None:
         dlg = NewProjectDialog(self)

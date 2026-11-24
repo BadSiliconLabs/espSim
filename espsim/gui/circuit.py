@@ -82,9 +82,24 @@ class BoardItem(QGraphicsObject):
         self.hover_gpio: int | None = None
         self.setZValue(-1)
         self.setAcceptHoverEvents(True)
+        self.setFlag(QGraphicsItem.ItemIsSelectable, True)
+        self.setToolTip("The board: click to see its properties")
 
     def boundingRect(self) -> QRectF:
         return QRectF(-40, -10, self.w + 80, self.h + 20)
+
+    def shape(self):
+        from PySide6.QtGui import QPainterPath
+        path = QPainterPath()
+        path.addRect(QRectF(-6, -6, self.w + 12, self.h + 12))     # the board itself, not the label margins
+        return path
+
+    def mousePressEvent(self, e) -> None:
+        if e.button() == Qt.LeftButton and self.gpio_at(e.scenePos()) is None:
+            views = self.scene().views() if self.scene() else []
+            if views and hasattr(views[0], "boardSelected"):
+                views[0].boardSelected.emit()
+        super().mousePressEvent(e)
 
     def pin_pos(self, gpio: int) -> QPointF | None:
         s = str(gpio)
@@ -104,6 +119,10 @@ class BoardItem(QGraphicsObject):
 
     def paint(self, p: QPainter, opt, widget=None) -> None:
         p.setRenderHint(QPainter.Antialiasing)
+        if self.isSelected():                                    # the selection: a halo around the board
+            p.setPen(QPen(QColor("#2f7de1"), 3, Qt.DashLine))
+            p.setBrush(Qt.NoBrush)
+            p.drawRoundedRect(QRectF(-5, -5, self.w + 10, self.h + 10), 9, 9)
         p.setPen(QPen(QColor("#1d3d24"), 1.5))
         p.setBrush(QColor("#2f6b3a"))
         p.drawRoundedRect(QRectF(0, 0, self.w, self.h), 6, 6)
@@ -813,6 +832,7 @@ class PartItem(QGraphicsObject):
 
 class CircuitView(QGraphicsView):
     partSelected = Signal(str)
+    boardSelected = Signal()                     # the board (or the empty canvas) was clicked
     partMoved = Signal(str, float, float)
     wireRequested = Signal(str, str, int)        # part, pin name, gpio (-1 = disconnect)
     addRequested = Signal(str, float, float)
@@ -1017,6 +1037,8 @@ class CircuitView(QGraphicsView):
     def select(self, pid: str | None) -> None:
         for k, it in self.items_by_id.items():
             it.setSelected(k == pid)
+        if self.board is not None:
+            self.board.setSelected(not pid)
 
     def highlight(self, pid: str | None) -> None:
         """Mark a part (e.g. the one under the mouse in a wiring menu) and bring it into view."""
@@ -1049,6 +1071,11 @@ class CircuitView(QGraphicsView):
                 self.board.update()
             return
         super().mouseMoveEvent(e)
+
+    def mousePressEvent(self, e) -> None:
+        if e.button() == Qt.LeftButton and self.itemAt(e.position().toPoint()) is None:
+            self.boardSelected.emit()                  # a click on the empty canvas: back to the board
+        super().mousePressEvent(e)
 
     def mouseReleaseEvent(self, e) -> None:
         if self._wire_from:

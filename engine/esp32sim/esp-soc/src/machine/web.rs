@@ -283,6 +283,13 @@ impl<S: Soc> Machine<S> {
                         *self.bus.irq_dirty() = true;
                     }
                 }
+                // {"t":"lan","hex":...}: an IPv4 packet another board on the shared subnet sent here
+                "lan" => {
+                    if let Some(raw) = crate::web::hex_decode(&field("hex").unwrap_or_default()) {
+                        self.bus.inject_lan_packet(&raw);
+                        *self.bus.irq_dirty() = true;
+                    }
+                }
                 "brownout" => {
                     w.send_text("{\"t\":\"serial\",\"src\":\"uart0\",\"data\":\"\\r\\nBrownout detector was triggered\\r\\n\\r\\n\"}");
                     self.button_reset = true;

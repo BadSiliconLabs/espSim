@@ -43,6 +43,10 @@ pub struct VirtualNet {
     /// clock at the first answer fixes it (read then, not at attach: the browser build gets the
     /// host's time from its page only once a run is going).
     pub epoch_us: Option<u64>,
+    /// the subnet is shared with other simulated boards: what is for them goes to `lan_out`
+    pub lan: bool,
+    pub lan_out: Vec<Vec<u8>>,
+    pub lan_packets: u64,
 }
 
 fn be16(b: &[u8]) -> u16 { u16::from_be_bytes([b[0], b[1]]) }
@@ -54,7 +58,8 @@ impl VirtualNet {
     pub fn new(log: bool) -> Self {
         VirtualNet { gw_mac: GATEWAY_MAC, gw_ip: [10, 0, 2, 2], dns_ip: [10, 0, 2, 3],
                      sta_ip: [10, 0, 2, 15], mask: [255, 255, 255, 0],
-                     log, nat: None, local_ntp: false, dhcp_acks: 0, dns_answers: 0, ntp_answers: 0, tcp_rejects: 0, arp_replies: 0, pings: 0, unhandled: 0, sta_mac: [0; 6], now_us: 0, epoch_us: None }
+                     log, nat: None, local_ntp: false, dhcp_acks: 0, dns_answers: 0, ntp_answers: 0, tcp_rejects: 0, arp_replies: 0, pings: 0, unhandled: 0, sta_mac: [0; 6], now_us: 0, epoch_us: None,
+                     lan: false, lan_out: Vec::new(), lan_packets: 0 }
     }
 
     /// Handle one Ethernet frame from the station; returns frames to send back to it.
@@ -109,6 +114,9 @@ impl VirtualNet {
         }
         let mut sip = [0u8; 4]; sip.copy_from_slice(&p[12..16]);
         let mut dip = [0u8; 4]; dip.copy_from_slice(&p[16..20]);
+        if self.lan {
+            if let Some(out) = self.lan_route(&p[..total], proto, body, &dip) { return out; }
+        }
         match proto {
             17 if body.len() >= 8 && be16(&body[2..4]) == 67 => self.dhcp(&body[8..], src),
             17 if body.len() >= 8 && self.local_ntp && be16(&body[2..4]) == 123 => self.ntp(&body[8..], src, &sip, &dip, be16(&body[0..2])),
@@ -141,6 +149,32 @@ impl VirtualNet {
             }
             _ => { self.unhandled += 1; if self.log { eprintln!("[net] ignoring IPv4 proto {} ({} bytes)", proto, p.len()); } Vec::new() }
         }
+    }
+
+    /// On a shared subnet: a packet for another address on it (not the gateway's or the DNS's) goes out to
+    /// the other boards whole; a UDP broadcast (not DHCP) goes out too and is handled here as well.
+    /// None: not for the other boards, handle it here.
+    fn lan_route(&mut self, packet: &[u8], proto: u8, body: &[u8], dip: &[u8; 4]) -> Option<Vec<Vec<u8>>> {
+        let on_subnet = (0..4).all(|i| dip[i] & self.mask[i] == self.gw_ip[i] & self.mask[i]);
+        let bcast_subnet: [u8; 4] = std::array::from_fn(|i| self.gw_ip[i] | !self.mask[i]);
+        let broadcast = *dip == [255; 4] || *dip == bcast_subnet;
+        if broadcast {
+            let dhcp = proto == 17 && body.len() >= 8 && matches!(u16::from_be_bytes([body[2], body[3]]), 67 | 68);
+            if proto == 17 && !dhcp && self.lan_out.len() < 256 { self.lan_out.push(packet.to_vec()); self.lan_packets += 1; }
+            return None;
+        }
+        if on_subnet && *dip != self.gw_ip && *dip != self.dns_ip && *dip != self.sta_ip {
+            if self.lan_out.len() < 256 { self.lan_out.push(packet.to_vec()); self.lan_packets += 1; }
+            if self.log { eprintln!("[net] lan: {} bytes for {}.{}.{}.{}", packet.len(), dip[0], dip[1], dip[2], dip[3]); }
+            return Some(Vec::new());
+        }
+        None
+    }
+
+    /// An IPv4 packet from another board, as an Ethernet frame from the gateway to the station.
+    pub fn lan_frame(&self, packet: &[u8]) -> Vec<u8> {
+        let dst = if packet.len() >= 20 && (packet[16..20] == [255; 4] || packet[19] == 255) { [0xff; 6] } else { self.sta_mac };
+        ethernet(&dst, &self.gw_mac, 0x0800, packet)
     }
 
     /// BOOTP/DHCP: answer DISCOVER with OFFER and REQUEST with ACK.
@@ -332,6 +366,39 @@ mod tests {
         assert_eq!(reply.len(), 1);
         assert_eq!(&reply[0][38..], &request[4..]);
         assert_eq!(net.unhandled, 0);
+    }
+
+    #[test]
+    fn shared_subnet_sends_other_boards_packets_out_and_takes_theirs_in() {
+        let mut net = VirtualNet::new(false);
+        net.lan = true;
+        net.sta_ip = [10, 0, 2, 16];
+        net.sta_mac = [2, 9, 9, 9, 9, 9];
+        // to another board: out whole, nothing back here
+        let udp = udp_packet(&net.sta_ip, &[10, 0, 2, 15], 4000, 5000, b"hi");
+        let packet = ip_packet(17, &net.sta_ip, &[10, 0, 2, 15], &udp);
+        assert!(net.ipv4(&packet, &[2; 6]).is_empty());
+        assert_eq!(net.lan_out, vec![packet.clone()]);
+        // the gateway is still the gateway: an NTP question is answered here, not sent out
+        let ntp = udp_packet(&net.sta_ip, &net.gw_ip, 1234, 123, &[0x23; 48]);
+        assert_eq!(net.ipv4(&ip_packet(17, &net.sta_ip, &net.gw_ip, &ntp), &[2; 6]).len(), 1);
+        assert_eq!(net.lan_out.len(), 1);
+        // a UDP broadcast goes out too; a DHCP one does not
+        let b = udp_packet(&net.sta_ip, &[255; 4], 4000, 5000, b"all");
+        net.ipv4(&ip_packet(17, &net.sta_ip, &[255; 4], &b), &[2; 6]);
+        assert_eq!(net.lan_out.len(), 2);
+        let d = udp_packet(&[0; 4], &[255; 4], 68, 67, &[0; 240]);
+        net.ipv4(&ip_packet(17, &[0; 4], &[255; 4], &d), &[2; 6]);
+        assert_eq!(net.lan_out.len(), 2);
+        // a packet from another board arrives from the gateway's MAC, for this station
+        let f = net.lan_frame(&packet);
+        assert_eq!(&f[0..6], &net.sta_mac);
+        assert_eq!(&f[6..12], &net.gw_mac);
+        assert_eq!(&f[14..], &packet[..]);
+        // without the shared subnet nothing goes out
+        let mut alone = VirtualNet::new(false);
+        alone.ipv4(&packet, &[2; 6]);
+        assert!(alone.lan_out.is_empty());
     }
 
     #[test]

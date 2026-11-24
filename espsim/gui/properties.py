@@ -32,6 +32,7 @@ class Inspector(QScrollArea):
     sensorChanged = Signal(str, str, float)     # part, value name, value
     sdBrowse = Signal(str)
     partText = Signal(str, str, str)          # part id, what ("type" or "say"), the text
+    editSystem = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -39,6 +40,7 @@ class Inspector(QScrollArea):
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.project = None
         self.pid: str | None = None
+        self.system_info_fn = lambda: None      # this board's place in an open system (MainWindow._system_info)
         self._building = False
         self.inner = QWidget()
         self.setWidget(self.inner)
@@ -256,6 +258,62 @@ class Inspector(QScrollArea):
         return w
 
     # ------------------------------------------------------------------ board
+    @staticmethod
+    def _ranges(nums) -> str:
+        """1, 2, 3, 5, 7, 8 -> "1-3, 5, 7-8"."""
+        out, run = [], []
+        for n in sorted(nums):
+            if run and n == run[-1] + 1:
+                run.append(n)
+                continue
+            if run:
+                out.append(f"{run[0]}-{run[-1]}" if len(run) > 1 else str(run[0]))
+            run = [n]
+        if run:
+            out.append(f"{run[0]}-{run[-1]}" if len(run) > 1 else str(run[0]))
+        return ", ".join(out)
+
+    def _board_details(self, spec) -> QGroupBox:
+        box = QGroupBox("Board details")
+        f = QFormLayout(box)
+        def val(text, tip=None):
+            l = QLabel(text)
+            l.setWordWrap(True)
+            l.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            if tip:
+                l.setToolTip(tip)
+            return l
+        f.addRow("Chip", val(f"ESP32-{spec.chip.upper()}" if spec.chip != "esp32" else "ESP32",
+                             f"engine maturity: {spec.status}"))
+        f.addRow("CPU", val(f"{spec.cpu_hz // 1_000_000} MHz"))
+        f.addRow("Flash", val(f"{spec.flash_mb} MB"))
+        f.addRow("PSRAM", val(f"{spec.psram_mb} MB" if spec.psram_mb else "none"))
+        f.addRow("GPIOs", val(f"{len(spec.gpios)}: {self._ranges(spec.gpios)}"))
+        f.addRow("ADC pins", val(self._ranges(spec.adc) or "none"))
+        f.addRow("I2C default", val(f"SDA {spec.i2c_default[0]}, SCL {spec.i2c_default[1]}"))
+        if spec.spi_default:
+            f.addRow("SPI default", val(", ".join(f"{k.upper()} {v}" for k, v in spec.spi_default.items())))
+        if spec.reserved:
+            res = "\n".join(f"GPIO{g}: {why}" for g, why in sorted(spec.reserved.items()))
+            f.addRow("Take care", val(res))
+        f.addRow("Engine", val(spec.status, "stable: the chip is fully modelled; beta: most of it, see the README's known limits"))
+        return box
+
+    def _system_box(self, info: dict) -> QGroupBox:
+        box = QGroupBox(f"This board in the system \"{info['system']}\"")
+        f = QFormLayout(box)
+        f.addRow("Name", QLabel(info["name"]))
+        f.addRow("MAC address", QLabel(info["mac"]))
+        if info.get("ip"):
+            f.addRow("Network address", QLabel(f"{info['ip']} (Wi-Fi \"{info['ssid']}\")"))
+        links = QLabel("\n".join(info["links"]) or "no links")
+        links.setWordWrap(True)
+        f.addRow("Links", links)
+        b = QPushButton("Edit system...")
+        b.clicked.connect(lambda: self.editSystem.emit())
+        f.addRow("", b)
+        return box
+
     def _board_view(self) -> None:
         p = self.project
         g = QGroupBox("Board")
@@ -271,6 +329,10 @@ class Inspector(QScrollArea):
         f.addRow("Arduino FQBN", QLabel(p.fqbn))
         f.addRow("Sketch", QLabel(str(p.sketch_main().relative_to(p.root))))
         self.lay.addWidget(g)
+        self.lay.addWidget(self._board_details(p.board))
+        info = self.system_info_fn()
+        if info:
+            self.lay.addWidget(self._system_box(info))
 
         s = p.data["sim"]
         sim = QGroupBox("Simulation")

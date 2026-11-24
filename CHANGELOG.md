@@ -1,0 +1,40 @@
+# Changelog
+
+Each release is on the repository's Releases page as `espSim-VERSION.tar.xz` (with its SHA-256): unpack it and run
+`./start.sh`, which installs what is missing on the first run. `tools/release.sh VERSION` makes one.
+
+## 0.1.0
+
+The first published release.
+
+**Simulation**
+- ESP32-S3 (stable), classic ESP32, C3 and C6 (beta) running unmodified Arduino or ESP-IDF firmware, built for you.
+- 70+ parts: displays (ILI9341, ST7789, ST7735, GC9A01, SSD1306, SH1106, LCD1602/2004, MAX7219, TM1637), LEDs,
+  NeoPixels, buttons, switches, pots, servos, steppers, encoders, keypads, sensors (BME280, MPU6050, DHT22, DS18B20,
+  HC-SR04 and more), SD cards, a battery, Wi-Fi (DHCP, DNS, NTP, internet through the host, port forwards), BLE.
+- Several boards in one system, each with its own sketch, linked by UART, ESP-NOW or a shared Wi-Fi network (an
+  address each: TCP, UDP, HTTP, MQTT between boards). File > New system / Edit system make and change them in the app.
+- Light and deep sleep with timer, GPIO and UART wake; an energy meter (average current, battery life).
+- Faults on demand: ADC noise, a weak Wi-Fi signal, packet loss, brown-out, an I2C chip that stops answering, an SD
+  card whose writes fail.
+
+**Debugging**
+- Crashes decoded to function, file and line (Problems tab).
+- A GDB server (breakpoints, steps, watchpoints), and Set up VS Code for debugging from the editor.
+- A live profiler and line coverage in the editor's gutter.
+- Logic analyzer with UART/I2C/SPI decoding, VCD export, serial plotter.
+
+**The app**
+- A start page (recent projects, examples, new project or system, shared zips, Wokwi imports).
+- A circuit canvas wired by drag and drop; click the board for its properties (chip, memory, GPIOs, pins to take
+  care with); a code editor with syntax highlighting for C/C++, Lua, Python, JSON, CMake, Kconfig and more.
+- Flash the same build to a real board over USB.
+
+**Automation**
+- 83 MCP tools for AI agents (build, wire, run, press, read, screenshot, several boards).
+- `./espsim.sh run PROJECT --expect REGEX` for scripts and CI (exit codes, JUnit).
+- `./espsim.sh doctor` checks the installation.
+
+**Install**
+- `./start.sh` installs what is missing (apt, dnf, pacman or zypper), builds the engine and opens the start page.
+  espOS (examples/espos) is included when available; espSim works the same without it.

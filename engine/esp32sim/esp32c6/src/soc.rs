@@ -52,6 +52,8 @@ impl esp_soc::SocBus for SocBus {
     }
     fn take_air_frames(&mut self) -> Vec<Vec<u8>> { self.periph.wifi_mac.link.take_air() }
     fn inject_air_frame(&mut self, frame: &[u8]) -> bool { self.periph.wifi_mac.link.inject_air(frame) }
+    fn take_lan_packets(&mut self) -> Vec<Vec<u8>> { self.periph.wifi_mac.link.take_lan() }
+    fn inject_lan_packet(&mut self, packet: &[u8]) -> bool { self.periph.wifi_mac.link.inject_lan(packet) }
     fn add_wifi_ap(&mut self, cfg: esp_soc::wifi::ApConfig) -> Result<(), String> {
         self.periph.wifi_mac.link.add_ap(cfg, &self.debug)
     }

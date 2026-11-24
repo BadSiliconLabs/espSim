@@ -344,6 +344,11 @@ class SimSession:
             with self._cond:
                 self._blocks_reply = j.get("data", "")
                 self._cond.notify_all()
+        elif t == "lan":                                   # an IPv4 packet for another board on a shared network
+            try:
+                self._emit("lan", bytes.fromhex(j.get("hex", "")))
+            except ValueError:
+                pass
         elif t == "air":                                   # an ESP-NOW frame for other boards (a system)
             try:
                 self._emit("air", bytes.fromhex(j.get("hex", "")))
@@ -631,6 +636,10 @@ class SimSession:
     def air_input(self, frame: bytes) -> None:
         """A frame another simulated board sent (ESP-NOW), heard by this one's radio next."""
         self.send({"t": "air", "hex": bytes(frame).hex()})
+
+    def lan_input(self, packet: bytes) -> None:
+        """An IPv4 packet another board on the shared network sent to this one (or to everyone)."""
+        self.send({"t": "lan", "hex": bytes(packet).hex()})
 
     def uart_input(self, src: str, data: bytes) -> None:
         """Bytes arriving at a UART's RX pin (uart0, uart1, uart2), as from another board's TX."""

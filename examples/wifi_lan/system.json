@@ -1,0 +1,18 @@
+{
+  "espsim_system": 1,
+  "description": "Two boards on one Wi-Fi network: the client's button calls the server's web page, which switches its LED.",
+  "boards": {
+    "server": "server",
+    "client": "client"
+  },
+  "links": [
+    {
+      "wifi": [
+        "server",
+        "client"
+      ],
+      "ssid": "espsim",
+      "psk": ""
+    }
+  ]
+}

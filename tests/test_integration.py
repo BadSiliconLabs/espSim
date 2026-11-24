@@ -2034,6 +2034,44 @@ def test_espnow_between_boards(tmp_path):
         s.stop()
 
 
+def test_wifi_network_between_boards(tmp_path):
+    """examples/wifi_lan: two boards on one Wi-Fi network, each with its own address; the client finds the server by
+    its UDP broadcast and calls its web page over TCP; the server sees the client's address; the LED follows."""
+    import shutil
+    from espsim.system import System
+    root = tmp_path / "wifi_lan"
+    shutil.copytree(paths.ROOT / "examples" / "wifi_lan", root, ignore=shutil.ignore_patterns("build", ".espsim"))
+    s = System(root)
+    assert (s.ip_for("server"), s.ip_for("client")) == ("10.0.2.15", "10.0.2.16")
+    try:
+        s.start()
+        srv, cli = s.ws["server"], s.ws["client"]
+        assert srv.wait_serial(r"server at 10\.0\.2\.15", 60, since=0)["found"], srv.serial_read(0)["text"][-500:]
+        assert cli.wait_serial(r"found the server at 10\.0\.2\.15", 60, since=0)["found"], cli.serial_read(0)["text"][-500:]
+        cli.press("btn", ms=150)
+        assert cli.wait_serial(r"GET /toggle -> 200 on", 30, since=0)["found"], cli.serial_read(0)["text"][-500:]
+        assert srv.wait_serial(r"toggled by 10\.0\.2\.16: on", 10, since=0)["found"]
+        srv.run_for(0.1)
+        assert srv.sim_state()["parts"]["lamp"]["on"]
+        assert s.packets_carried >= 4
+    finally:
+        s.stop()
+
+
+def test_system_wifi_link_is_checked(tmp_path):
+    """A Wi-Fi link names known boards, two or more, and a board is on one shared network at most."""
+    import json, shutil
+    from espsim.system import System, SystemError_
+    root = tmp_path / "w"
+    shutil.copytree(paths.ROOT / "examples" / "wifi_lan", root, ignore=shutil.ignore_patterns("build", ".espsim"))
+    data = json.loads((root / "system.json").read_text())
+    for links in ([{"wifi": ["server"]}], [{"wifi": ["server", "nobody"]}],
+                  [{"wifi": ["server", "client"]}, {"wifi": ["client", "server"]}]):
+        (root / "system.json").write_text(json.dumps({**data, "links": links}))
+        with pytest.raises(SystemError_):
+            System(root)
+
+
 def test_profiler_finds_the_busy_function(ws, tmp_path):
     """The profiler (set_sim_config(profile=True)): the function that burns the CPU comes out on top; reset starts
     counting again; without the profiler the request says how to turn it on."""

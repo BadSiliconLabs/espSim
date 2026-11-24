@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# espSim + espOS in one go: the first run installs everything (system packages, Python, Rust,
+# espSim in one go: the first run installs everything (system packages, Python, Rust,
 # the simulation engine, arduino-cli and the ESP32 core, about 10 GB in all, inside this folder
 # except the system packages; Rust gets its own copy in tools/rust, whatever the system has), then
-# starts the espSim app on its start page (recent projects, the examples with espOS first, a new project).
+# starts the espSim app on its start page (recent projects, the examples, a new project). espOS (examples/espos,
+# a private git submodule) is fetched when the repository can reach it; espSim starts the same without it.
 #
 #   ./start.sh                 set up if needed, then the start page
-#   ./start.sh PROJECT_DIR     start with that project (examples/espos, ...)
+#   ./start.sh PROJECT_DIR     start with that project (examples/kitchen_sink, ...)
 #   ./start.sh --setup         run the setup again (updates), then start
 #   ./start.sh --setup-only    only the setup
 set -euo pipefail
@@ -139,9 +140,14 @@ if [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ]; then
   echo "No graphical display found (DISPLAY / WAYLAND_DISPLAY): run this from a desktop session."
   exit 1
 fi
-if [ -f .gitmodules ] && [ ! -e examples/espos/sketch ]; then
-  say "Fetching espOS (examples/espos, a git submodule)"
-  git submodule update --init examples/espos
+# espOS is optional: fetch it when it is missing and reachable, never stop over it (no git, no access to the
+# private repository, offline, or a release archive without the submodule)
+if [ -f .gitmodules ] && [ ! -e examples/espos/sketch ] && command -v git >/dev/null 2>&1 \
+   && git rev-parse --git-dir >/dev/null 2>&1; then
+  say "Fetching espOS (examples/espos, optional)"
+  if ! GIT_TERMINAL_PROMPT=0 timeout 120 git submodule update --init examples/espos >/dev/null 2>&1; then
+    echo "(espOS not fetched: no access or offline. espSim works without it; the other examples are all there.)"
+  fi
 fi
 if [ -n "$PROJECT" ]; then
   say "Starting espSim with $PROJECT"

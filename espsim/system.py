@@ -4,7 +4,8 @@ how they are wired to each other. Each board runs in its own engine; espSim carr
     {
       "espsim_system": 1,
       "boards": {"a": "sender", "b": "receiver"},
-      "links": [{"uart": ["a:uart1", "b:uart1"]}, {"espnow": ["a", "b"]}]
+      "links": [{"uart": ["a:uart1", "b:uart1"]}, {"espnow": ["a", "b"]},
+                {"wifi": ["a", "b"], "ssid": "espsim", "psk": ""}]
     }
 
 A UART link crosses TX and RX: what one board sends on its UART comes in on the other's (both ways, every byte, the
@@ -12,7 +13,12 @@ same as two boards wired TX to RX with a common ground). Both ends should use th
 (espSim carries bytes, not bit timing).
 
 An ESP-NOW link puts boards on one radio channel: a frame one sends (to a peer's MAC address or to everyone) is heard
-by all the others, whose ESP-NOW stack keeps what is addressed to it. No access point is needed."""
+by all the others, whose ESP-NOW stack keeps what is addressed to it. No access point is needed.
+
+A Wi-Fi link puts boards on one network: each joins the access point (its project's own, or the link's `ssid` and
+`psk` when the project names none), gets its own address (10.0.2.15, .16, ... in the order the link lists them) and
+reaches the others by address: TCP, UDP, HTTP, MQTT between boards, UDP broadcasts to all of them. The internet
+stays reachable through each board's own NAT, as before."""
 from __future__ import annotations
 
 import json
@@ -46,8 +52,10 @@ class System:
             if not (folder / "espsim.json").exists():
                 raise SystemError_(f"board '{name}': {folder} is not an espSim project (no espsim.json)")
         self.espnow: list[list[str]] = []
+        self.wifi: list[dict] = []                 # {"boards": [...], "ssid": str, "psk": str}
         self.links = self._parse_links(self.data.get("links") or [])
         self.frames_carried = 0
+        self.packets_carried = 0
         self.ws: dict = {}
         self.bytes_carried = 0
         self._lock = threading.Lock()
@@ -55,6 +63,17 @@ class System:
     def _parse_links(self, links: list) -> list[tuple[str, str, str, str]]:
         out = []
         for link in links:
+            if isinstance(link, dict) and "wifi" in link:
+                group = link["wifi"]
+                if not (isinstance(group, list) and len(group) >= 2 and all(g in self.boards for g in group)):
+                    raise SystemError_(f'a Wi-Fi link names two or more boards: {{"wifi": ["a", "b"]}}, not {link!r}')
+                if any(g in w["boards"] for w in self.wifi for g in group):
+                    raise SystemError_(f"a board is on one shared Wi-Fi network at most: {link!r}")
+                if len(group) > 200:
+                    raise SystemError_("a shared Wi-Fi network takes 200 boards at most")
+                self.wifi.append({"boards": list(group), "ssid": str(link.get("ssid") or "espsim"),
+                                  "psk": str(link.get("psk") or "")})
+                continue
             if isinstance(link, dict) and "espnow" in link:
                 group = link["espnow"]
                 if not (isinstance(group, list) and len(group) >= 2 and all(g in self.boards for g in group)):
@@ -115,9 +134,28 @@ class System:
                 self._wire(name)
 
     def _give_mac(self, name: str) -> None:
+        """The engine options a board gets from the system: its own MAC address, and its place on a shared network."""
         ws = self.ws[name]
-        if "--mac" not in (ws.project.data["sim"].get("extra_args", []) if ws.project else []):
-            ws.sim_extra_args = ["--mac", self.mac_for(name)]          # each board its own, as real ones have
+        own = ws.project.data["sim"].get("extra_args", []) if ws.project else []
+        args = [] if "--mac" in own else ["--mac", self.mac_for(name)]      # each board its own, as real ones have
+        net = self.network_of(name)
+        if net:
+            args += ["--net", f"nat,ip={self.ip_for(name)},lan"]
+            if not (ws.project and ws.project.data["sim"].get("wifi")):      # no access point of its own: the link's
+                spec = f"ssid={net['ssid']}" + (f",psk={net['psk']}" if net["psk"] else "")
+                args += ["--wifi", spec]
+        ws.sim_extra_args = args
+
+    def network_of(self, name: str) -> dict | None:
+        return next((w for w in self.wifi if name in w["boards"]), None)
+
+    def ip_for(self, name: str) -> str | None:
+        """A board's address on its shared Wi-Fi network: 10.0.2.15, .16, ... in the link's order."""
+        net = self.network_of(name)
+        if not net:
+            return None
+        n = 15 + net["boards"].index(name)
+        return f"10.0.2.{n}"
 
     def _wire(self, name: str) -> None:
         """Connect what leaves this board's current simulation to the boards at the other ends."""
@@ -129,6 +167,9 @@ class System:
         for group in self.espnow:
             if name in group:
                 self._connect_air(name, [g for g in group if g != name])
+        net = self.network_of(name)
+        if net:
+            self._connect_lan(name, net)
 
     @staticmethod
     def mac_for(name: str) -> str:
@@ -166,6 +207,30 @@ class System:
                     self.ws[o].session.air_input(frame)
             with self._lock:
                 self.frames_carried += 1
+        sess.add_listener(relay)
+
+    def _connect_lan(self, src: str, net: dict) -> None:
+        """Carry this board's packets for the shared network: to the board with the destination address, or to all
+        the others for a broadcast."""
+        sess = self.ws[src].session
+        if sess is None:
+            return
+        by_ip = {self.ip_for(b): b for b in net["boards"]}
+        others = [b for b in net["boards"] if b != src]
+
+        def relay(kind, packet):
+            if kind != "lan" or len(packet) < 20:
+                return
+            dst = ".".join(str(x) for x in packet[16:20])
+            targets = others if (dst == "255.255.255.255" or dst.endswith(".255")) else \
+                [by_ip[dst]] if dst in by_ip and by_ip[dst] != src else []
+            for t in targets:
+                s = self.ws[t].session
+                if s:
+                    s.lan_input(packet)
+            if targets:
+                with self._lock:
+                    self.packets_carried += 1
         sess.add_listener(relay)
 
     def stop(self) -> None:

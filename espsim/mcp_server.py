@@ -584,7 +584,8 @@ def start_system(path: str, build: bool = True) -> str:
         raise ToolError(str(e)) from None
     _system["sys"] = s
     return _j({"boards": {n: str(p) for n, p in s.boards.items()},
-               "uart_links": [f"{a}:{pa} <-> {b}:{pb}" for a, pa, b, pb in s.links], "espnow_groups": s.espnow})
+               "uart_links": [f"{a}:{pa} <-> {b}:{pb}" for a, pa, b, pb in s.links], "espnow_groups": s.espnow,
+               "wifi_networks": [{"boards": {b: s.ip_for(b) for b in w["boards"]}, "ssid": w["ssid"]} for w in s.wifi]})
 
 
 @mcp.tool()
@@ -613,7 +614,8 @@ def on_board(board: str, method: str, args: dict | None = None) -> str:
         raise ToolError(str(e) or type(e).__name__) from None
     if method == "screenshot" and isinstance(r, dict):
         r = {k: v for k, v in r.items() if k != "png_base64"}
-    return _j({"result": r, "links": {"uart_bytes": s.bytes_carried, "espnow_frames": s.frames_carried}})
+    return _j({"result": r, "links": {"uart_bytes": s.bytes_carried, "espnow_frames": s.frames_carried,
+                                               "wifi_packets": s.packets_carried}})
 
 
 @mcp.tool()

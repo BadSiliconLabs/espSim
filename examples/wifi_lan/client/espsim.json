@@ -1,0 +1,35 @@
+{
+  "espsim": 1,
+  "name": "client",
+  "board": "esp32s3-devkitc-1",
+  "framework": "arduino",
+  "sketch": "sketch",
+  "fqbn": null,
+  "parts": [
+    {
+      "id": "btn",
+      "type": "button",
+      "pins": {
+        "io": 4
+      },
+      "x": 374,
+      "y": 30,
+      "key": "t"
+    }
+  ],
+  "sim": {
+    "wifi": [],
+    "hostfwd": [],
+    "console": "auto",
+    "flash_mb": null,
+    "psram_mb": null,
+    "extra_args": []
+  },
+  "analyzer": {
+    "channels": []
+  },
+  "flash": {
+    "port": null,
+    "baud": 921600
+  }
+}

@@ -488,3 +488,84 @@ def test_start_page_lists_examples_and_returns_the_choice():
     assert dlg.choice == ("system", str(paths.ROOT / "examples" / "espnow"))
     dlg.close()
     del app
+
+
+def _gui_env(tmp_path, monkeypatch):
+    """Offscreen Qt with settings and state in tmp_path (not the user's own)."""
+    import os
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
+    monkeypatch.setenv("ESPSIM_STATE_DIR", str(tmp_path / "state"))
+    from PySide6.QtWidgets import QApplication
+    return QApplication.instance() or QApplication([])
+
+
+def test_clicking_the_board_shows_its_properties(tmp_path, monkeypatch):
+    """The board on the canvas is selectable: clicking it (or the empty canvas) leaves the part and shows the board's
+    details (chip, memory, GPIOs, reserved pins) in Properties."""
+    app = _gui_env(tmp_path, monkeypatch)
+    from PySide6.QtWidgets import QGroupBox
+    from espsim.gui.mainwindow import MainWindow
+    p = Project.create(tmp_path / "b", template="blink")
+    w = MainWindow(serve_agents=False)
+    try:
+        w.open_project(str(p.root))
+        pid = p.parts[0]["id"]
+        w.select_part(pid)
+        assert w.selected == pid and not w.circuit.board.isSelected()
+        w.circuit.boardSelected.emit()
+        assert w.selected is None and w.circuit.board.isSelected()
+        titles = [g.title() for g in w.inspector.findChildren(QGroupBox) if g.isVisibleTo(w.inspector)]
+        assert "Board details" in titles and "Board" in titles, titles
+        text = " ".join(l.text() for g in w.inspector.findChildren(QGroupBox) if g.title() == "Board details"
+                        for l in g.findChildren(__import__("PySide6.QtWidgets", fromlist=["QLabel"]).QLabel))
+        assert "ESP32-S3" in text and "240 MHz" in text and "GPIO0" in text, text
+    finally:
+        w.ws.watcher.stop()
+        w.close()
+
+
+def test_system_editor_saves_a_valid_system(tmp_path, monkeypatch):
+    """The system editor writes system.json that opens; a link that would not open is refused and the old file kept;
+    renaming or removing a board carries through its links."""
+    app = _gui_env(tmp_path, monkeypatch)
+    import json
+    from espsim.gui import system_editor as SE
+    from espsim.system import System
+    warnings = []
+    monkeypatch.setattr(SE.QMessageBox, "warning", lambda *a, **k: warnings.append(a[2]))
+    root = tmp_path / "sys"
+    root.mkdir()
+    for n in ("a", "b", "c"):
+        Project.create(root / n, n, template="blink")
+    ed = SE.SystemEditor(root, new=True)
+    ed.boards = [["a", "a"], ["b", "b"], ["c", "c"]]
+    ed.links = [{"uart": ["a:uart1", "b:uart1"]}, {"wifi": ["a", "b", "c"], "ssid": "home", "psk": ""}]
+    ed.desc.setText("three boards")
+    ed._save()
+    assert ed.saved and not warnings
+    s = System(root)
+    assert [s.ip_for(n) for n in "abc"] == ["10.0.2.15", "10.0.2.16", "10.0.2.17"]
+    assert s.links == [("a", "uart1", "b", "uart1")] and s.wifi[0]["ssid"] == "home"
+    assert SE.links_of("c", ed.links) == ['Wi-Fi: a, b, c  on "home" (open)']
+    # refused: a Wi-Fi network of one board; the saved file stays as it was
+    before = (root / "system.json").read_text()
+    ed2 = SE.SystemEditor(root)
+    ed2.links = [{"wifi": ["a"]}]
+    ed2._save()
+    assert not ed2.saved and warnings and (root / "system.json").read_text() == before
+    # rename and remove follow the links
+    assert SE._renamed_in({"uart": ["a:uart1", "b:uart2"]}, "b", "z") == {"uart": ["a:uart1", "z:uart2"]}
+    assert SE._without({"wifi": ["a", "b", "c"], "ssid": "x"}, "c") == {"wifi": ["a", "b"], "ssid": "x"}
+    assert SE._without({"espnow": ["a", "b"]}, "a") is None
+    assert SE._without({"uart": ["a:uart1", "b:uart1"]}, "c") == {"uart": ["a:uart1", "b:uart1"]}
+    assert json.loads(before)["description"] == "three boards"
+
+
+def test_start_sh_goes_on_without_espos():
+    """start.sh: espOS is optional; fetching it never stops the script (no git, no access, offline)."""
+    text = (paths.ROOT / "start.sh").read_text()
+    block = text[text.index("# espOS is optional"):]
+    block = block[:block.index("\nfi\n") + 4]
+    assert "git submodule update --init examples/espos" in block
+    assert "if ! GIT_TERMINAL_PROMPT=0 timeout 120 git submodule update" in block      # a failure is caught

@@ -381,6 +381,10 @@ impl<S: Soc> Machine<S> {
             for f in self.bus.take_air_frames() {
                 w.send_text(&format!("{{\"t\":\"air\",\"hex\":\"{}\"}}", crate::web::hex_encode(&f)));
             }
+            // IPv4 packets for other boards on a shared subnet: {"t":"lan","hex":...}
+            for p in self.bus.take_lan_packets() {
+                w.send_text(&format!("{{\"t\":\"lan\",\"hex\":\"{}\"}}", crate::web::hex_encode(&p)));
+            }
         }
     }
 

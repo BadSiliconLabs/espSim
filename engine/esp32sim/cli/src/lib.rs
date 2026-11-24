@@ -33,6 +33,7 @@ fn help(chip: &str, code: i32) -> ! {
     eprintln!("  --wifi-sta ssid=…,psk=…   a virtual station that joins the guest's own access point (classic ESP32)");
     eprintln!("  --pcap F              write the station's Ethernet frames (both ways) to pcap F (needs --wifi or --wifi-sta)");
     eprintln!("  --hostfwd tcp:H:HP-G:GP  publish a guest TCP port on the host (repeatable; needs --wifi)");
+    eprintln!("  --net nat,ip=10.0.2.N,lan  the station's address, and a subnet shared with other boards (lan-share: {{\"t\":\"lan\"}} packets)");
     eprintln!("  --script F            host actions at emulated times (button presses, touches, serial input, stop)");
     eprintln!("  --tft-png F, --wav F  save the display / the audio at the end of the run");
     eprintln!("  --mic-wav [PORT:]F    play a 16-bit PCM WAV once into I2S RX (default controller 0), resampled");
@@ -578,7 +579,14 @@ fn wifi_config(specs: &[String], net: &str, net_log: bool, hostfwd: &[String]) -
     for kv in opts.split(',').filter(|kv| !kv.is_empty()) {
         match kv.split_once('=') {
             Some(("epoch", v)) => cfgs[0].epoch_s = Some(esp_soc::net::parse_epoch(v).unwrap_or_else(|e| usage_error(&format!("--net: {e}")))),
-            _ => usage_error(&format!("--net: unknown option {kv:?} (epoch=UNIX_SECONDS)")),
+            Some(("ip", v)) => {
+                let ip: std::net::Ipv4Addr = v.parse().unwrap_or_else(|_| usage_error(&format!("--net: ip={v}: not an IPv4 address")));
+                let o = ip.octets();
+                if o[..3] != [10, 0, 2] || matches!(o[3], 0 | 2 | 3 | 255) { usage_error(&format!("--net: ip={v}: use 10.0.2.N (N not 0, 2, 3 or 255)")); }
+                cfgs[0].sta_ip = Some(o);
+            }
+            None if kv == "lan" => cfgs[0].lan = true,
+            _ => usage_error(&format!("--net: unknown option {kv:?} (epoch=UNIX_SECONDS, ip=10.0.2.N, lan)")),
         }
     }
     let nat = mode == "nat" || mode == "user";
@@ -600,8 +608,10 @@ fn wifi_config(specs: &[String], net: &str, net_log: bool, hostfwd: &[String]) -
         nat.hostfwd = hostfwd.len() as u64;
         nat
     });
-    let net = esp_soc::net::VirtualNet::new(false);   // its fixed addresses, for the line below
-    eprintln!("[emu] virtual network: station {}.{}.{}.{}, gateway {}.{}.{}.{} (DHCP, ARP, ICMP, DNS, NTP)", net.sta_ip[0], net.sta_ip[1], net.sta_ip[2], net.sta_ip[3], net.gw_ip[0], net.gw_ip[1], net.gw_ip[2], net.gw_ip[3]);
+    let mut net = esp_soc::net::VirtualNet::new(false);   // its addresses, for the line below
+    if let Some(ip) = cfgs[0].sta_ip { net.sta_ip = ip; }
+    eprintln!("[emu] virtual network: station {}.{}.{}.{}, gateway {}.{}.{}.{} (DHCP, ARP, ICMP, DNS, NTP){}", net.sta_ip[0], net.sta_ip[1], net.sta_ip[2], net.sta_ip[3], net.gw_ip[0], net.gw_ip[1], net.gw_ip[2], net.gw_ip[3],
+              if cfgs[0].lan { ", subnet shared with other boards" } else { "" });
     (cfgs, nat)
 }
 

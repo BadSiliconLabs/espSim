@@ -46,6 +46,11 @@ pub struct ApConfig {
     /// the network's clock at power-on, seconds since 1970 (`epoch=`); without it the host's clock
     /// at the first SNTP answer
     pub epoch_s: Option<u64>,
+    /// the station's address on the network behind this access point (`--net ...,ip=`), when not the default
+    pub sta_ip: Option<[u8; 4]>,
+    /// share the subnet with other simulated boards (`--net ...,lan`): packets for other addresses
+    /// on it, and UDP broadcasts, go out to espSim (`take_lan`) instead of being dropped
+    pub lan: bool,
 }
 
 impl ApConfig {
@@ -58,6 +63,7 @@ impl ApConfig {
         let mut given = false;
         let mut cfg = Self {
             ssid: "esp32sim".into(), bssid: [0x02, 0x53, 0x49, 0x4d, 0x00, 0x01], channel: 6, psk: None, epoch_s: None,
+            sta_ip: None, lan: false,
         };
         if spec.is_empty() { return Ok((cfg, false)); }
         for entry in spec.split(',') {
@@ -633,6 +639,8 @@ impl StationLink {
         let mut net = crate::net::VirtualNet::new(debug.has("net"));
         net.nat = nat;
         net.epoch_us = cfg.epoch_s.map(|s| s.saturating_mul(1_000_000));
+        if let Some(ip) = cfg.sta_ip { net.sta_ip = ip; }
+        net.lan = cfg.lan;
         self.attach(Some(VirtualAp::new(cfg, debug.has("wifi-frames"))), Some(net));
     }
     /// Give the network behind the access point `nat` (None: none, connections past the gateway
@@ -915,6 +923,22 @@ impl StationLink {
         }
         let polled = net.poll(now_us);
         self.eth_rx.extend(polled.into_iter().filter(|_| !c.lose()));
+    }
+
+    /// IPv4 packets for other boards on the shared subnet since the last call (`--net ...,lan`).
+    pub fn take_lan(&mut self) -> Vec<Vec<u8>> {
+        self.net.as_mut().map_or(Vec::new(), |n| std::mem::take(&mut n.lan_out))
+    }
+
+    /// An IPv4 packet another board sent to this one (or broadcast): the station receives it
+    /// from the gateway, as a routed packet arrives. False without a shared network or before
+    /// the station has a MAC address.
+    pub fn inject_lan(&mut self, packet: &[u8]) -> bool {
+        let Some(net) = self.net.as_mut() else { return false };
+        if !net.lan || net.sta_mac == [0; 6] || packet.len() < 20 || self.eth_rx.len() >= RELAY_QUEUE { return false; }
+        let f = net.lan_frame(packet);
+        self.eth_rx.push(f);
+        true
     }
 
     /// Switch the host's Ethernet relay on or off; a change empties both queues.

@@ -59,7 +59,7 @@ def examples() -> list[tuple[str, str, Path, str]]:
 
 
 class StartPage(QDialog):
-    """Returns with `choice` set: ("open", path), ("system", path), ("new",), ("open_dialog",), ("system_dialog",),
+    """Returns with `choice` set: ("open", path), ("system", path), ("new",), ("new_system",), ("open_dialog",), ("system_dialog",),
     ("zip",), ("wokwi",), ("doctor",) or None (continue without a project)."""
 
     def __init__(self, recent: list[str], parent=None):
@@ -76,6 +76,7 @@ class StartPage(QDialog):
         for text, ic, choice, tip in (
                 ("New project...", "file-plus", ("new",), "A new sketch from a template, on the board you pick"),
                 ("Open project...", "folder-open", ("open_dialog",), "A folder with espsim.json"),
+                ("New system...", "file-plus", ("new_system",), "Several boards, each with its own sketch, linked by UART, ESP-NOW or Wi-Fi"),
                 ("Open system...", "folder-open", ("system_dialog",), "Several boards wired together: a folder with system.json"),
                 ("Open a shared zip...", "download", ("zip",), "A project someone shared (File > Share as zip)"),
                 ("Import a Wokwi project...", "download", ("wokwi",), "A diagram.json from Wokwi"),

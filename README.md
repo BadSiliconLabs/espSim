@@ -14,7 +14,7 @@ Chips: ESP32-S3, classic ESP32 and ESP32-C3. Frameworks: Arduino and ESP-IDF.
 Linux (x86_64 or arm64). Needs `python3` (3.11+), `git`, `curl`, a C toolchain and optionally `ffmpeg`.
 
 The quickest way: `./start.sh` installs what is missing (system packages through apt, dnf, pacman or zypper, then everything below) on its first
-run and starts the app on its start page (espOS is among the examples; `./start.sh examples/espos` opens it directly); later runs rebuild what changed in the engine (a second or two when
+run and starts the app on its start page (espOS is among the examples when the repository can fetch it, `./start.sh examples/espos` opens it directly; espSim starts the same without it); later runs rebuild what changed in the engine (a second or two when
 nothing did) and start it. To update, unpack a new package over the folder (or `git pull --recurse-submodules`) and run
 `./start.sh` again: the installed toolchains are kept. `./espsim.sh doctor` checks an installation: Python and its packages, the
 engine (built, and current with its sources), ROMs, arduino-cli and the ESP32 core, GDB, mtools, ffmpeg, a display,
@@ -40,14 +40,14 @@ it back.
 | --- | --- |
 | **Circuit** tab | The dev board with its headers and the parts. Drag parts from the **Parts** panel (or double-click: free pins are chosen for you). Wire a pin by dragging from the part's pin square onto a board pin, or choose GPIOs in **Properties**. Wires are colour-coded (blue output, green input, orange analog, purple bus). While the simulation runs the same canvas is live: displays draw, LEDs glow with PWM brightness, NeoPixels, LCD text, servo arms; click buttons (or press their key), toggle switches, drag pot sliders, click touch panels. |
 | **Edit** menu | Undo / Redo (Ctrl+Z, Ctrl+Y) of every project change (parts, wiring, positions, board, simulation settings, also an agent's or an outside edit of espsim.json); Copy / Paste part (Ctrl+C, Ctrl+V, through the clipboard, also between projects: new name, free place, free pins), Duplicate (Ctrl+D), Delete. The shortcuts act on the canvas; the code editor keeps its own. MCP: `undo`, `redo`, `paste_parts`. |
-| **Properties** | The selected part's wiring and properties; with nothing selected, the board, Wi-Fi access point, port forwards and the circuit check. Each pin shows where it goes (`GPIO12 - tft.sclk`); its menu connects it to a **Board GPIO** or to **another part's pin** (parts listed by their unique id and type, highlighted on the canvas while you point at them; a pin without a GPIO gets a free one for both), or disconnects it. **Advanced...** opens a searchable table of every port (`sclk`, `tft`, `gpio12`, `free`...) for big circuits. Links that are not GPIOs (keypad controller, touch layer) are listed and clickable. Part ids are unique; renaming updates the parts that refer to it. |
+| **Properties** | The selected part's wiring and properties; click the board (or the empty canvas) for the board: its type, its details (chip, CPU clock, flash, PSRAM, GPIOs, ADC pins, default I2C/SPI pins, the pins to take care with and why), its place in a system, the Wi-Fi access point, port forwards, faults and the circuit check. Each pin shows where it goes (`GPIO12 - tft.sclk`); its menu connects it to a **Board GPIO** or to **another part's pin** (parts listed by their unique id and type, highlighted on the canvas while you point at them; a pin without a GPIO gets a free one for both), or disconnects it. **Advanced...** opens a searchable table of every port (`sclk`, `tft`, `gpio12`, `free`...) for big circuits. Links that are not GPIOs (keypad controller, touch layer) are listed and clickable. Part ids are unique; renaming updates the parts that refer to it. |
 | **Code** tab | The sketch and its files: highlighting, line numbers, build errors underlined with tooltips, find (Ctrl+F). Files changed on disk (by an agent) reload. |
 | **Analyzer** tab | Logic analyzer over every GPIO edge, named after the parts on the pin; hardware I2C/SPI transactions per device, decoded (register reads/writes, TFT commands by name) in lanes and a table; analog channels (pot voltages, servo angle, LED brightness, buzzer tone). Follow live or freeze, cursors (dt, 1/dt), measure frequency / duty / pulse width, decode UART / I2C / SPI, export VCD for GTKWave or PulseView. |
 | **Browser** tab | Chromium (Qt WebEngine) with DevTools. The firmware's web server is reachable through the port forwards (e.g. `8080:80`) and listed in the drop-down. |
 | **Hardware** tab | Serial ports (likely ESP32 boards first), build and flash with esptool (merged image), erase, chip info, serial monitor (Console > Device). |
 | **Output** panel | Console (simulated UART0 + USB-Serial/JTAG, input line, line endings, timestamps), Device (real board), Build log, Problems (compiler + circuit), Activity (every action by you, the agent or a file change). |
 
-Keys: F5 run (saves, builds when needed), Shift+F5 stop, Ctrl+F5 restart, F6 pause/resume, Ctrl+R reset (EN),
+Keys: F5 run (saves, builds when needed), Shift+F5 stop, Ctrl+F5 restart, Ctrl+Shift+F5 run all boards of a system, F6 pause/resume, Ctrl+R reset (EN),
 Ctrl+B build, F9 screenshot, F10 record video (MP4), Ctrl+U hardware, Ctrl+wheel zoom, Del delete part, F1 guide.
 
 **Live update** (Simulation menu): when `espsim.json` changes (from the UI, an agent, or any editor) the
@@ -299,29 +299,46 @@ Tools (83), by what they are for:
 
 ## Several boards
 
-A folder with a `system.json` names boards (each an ordinary espSim project) and how they are wired. Each board
-runs in its own engine; espSim carries the bytes between them:
+Boards that work together, each with its own sketch: a sensor node and a display, a remote and a lamp, a server and
+its clients. **File > New system...** (or New system on the start page) makes one: name it, then add boards (a new
+one from a template, or an existing project, copied in) and the links between them. **File > Edit system...** changes
+it later, and each board's Properties show its place in it (name, MAC address, network address, links) with an Edit
+system button.
+
+The links:
+
+- **UART**: two boards wired TX to RX, both ways, with a common ground (use the same baud rate on both, as on real
+  wires; uart1 and uart2 are free for this, uart0 is the console).
+- **ESP-NOW**: boards on one radio channel, no access point: what one sends (to a peer's MAC or to everyone) the others
+  hear. Each board in a system has its own MAC address.
+- **Wi-Fi**: boards on one network. Each joins the access point (its project's own, or the network named in the
+  link), gets its own address (10.0.2.15, .16, ... in the link's order) and reaches the others by address: TCP, UDP,
+  HTTP, MQTT, WebSockets; UDP broadcasts reach all of them. Each keeps the internet through its own NAT, as a single
+  board does.
+
+A system is a folder with a `system.json` naming the boards (each an ordinary espSim project) and the links; the editor
+writes it, and it can be written by hand:
 
 ```json
 { "espsim_system": 1,
-  "boards": {"sensor": "sensor", "display": "display"},
-  "links": [{"uart": ["sensor:uart1", "display:uart1"]}] }
+  "boards": {"server": "server", "client": "client", "display": "display"},
+  "links": [{"wifi": ["server", "client"], "ssid": "espsim", "psk": ""},
+            {"uart": ["client:uart1", "display:uart1"]},
+            {"espnow": ["client", "display"]}] }
 ```
 
-A UART link crosses TX and RX both ways, like two boards wired TX to RX with a common ground (use the same baud rate
-on both, as on real wires). An ESP-NOW link, `{"espnow": ["remote", "lamp"]}`, puts boards on one radio channel:
-what one sends (to a peer's MAC or to everyone) the others hear, no access point needed; each board in a system
-gets its own MAC address. `examples/espnow` is a remote whose button switches a lamp board's LED;
-`examples/two_boards` is a sensor board sending its knob to a display board's OLED:
+The examples: `examples/espnow`, a remote whose button switches a lamp board's LED; `examples/two_boards`, a sensor
+board sending its knob over UART to a display board's OLED; `examples/wifi_lan`, a client that finds a server by its
+UDP broadcast and calls its web page over HTTP each time its button is pressed.
 
 ```sh
 ./espsim.sh run examples/two_boards --expect "display:shows \d+"     # "board:REGEX", or a plain REGEX for any board
 ```
 
-In the app, File > Open system... puts every board in a window of its own, side by side, wired to each other;
-Simulation > Run all boards (Shift+F5) starts them all, and each can be stopped, changed and restarted on its own (its
-links reconnect). Headless: the runner above, or `espsim.system.System` from Python. Agents: `start_system`,
-`on_board` (any board method: wait_serial, press, set_voltage...) and `stop_system`.
+In the app every board opens in a window of its own, side by side, wired to the others; Simulation > Run all boards
+(Ctrl+Shift+F5) starts them all, and each can be stopped, changed and restarted on its own (its links reconnect).
+Headless: the runner above, or `espsim.system.System` from Python. Agents: `start_system` (its answer lists the
+boards' network addresses), `on_board` (any board method: wait_serial, press, set_voltage...) and `stop_system`.
 
 ## Headless runs (CI, scripts)
 

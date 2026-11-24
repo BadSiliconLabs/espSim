@@ -153,6 +153,10 @@ pub trait SocBus: Bus {
     fn take_air_frames(&mut self) -> Vec<Vec<u8>> { Vec::new() }
     /// A frame another board sent, heard on the air next (`StationLink::inject_air`).
     fn inject_air_frame(&mut self, _frame: &[u8]) -> bool { false }
+    /// IPv4 packets for other boards on a shared subnet (`StationLink::take_lan`).
+    fn take_lan_packets(&mut self) -> Vec<Vec<u8>> { Vec::new() }
+    /// An IPv4 packet another board on the shared subnet sent here (`StationLink::inject_lan`).
+    fn inject_lan_packet(&mut self, _packet: &[u8]) -> bool { false }
     /// Select host Ethernet transport instead of the built-in virtual network. Off by default.
     /// Changing modes clears queued Ethernet frames; the selection survives chip reset.
     fn set_ethernet_relay(&mut self, _enabled: bool) -> Result<(), String> { Err("this chip has no Ethernet transport".into()) }
