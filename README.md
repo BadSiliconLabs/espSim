@@ -212,7 +212,9 @@ Deep sleep works on the S3: `esp_deep_sleep_start()` stops the firmware until a 
 DEEPSLEEP and `esp_sleep_get_wakeup_cause()` set; `RTC_DATA_ATTR` variables survive. Light sleep too:
 `esp_light_sleep_start()` sleeps until the timer, an ext0/ext1 level or a GPIO armed with `gpio_wakeup_enable` wakes
 it, then the firmware carries on; `millis()` and the watchdogs behave as on silicon (their clocks stop while asleep),
-and the status bar shows the sleep. UART and touch wake are not modelled yet: with only those, it returns at once.
+and the status bar shows the sleep. Simulation > Power estimate (and `energy` for agents) adds what the run used
+so far: the average current with the sleeps counted, the share of time in each state, and the battery life at that
+average (sampled several times a second: an estimate for comparing designs, not a measurement). UART and touch wake are not modelled yet: with only those, it returns at once.
 
 Boards: `esp32s3-devkitc-1` (N8), `esp32s3-devkitc-1-n16r8` (octal PSRAM), `m5stamp-s3`, `esp32-devkitc` (classic
 ESP32, beta), `esp32c3-devkitm-1` (beta) and `esp32c6-devkitc-1` (beta). All parts and sensors run on these four

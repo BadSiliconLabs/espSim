@@ -2252,3 +2252,24 @@ def test_light_sleep_gpio_wake(ws, tmp_path):
     assert int((ws.sim_state()["stat"] or {}).get("sleep") or 0) == 1      # the status says light sleep
     ws.press("btn", ms=100)
     assert ws.wait_serial(r"woke cause=7", 5, since=0)["found"], ws.serial_read(0)["text"][-300:]
+
+
+def test_energy_meter_counts_sleep(ws, tmp_path):
+    """The energy meter integrates the current over time: a sketch that light-sleeps most of the time averages far
+    below an awake chip, and the time in each state adds up."""
+    ws.new_project(str(tmp_path / "en"), template="blink")
+    for q in list(ws.project.parts):
+        ws.remove_part(q["id"])
+    ws.set_sim_config(hostfwd=[])
+    ws.write_file("sketch/sketch.ino", r'''#include "esp_sleep.h"
+void setup() { Serial.begin(115200); }
+void loop() { esp_sleep_enable_timer_wakeup(200000); esp_light_sleep_start(); delay(5); }
+''')
+    assert ws.build()["ok"]
+    ws.start_sim()
+    ws.run_for(3.0)
+    e = ws.energy()
+    assert e["seconds"] > 2.5 and e["by_state"].get("light_sleep", 0) > 0.6 * e["seconds"], e
+    assert e["average_ma"] < 20, e                        # an awake S3 alone is about 45 mA
+    ws.energy(reset=True)
+    assert ws.energy()["seconds"] < 0.5

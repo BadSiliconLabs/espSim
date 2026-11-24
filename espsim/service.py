@@ -612,6 +612,8 @@ class Workspace:
                 if pin is not None and pin not in sess.inputs:
                     sess.inputs[pin] = 1 if part.get("active", "low") == "low" else 0
         sess.add_listener(lambda k, v: self.emit("sim", (k, v)))
+        self._energy = {"t": None, "mas": 0.0, "secs": 0.0, "by_state": {}}          # the energy meter (energy())
+        sess.add_listener(lambda k, v: k == "stat" and self._energy_tick())
         self._progress(0.8, "starting the engine")
         sess.start(progress=lambda f, m: self._progress(0.8 + 0.18 * f, m))
         self._progress(1.0, f"running (engine web UI on port {sess.port}, started in {_t.time() - t0:.1f} s)")
@@ -1151,6 +1153,43 @@ class Workspace:
         names = {g: f"GPIO{g}_" + v.replace(", ", "_").replace(".", "_") for g, v in self.session.pin_names.items()}
         self.session.signals.to_vcd(out, names)
         return {"path": str(out)}
+
+    def _energy_tick(self) -> None:
+        """Integrate the current estimate over emulated time (called on every engine status, several times a second)."""
+        e = getattr(self, "_energy", None)
+        s = self.session
+        if e is None or not s:
+            return
+        now = s.sim_time
+        if e["t"] is not None and now > e["t"]:
+            try:
+                p = self.power()
+            except Exception:
+                return
+            dt = now - e["t"]
+            e["mas"] += p["total_ma"] * dt
+            e["secs"] += dt
+            e["by_state"][p["chip_state"]] = e["by_state"].get(p["chip_state"], 0.0) + dt
+        e["t"] = now
+
+    def energy(self, reset: bool = False) -> dict:
+        """What the board used since the start (or the last reset), from the current estimate integrated over emulated
+        time: the average current, mAh, the time in each chip state (active, Wi-Fi, light / deep sleep) and the battery
+        life at that average. Sleep counts: a sketch that sleeps most of the time shows it here."""
+        e = getattr(self, "_energy", None)
+        if e is None or not self.session:
+            raise WorkspaceError("no simulation is running")
+        secs = e["secs"]
+        avg = e["mas"] / secs if secs > 0 else 0.0
+        p = self.power()
+        out = {"seconds": round(secs, 2), "average_ma": round(avg, 3), "mah": round(e["mas"] / 3600, 4),
+               "by_state": {k: round(v, 2) for k, v in e["by_state"].items()}, "now_ma": p["total_ma"]}
+        if p.get("battery") and avg > 0:
+            b = p["battery"]
+            out["battery_hours_at_average"] = round(b["capacity_mah"] * b["soc"] / 100 * 0.9 / avg, 1)
+        if reset:
+            self._energy = {"t": self.session.sim_time, "mas": 0.0, "secs": 0.0, "by_state": {}}
+        return out
 
     def power(self, chip_state: str | None = None) -> dict:
         """A rough power budget: typical currents of the chip and each part from their live state, and battery life."""

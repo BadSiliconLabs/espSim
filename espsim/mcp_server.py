@@ -556,6 +556,14 @@ def start_gdb(port: int = 3333) -> str:
     return _j(B.call("start_gdb", port=port))
 
 
+@mcp.tool()
+def energy(reset: bool = False) -> str:
+    """What the board used since the simulation started (or the last reset): average current, mAh, the share of time
+    active / with Wi-Fi / in light or deep sleep, and the battery life at that average (with a battery part). From
+    typical datasheet currents: compare designs (sleeping more, a dimmer display), don't take it as a measurement."""
+    return _j(B.call("energy", reset=reset))
+
+
 _system = {"sys": None}
 
 

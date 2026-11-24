@@ -1101,6 +1101,18 @@ class MainWindow(QMainWindow):
         if r["battery"]:
             b = r["battery"]
             lines.append(f"{b['part']} {b['capacity_mah']:.0f} mAh at {b['soc']:.0f}%: about {b['hours']:.1f} h")
+        if self.ws.session and self.ws.session.running:            # what the run used so far, sleep included
+            try:
+                e = self.ws.energy()
+            except Exception:
+                e = None
+            if e and e["seconds"] > 0:
+                share = ", ".join(f"{k.replace('_', ' ')} {100 * v / e['seconds']:.0f}%" for k, v in
+                                  sorted(e["by_state"].items(), key=lambda kv: -kv[1]))
+                lines.append(f"\nsince the start ({e['seconds']:.1f} s): average {e['average_ma']:.2f} mA, "
+                             f"{e['mah'] * 1000:.2f} uAh ({share})")
+                if e.get("battery_hours_at_average"):
+                    lines.append(f"at that average the battery lasts about {e['battery_hours_at_average']:.1f} h")
         lines.append("\nTypical datasheet values for what the parts do now: a guide, not a measurement.")
         QMessageBox.information(self, "Power estimate", "\n".join(lines))
 
