@@ -182,7 +182,7 @@ def run_system(a) -> int:
             if seen(f[1], f[2]):
                 return finish(1, f"--fail matched: {f[0]!r}")
         if expects and not pending:
-            return finish(0, f"all {len(expects)} expectation(s) met at {sim_time:.2f} s ({sysm.bytes_carried} bytes over UART links, {sysm.frames_carried} ESP-NOW frames)")
+            return finish(0, f"all {len(expects)} expectation(s) met at {sim_time:.2f} s ({sysm.bytes_carried} bytes over UART links, {sysm.frames_carried} ESP-NOW frames, {sysm.packets_carried} Wi-Fi packets between boards)")
         if sim_time >= a.timeout or time.time() > wall_limit:
             if not expects:
                 return finish(0, f"ran {sim_time:.1f} s without a failure")

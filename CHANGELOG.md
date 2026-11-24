@@ -3,6 +3,10 @@
 Each release is on the repository's Releases page as `espSim-VERSION.tar.xz` (with its SHA-256): unpack it and run
 `./start.sh`, which installs what is missing on the first run. `tools/release.sh VERSION` makes one.
 
+## Unreleased
+
+- The headless runner's summary counts the Wi-Fi packets carried between boards.
+
 ## 0.1.0
 
 The first published release.

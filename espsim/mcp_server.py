@@ -596,7 +596,7 @@ def on_board(board: str, method: str, args: dict | None = None) -> str:
     release {part}, set_switch {part, on}, set_voltage {part_or_pin, volts}, set_sensor {part, values},
     set_input {pin, level}, type_text {text}, run_for {seconds}, reset, screenshot {target}, profile,
     wifi_conditions {signal_dbm, loss_pct}, brownout, adc_noise {mv}. Returns that method's result, plus the
-    UART bytes and ESP-NOW frames the links have carried so far."""
+    UART bytes, ESP-NOW frames and Wi-Fi packets the links have carried so far."""
     s = _system["sys"]
     if s is None:
         raise ToolError("no system is running: start_system first")
