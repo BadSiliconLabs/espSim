@@ -1034,6 +1034,10 @@ class CircuitView(QGraphicsView):
             it.state = {}
             it.update()
 
+    def selected_ids(self) -> list[str]:
+        """Every selected part (a rubber band selects several)."""
+        return [pid for pid, it in self.items_by_id.items() if it.isSelected()]
+
     def select(self, pid: str | None) -> None:
         for k, it in self.items_by_id.items():
             it.setSelected(k == pid)

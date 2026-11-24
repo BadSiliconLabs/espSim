@@ -485,7 +485,7 @@ def test_start_page_lists_examples_and_returns_the_choice():
     assert dlg.recent.count() == 1 and dlg.examples.count() == len(ex)
     it = next(dlg.examples.item(i) for i in range(dlg.examples.count()) if "espnow" in dlg.examples.item(i).text())
     dlg.examples.itemActivated.emit(it)
-    assert dlg.choice == ("system", str(paths.ROOT / "examples" / "espnow"))
+    assert dlg.choice == ("example", str(paths.ROOT / "examples" / "espnow"), "system")     # opened as a copy
     dlg.close()
     del app
 
@@ -587,3 +587,123 @@ def test_espsim_runs_without_sound(monkeypatch):
     finally:
         monkeypatch.undo()
         importlib.reload(audio)
+
+
+def test_examples_open_as_a_copy_and_systems_in_recent(tmp_path, monkeypatch):
+    """An example opens as the user's copy in ~/espsim-projects (the shipped one is untouched); a system goes in Recent
+    (its boards do not), and an entry can be removed."""
+    app = _gui_env(tmp_path, monkeypatch)
+    import shutil
+    from espsim.gui.mainwindow import MainWindow
+    from espsim.service import Workspace
+    monkeypatch.setattr(MainWindow, "_projects_dir", staticmethod(lambda: tmp_path / "mine"))
+    ex = tmp_path / "examples" / "blinky"
+    Project.create(ex, "blinky", template="blink")
+    w = MainWindow(serve_agents=False)
+    try:
+        w.open_example(str(ex), "project")
+        assert w.ws.project.root == (tmp_path / "mine" / "blinky").resolve()
+        sk = w.ws.project.sketch_main()
+        sk.write_text(sk.read_text() + "\n// mine\n")
+        assert "// mine" not in (ex / "sketch" / "sketch.ino").read_text()
+        # a system: in Recent as one entry, its boards not
+        sysdir = tmp_path / "sys"
+        shutil.copytree(paths.ROOT / "examples" / "espnow", sysdir, ignore=shutil.ignore_patterns("build", ".espsim"))
+        w.open_system(str(sysdir))
+        rec = Workspace.recent_projects()
+        assert rec[0] == str(sysdir.resolve()) and not any(r.startswith(str(sysdir.resolve()) + "/") for r in rec), rec
+        Workspace.forget(rec[0])
+        assert str(sysdir.resolve()) not in Workspace.recent_projects()
+    finally:
+        for x in list(w.system_windows):
+            x.ws.watcher.stop()
+            x.close()
+        w.ws.watcher.stop()
+        w.close()
+
+
+def test_closing_a_board_window_takes_it_out_of_the_system(tmp_path, monkeypatch):
+    """A system's board window closed: Run all and Stop all no longer reach it (no hidden board left running)."""
+    app = _gui_env(tmp_path, monkeypatch)
+    import shutil
+    from espsim.gui.mainwindow import MainWindow
+    sysdir = tmp_path / "sys"
+    shutil.copytree(paths.ROOT / "examples" / "espnow", sysdir, ignore=shutil.ignore_patterns("build", ".espsim"))
+    w = MainWindow(serve_agents=False)
+    try:
+        w.open_system(str(sysdir))
+        lamp = w.system_windows[0]
+        assert lamp.system_of is w.system and lamp.a_stop_all.isEnabled()
+        lamp.close()
+        assert lamp not in w.system_windows and lamp.system_of is None
+        ran = []
+        monkeypatch.setattr(MainWindow, "run", lambda self, restart=False: ran.append(self))
+        w.run_all_boards()
+        assert ran == [w]
+    finally:
+        w.ws.watcher.stop()
+        w.close()
+
+
+def test_selection_files_settings_rename_wiring(tmp_path, monkeypatch):
+    """Delete and copy act on every selected part; the project tree makes, renames and deletes files (not the main
+    sketch); the settings dialog saves what only agents could set; the project is renamed; the wiring list and the
+    console's text are saved."""
+    app = _gui_env(tmp_path, monkeypatch)
+    import json
+    from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox
+    from espsim.gui.mainwindow import MainWindow
+    from espsim.gui.sim_settings import SimSettings
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.Yes)
+    p = Project.create(tmp_path / "proj", template="blink")
+    w = MainWindow(serve_agents=False)
+    try:
+        w.open_project(str(p.root))
+        ids = [q["id"] for q in w.ws.project.parts]
+        assert len(ids) >= 2
+        for pid in ids:
+            w.circuit.items_by_id[pid].setSelected(True)
+        w.copy_part()
+        assert len(json.loads(QApplication.clipboard().text())["espsim_parts"]) == len(ids)
+        w.delete_selected()
+        assert w.ws.project.parts == []
+        # files
+        answers = iter([("helpers.h", True), ("utils.h", True)])
+        monkeypatch.setattr(QInputDialog, "getText", lambda *a, **k: next(answers))
+        w._new_file("sketch")
+        h = p.root / "sketch" / "helpers.h"
+        assert h.exists() and h.read_text().startswith("#pragma once")
+        w._rename_file("sketch/helpers.h")
+        assert not h.exists() and (p.root / "sketch" / "utils.h").exists()
+        w._delete_file("sketch/utils.h")
+        assert not (p.root / "sketch" / "utils.h").exists()
+        # settings
+        dlg = SimSettings(w.ws, w)
+        dlg.aps.add(["home", "secret123"])
+        dlg.near.add(["Neighbour", 6, -70, 1])
+        dlg.ble.setChecked(True)
+        dlg.ble_near.add(["Thermo", -60])
+        dlg.console.setCurrentIndex(dlg.console.findData("uart0"))
+        dlg.psram.setValue(2)
+        dlg._save()
+        s = json.loads((p.root / "espsim.json").read_text())["sim"]
+        assert s["wifi"] == [{"ssid": "home", "psk": "secret123"}] and s["ble"] is True and s["console"] == "uart0"
+        assert s["wifi_nearby"][0]["ssid"] == "Neighbour" and s["ble_nearby"] == [{"name": "Thermo", "rssi": -60}]
+        assert s["psram_mb"] == 2
+        bad = SimSettings(w.ws, w)
+        bad.aps.add(["x", "short"])
+        with pytest.raises(ValueError):
+            bad.values()
+        # rename, wiring list, console
+        w._rename_project("Weather station")
+        assert json.loads((p.root / "espsim.json").read_text())["name"] == "Weather station"
+        assert "Weather station" in w.windowTitle()
+        w.ws.add_part("led", pins={"a": 5})
+        md = w.ws.wiring_list()
+        assert "| led1 | a | GPIO5 |" in md and "## Parts" in md, md
+        w.console.out.setPlainText("hello\nworld")
+        out = w.console.save_as(str(tmp_path / "c.txt"))
+        assert (tmp_path / "c.txt").read_text() == "hello\nworld" and out
+    finally:
+        w.ws.watcher.stop()
+        w.close()

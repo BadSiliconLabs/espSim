@@ -180,18 +180,34 @@ class Workspace:
                     self.watcher.watch(f)
 
     def _remember(self, root: Path) -> None:
+        Workspace.remember(root)
+
+    @staticmethod
+    def remember(root, forget=()) -> None:
+        """Put a project or system folder first in the recent list (and take `forget`, e.g. a system's boards, out)."""
         f = paths.user_state_dir() / "recent.json"
         try:
             recent = json.loads(f.read_text())
         except Exception:
             recent = []
-        recent = [str(root)] + [r for r in recent if r != str(root)]
+        drop = {str(root)} | {str(x) for x in forget}
+        recent = [str(root)] + [r for r in recent if r not in drop]
         f.write_text(json.dumps(recent[:12]))
 
     @staticmethod
-    def recent_projects() -> list[str]:
+    def forget(root) -> None:
+        f = paths.user_state_dir() / "recent.json"
         try:
-            return [r for r in json.loads((paths.user_state_dir() / "recent.json").read_text()) if (Path(r) / FILE_NAME).exists()]
+            f.write_text(json.dumps([r for r in json.loads(f.read_text()) if r != str(root)]))
+        except Exception:
+            pass
+
+    @staticmethod
+    def recent_projects() -> list[str]:
+        """Recent project and system folders that still exist, newest first."""
+        try:
+            return [r for r in json.loads((paths.user_state_dir() / "recent.json").read_text())
+                    if (Path(r) / FILE_NAME).exists() or (Path(r) / "system.json").exists()]
         except Exception:
             return []
 
@@ -385,6 +401,40 @@ class Workspace:
             self.save_project(origin, "circuit")
         self.log(origin, "simulation settings", json.dumps(p.data["sim"]))
         return p.data["sim"]
+
+    def wiring_list(self) -> str:
+        """The circuit for building it for real, as Markdown: the parts (a BOM), every pin with the GPIO or part pin it
+        goes to, and what the circuit check says."""
+        from collections import Counter
+        p = self._need_project()
+        b = p.board
+        lines = [f"# {p.name}: wiring list", "", f"Board: **{b.label}** (ESP32-{b.chip.upper()}, {b.flash_mb} MB flash"
+                 + (f", {b.psram_mb} MB PSRAM" if b.psram_mb else "") + ")", "", "## Parts", "",
+                 "| Qty | Part | Ids |", "|---:|---|---|"]
+        by_type: dict[str, list[str]] = {}
+        for q in p.parts:
+            by_type.setdefault(q["type"], []).append(q["id"])
+        for t, ids in sorted(by_type.items()):
+            try:
+                label = catalog.part_spec(t).label
+            except (KeyError, ValueError):
+                label = t
+            lines.append(f"| {len(ids)} | {label} | {', '.join(ids)} |")
+        lines += ["", "## Wiring", "", "| Part | Pin | Goes to |", "|---|---|---|"]
+        for q in p.parts:
+            for pin, to in (q.get("pins") or {}).items():
+                if to is None or to == "":
+                    continue
+                where = f"GPIO{to}" if isinstance(to, int) else str(to)
+                lines.append(f"| {q['id']} | {pin} | {where} |")
+        used = Counter(to for q in p.parts for to in (q.get("pins") or {}).values() if isinstance(to, int))
+        shared = [f"GPIO{g} ({n} pins)" for g, n in sorted(used.items()) if n > 1]
+        lines += ["", "Power: every part's VCC and GND to the board's 3V3 (or 5V for 5 V modules) and GND."]
+        if shared:
+            lines += ["", "Shared lines (buses, or check them): " + ", ".join(shared) + "."]
+        issues = p.validate()
+        lines += ["", "## Circuit check", ""] + ([f"- {i}" for i in issues] or ["No problems."])
+        return "\n".join(lines) + "\n"
 
     def validate(self) -> list[dict]:
         return [i.as_dict() for i in self._need_project().validate()]

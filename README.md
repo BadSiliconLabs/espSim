@@ -32,16 +32,18 @@ Everything installs inside this folder (`.venv`, `tools/`, `engine/esp32sim/targ
 ## The app
 
 Started without a project, espSim opens on its **start page**: recent projects (with their board and description),
-New project, Open project, the examples (projects and multi-board systems), Open system, a shared zip or a Wokwi
-project, and Check installation. Untick "Show at startup" to reopen the last project instead; File > Start page brings
-it back.
+New project, New system, Open project, the examples (projects and multi-board systems), Open system, a shared zip or
+a Wokwi project, and Check installation. Recent lists projects and systems (right-click: remove from the list). An
+example opens as your own copy in `~/espsim-projects` (open it again: your copy, or a fresh one), so the shipped
+example stays as it came. Untick "Show at startup" to reopen the last project instead; File > Start page brings it
+back.
 
 | Area | What it does |
 | --- | --- |
 | **Circuit** tab | The dev board with its headers and the parts. Drag parts from the **Parts** panel (or double-click: free pins are chosen for you). Wire a pin by dragging from the part's pin square onto a board pin, or choose GPIOs in **Properties**. Wires are colour-coded (blue output, green input, orange analog, purple bus). While the simulation runs the same canvas is live: displays draw, LEDs glow with PWM brightness, NeoPixels, LCD text, servo arms; click buttons (or press their key), toggle switches, drag pot sliders, click touch panels. |
 | **Edit** menu | Undo / Redo (Ctrl+Z, Ctrl+Y) of every project change (parts, wiring, positions, board, simulation settings, also an agent's or an outside edit of espsim.json); Copy / Paste part (Ctrl+C, Ctrl+V, through the clipboard, also between projects: new name, free place, free pins), Duplicate (Ctrl+D), Delete. The shortcuts act on the canvas; the code editor keeps its own. MCP: `undo`, `redo`, `paste_parts`. |
 | **Properties** | The selected part's wiring and properties; click the board (or the empty canvas) for the board: its type, its details (chip, CPU clock, flash, PSRAM, GPIOs, ADC pins, default I2C/SPI pins, the pins to take care with and why), its place in a system, the Wi-Fi access point, port forwards, faults and the circuit check. Each pin shows where it goes (`GPIO12 - tft.sclk`); its menu connects it to a **Board GPIO** or to **another part's pin** (parts listed by their unique id and type, highlighted on the canvas while you point at them; a pin without a GPIO gets a free one for both), or disconnects it. **Advanced...** opens a searchable table of every port (`sclk`, `tft`, `gpio12`, `free`...) for big circuits. Links that are not GPIOs (keypad controller, touch layer) are listed and clickable. Part ids are unique; renaming updates the parts that refer to it. |
-| **Code** tab | The sketch and its files: highlighting, line numbers, build errors underlined with tooltips, find (Ctrl+F). Files changed on disk (by an agent) reload. |
+| **Code** tab | The sketch and its files: highlighting, line numbers, build errors underlined with tooltips, find (Ctrl+F). Files changed on disk (by an agent) reload. The **Project** panel's right-click menu makes a new file (`sensors.h`, `sensors.cpp`), renames or deletes one (not the main sketch, whose name follows its folder) and shows the folder. |
 | **Analyzer** tab | Logic analyzer over every GPIO edge, named after the parts on the pin; hardware I2C/SPI transactions per device, decoded (register reads/writes, TFT commands by name) in lanes and a table; analog channels (pot voltages, servo angle, LED brightness, buzzer tone). Follow live or freeze, cursors (dt, 1/dt), measure frequency / duty / pulse width, decode UART / I2C / SPI, export VCD for GTKWave or PulseView. |
 | **Browser** tab | Chromium (Qt WebEngine) with DevTools. The firmware's web server is reachable through the port forwards (e.g. `8080:80`) and listed in the drop-down. |
 | **Hardware** tab | Serial ports (likely ESP32 boards first), build and flash with esptool (merged image), erase, chip info, serial monitor (Console > Device). |
@@ -95,7 +97,15 @@ it, takes no time. `ESPSIM_BUILD_CACHE=0` turns it off; Clean build always compi
 ## Projects
 
 File > Import a Wokwi project turns a Wokwi `diagram.json` (and the sketch next to it) into an espSim project with the
-same parts on the same GPIOs. File > Share as zip packs a project to send to someone.
+same parts on the same GPIOs. File > Share as zip packs a project to send to someone; File > Save a copy as... copies
+the project (or the whole system) to a new folder and goes on there. File > Export wiring list... writes the parts
+(a bill of materials) and every connection, pin by pin, as Markdown, with the circuit check: what you need to build
+it for real. The project's name is in Properties (with the board selected); the folder keeps its own.
+
+**Simulation > Settings...** (or More settings... in Properties) holds what the Properties panel has no room for:
+several access points, the networks around (a scan lists them, nothing joins), Bluetooth LE and the devices a BLE
+scan hears, which ports the console shows, and the flash and PSRAM sizes. The Console's right-click menu saves its
+text to a file.
 
 Templates for a new project include board presets with their parts already wired:
 - `heltec-v3`: Heltec WiFi LoRa 32 V3, with the OLED, PRG button and LED.
@@ -336,7 +346,9 @@ UDP broadcast and calls its web page over HTTP each time its button is pressed.
 ```
 
 In the app every board opens in a window of its own, side by side, wired to the others; Simulation > Run all boards
-(Ctrl+Shift+F5) starts them all, and each can be stopped, changed and restarted on its own (its links reconnect).
+(Ctrl+Shift+F5) starts them all and Stop all boards stops them; each can be stopped, changed and restarted on its
+own (its links reconnect). Closing one board's window takes that board out of the running system until it is opened
+again.
 Headless: the runner above, or `espsim.system.System` from Python. Agents: `start_system` (its answer lists the
 boards' network addresses), `on_board` (any board method: wait_serial, press, set_voltage...) and `stop_system`.
 

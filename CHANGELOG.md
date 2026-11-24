@@ -6,6 +6,17 @@ Each release is on the repository's Releases page as `espSim-VERSION.tar.xz` (wi
 ## Unreleased
 
 - The headless runner's summary counts the Wi-Fi packets carried between boards.
+- Examples open as your own copy in ~/espsim-projects: the shipped example stays as it came. File > Save a copy as...
+  for any project or system.
+- Recent lists systems too (as one entry, not their boards); the start page removes an entry on right-click.
+- The Project panel's right-click menu: new file, rename, delete, show in the file manager.
+- Simulation > Settings...: several access points, networks and BLE devices around, Bluetooth LE, the console's
+  ports, flash and PSRAM sizes (until now for agents and hand-edited espsim.json only).
+- File > Export wiring list...: the parts and every connection as Markdown, to build the circuit for real.
+- The project's name is editable in Properties; the Console saves its text (right-click > Save as...).
+- Delete and Copy act on every selected part (a rubber band selects several), not only one.
+- Stop all boards for systems. Fixed: closing one board's window in a system left it running hidden, and Run all
+  boards started it again.
 
 ## 0.1.0
 

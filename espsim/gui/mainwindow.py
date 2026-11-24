@@ -115,6 +115,8 @@ class MainWindow(QMainWindow):
         self.files = QTreeWidget()
         self.files.setHeaderHidden(True)
         self.files.itemDoubleClicked.connect(self._open_file_item)
+        self.files.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.files.customContextMenuRequested.connect(self._files_menu)
         self.palette = Palette(self._palette_add)
         self.inspector = Inspector()
         self.console = Console()
@@ -172,6 +174,8 @@ class MainWindow(QMainWindow):
         ins = self.inspector
         ins.system_info_fn = self._system_info
         ins.editSystem.connect(self.edit_system)
+        ins.simSettings.connect(self.sim_settings)
+        ins.nameChanged.connect(self._rename_project)
         ins.pinChanged.connect(lambda pid, pin, g: self._safe(lambda: self.ws.update_part(pid, pins={pin: None if g < 0 else g})))
         ins.propChanged.connect(lambda pid, k, v: self._safe(lambda: self.ws.update_part(pid, props={k: v})))
         ins.idChanged.connect(self._rename)
@@ -241,13 +245,20 @@ class MainWindow(QMainWindow):
         self.a_open_system = A("Open system (several boards)...", "folder-open", None, self.open_system_dialog,
                                "A folder with system.json: every board in a window of its own, wired to each other")
         self.a_run_all = A("Run all boards", "player-play", "Ctrl+Shift+F5", self.run_all_boards, "Start every board of the open system")
+        self.a_stop_all = A("Stop all boards", "player-stop", None, self.stop_all_boards, "Stop every board of the open system")
         self.a_new_system = A("New system (several boards)...", "file-plus", None, self.new_system,
                               "Boards that work together, each with its own sketch, linked by UART, ESP-NOW or Wi-Fi")
         self.a_edit_system = A("Edit system...", "settings", None, self.edit_system,
                                "Add or remove boards, change the links between them")
         self.a_save = A("Save all", "device-floppy", "Ctrl+Shift+S", self.save_all)
+        self.a_save_copy = A("Save a copy as...", "copy", None, self.save_copy_as,
+                             "The project (or the whole system) in a new folder, then work on the copy")
         self.a_close = A("Close project", None, None, self.close_project)
         self.a_export = A("Share as zip...", "download", None, self.export_project, "The project in one zip file to share")
+        self.a_wiring = A("Export wiring list...", "list", None, self.export_wiring,
+                          "The parts and every connection as a Markdown table, to build the circuit for real")
+        self.a_sim_settings = A("Settings...", "settings", None, self.sim_settings,
+                                "Access points, networks and Bluetooth devices around, the console, flash and PSRAM")
         self.a_import = A("Open a shared zip...", "folder-open", None, self.import_project)
         self.a_wokwi = A("Import a Wokwi project...", "folder-open", None, self.import_wokwi)
         self.a_quit = A("Quit", None, "Ctrl+Q", self.close)
@@ -287,7 +298,7 @@ class MainWindow(QMainWindow):
         self.a_copy = A("Copy part", "copy", "Ctrl+C", self.copy_part, "Copy the selected part (it can be pasted in another project too)")
         self.a_paste = A("Paste part", "clipboard", "Ctrl+V", self.paste_part, "Paste a copied part: new name, free place, free pins")
         self.a_dup = A("Duplicate part", None, "Ctrl+D", lambda: self.selected and self.duplicate_part(self.selected))
-        self.a_del = A("Delete part", "trash", "Delete", lambda: self.selected and self.delete_part(self.selected))
+        self.a_del = A("Delete part", "trash", "Delete", self.delete_selected, "Delete the selected part(s)")
         for a in (self.a_undo, self.a_redo, self.a_copy, self.a_paste, self.a_dup, self.a_del):
             a.setShortcutContext(Qt.WidgetWithChildrenShortcut)
             self.circuit.addAction(a)
@@ -301,10 +312,10 @@ class MainWindow(QMainWindow):
         self.recent_menu = f.addMenu("Open recent")
         self.recent_menu.aboutToShow.connect(self._fill_recent)
         f.addSeparator()
-        for a in (self.a_save, self.a_folder, self.a_vscode, self.a_close):
+        for a in (self.a_save, self.a_save_copy, self.a_folder, self.a_vscode, self.a_close):
             f.addAction(a)
         f.addSeparator()
-        for a in (self.a_export, self.a_import, self.a_wokwi):
+        for a in (self.a_export, self.a_wiring, self.a_import, self.a_wokwi):
             f.addAction(a)
         f.addSeparator()
         f.addAction(self.a_quit)
@@ -321,8 +332,8 @@ class MainWindow(QMainWindow):
         b.addAction(self.a_libs)
         b.addAction(self.a_menuconfig)
         s = m.addMenu("&Simulation")
-        for a in (self.a_run, self.a_run_all, self.a_pause, self.a_restart, self.a_stop, self.a_reset, self.a_runfor, self.a_erase,
-                  self.a_profile, self.a_gdb):
+        for a in (self.a_run, self.a_run_all, self.a_stop_all, self.a_pause, self.a_restart, self.a_stop, self.a_reset, self.a_runfor, self.a_erase,
+                  self.a_profile, self.a_gdb, self.a_sim_settings):
             s.addAction(a)
         nz = s.addMenu("ADC noise")
         for mv in (0, 5, 20, 100):
@@ -401,7 +412,7 @@ class MainWindow(QMainWindow):
         has = self.ws.project is not None
         s = self.ws.session
         running = bool(s and s.running)
-        for a in (self.a_erase, self.a_save, self.a_close, self.a_build, self.a_clean, self.a_run, self.a_restart, self.a_folder, self.a_libs):
+        for a in (self.a_erase, self.a_save, self.a_save_copy, self.a_wiring, self.a_sim_settings, self.a_close, self.a_build, self.a_clean, self.a_run, self.a_restart, self.a_folder, self.a_libs):
             a.setEnabled(has)
         for a in (self.a_stop, self.a_pause, self.a_reset, self.a_runfor, self.a_shot, self.a_rec):
             a.setEnabled(running)
@@ -409,6 +420,7 @@ class MainWindow(QMainWindow):
         idf = has and self.ws.project.framework == "esp-idf"
         self.a_libs.setEnabled(has and not idf)
         self.a_run_all.setEnabled(bool(self.system or self.system_of))
+        self.a_stop_all.setEnabled(bool(self.system or self.system_of))
         self.a_edit_system.setEnabled(bool(self.system_of))
         self.a_gdb.blockSignals(True)
         self.a_gdb.setChecked(bool(has and self.ws.project.data["sim"].get("gdb")))
@@ -652,6 +664,7 @@ class MainWindow(QMainWindow):
                 key = "/".join(parts[:i])
                 if key not in nodes:
                     n = QTreeWidgetItem([parts[i - 1]])
+                    n.setData(0, Qt.UserRole + 1, key)
                     n.setIcon(0, icon("folder-open", "#7a6a2a"))
                     nodes["/".join(parts[:i - 1])].addChild(n)
                     nodes[key] = n
@@ -660,6 +673,88 @@ class MainWindow(QMainWindow):
             it.setIcon(0, icon("file-code" if rel.endswith((".ino", ".cpp", ".h", ".c")) else "file-text", "#555"))
             nodes["/".join(parts[:-1])].addChild(it)
         self.files.expandAll()
+
+    # ---- the project tree's menu: new file, rename, delete
+    def _files_menu(self, pos) -> None:
+        if not self.ws.project:
+            return
+        from PySide6.QtWidgets import QMenu
+        p = self.ws.project
+        it = self.files.itemAt(pos)
+        rel = it.data(0, Qt.UserRole) if it else None
+        folder_rel = (it.data(0, Qt.UserRole + 1) if it else None)
+        if rel:
+            folder_rel = str(Path(rel).parent) if str(Path(rel).parent) != "." else ""
+        elif folder_rel is None:                     # the project itself, or empty space: the sketch folder
+            folder_rel = str(p.sketch_dir.relative_to(p.root))
+        m = QMenu(self)
+        m.addAction(icon("file-plus"), f"New file in {folder_rel or p.name}/...").triggered.connect(
+            lambda: self._new_file(folder_rel))
+        if rel:
+            m.addAction(icon("file-code"), "Open").triggered.connect(lambda: self.open_file(p.root / rel))
+            main = (p.root / rel).resolve() == p.sketch_main().resolve() or rel == "espsim.json"
+            a = m.addAction("Rename...")
+            a.triggered.connect(lambda: self._rename_file(rel))
+            a.setEnabled(not main)
+            d = m.addAction(icon("trash"), "Delete")
+            d.triggered.connect(lambda: self._delete_file(rel))
+            d.setEnabled(not main)
+            if main:
+                a.setToolTip("The main sketch keeps its folder's name (Arduino needs that); espsim.json is the project")
+        m.addSeparator()
+        target = p.root / (rel or folder_rel)
+        m.addAction(icon("folder-open"), "Show in the file manager").triggered.connect(
+            lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(target if target.is_dir() else target.parent))))
+        m.exec(self.files.viewport().mapToGlobal(pos))
+
+    def _new_file(self, folder_rel: str) -> None:
+        p = self.ws.project
+        name, ok = QInputDialog.getText(self, "New file", f"File name in {folder_rel or p.name}/ (e.g. sensors.h, sensors.cpp):")
+        name = name.strip()
+        if not ok or not name:
+            return
+        if "/" in name or name.startswith("."):
+            QMessageBox.warning(self, "New file", "A plain file name, without folders.")
+            return
+        f = p.root / folder_rel / name
+        if f.exists():
+            QMessageBox.warning(self, "New file", f"{f.name} exists already.")
+            return
+        body = (f"#pragma once\n// {name}\n\n" if f.suffix in (".h", ".hpp")
+                else f'#include <Arduino.h>\n// {name}\n\n' if f.suffix == ".cpp" and p.framework != "esp-idf" else "")
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(body)
+        self.refresh_files()
+        self.open_file(f)
+
+    def _rename_file(self, rel: str) -> None:
+        p = self.ws.project
+        old = p.root / rel
+        name, ok = QInputDialog.getText(self, "Rename", f"New name for {old.name}:", text=old.name)
+        name = name.strip()
+        if not ok or not name or name == old.name:
+            return
+        new = old.with_name(name)
+        if "/" in name or new.exists():
+            QMessageBox.warning(self, "Rename", f"{name}: not a plain file name, or it exists already.")
+            return
+        if not self.editors.close_path(old):
+            return
+        old.rename(new)
+        self.refresh_files()
+        self.open_file(new)
+
+    def _delete_file(self, rel: str) -> None:
+        p = self.ws.project
+        f = p.root / rel
+        if QMessageBox.question(self, "Delete file", f"Delete {rel}? This cannot be undone.") != QMessageBox.Yes:
+            return
+        self.editors.close_path(f, ask=False)
+        try:
+            f.unlink()
+        except OSError as e:
+            QMessageBox.warning(self, "Delete file", str(e))
+        self.refresh_files()
 
     def _open_file_item(self, it, _col) -> None:
         rel = it.data(0, Qt.UserRole)
@@ -747,7 +842,9 @@ class MainWindow(QMainWindow):
             if kind == "doctor":                       # then back to the start page
                 self.doctor()
                 continue
-            if kind == "open":
+            if kind == "example":
+                self.open_example(c[1], c[2])
+            elif kind == "open":
                 self.leave_system()
                 self.open_project(c[1])
             elif kind == "system":
@@ -765,7 +862,7 @@ class MainWindow(QMainWindow):
                 self.import_project()
             elif kind == "wokwi":
                 self.import_wokwi()
-            if self.ws.project or kind in ("open", "system") or (kind == "new_system" and self.system):
+            if self.ws.project or kind in ("open", "system") or (kind in ("new_system", "example") and self.system):
                 return                                     # something is open (a cancelled dialog: back to the page)
 
     def open_system_dialog(self) -> None:
@@ -796,6 +893,7 @@ class MainWindow(QMainWindow):
             self.system_windows.append(w)
         sysm.attach({n: w.ws for n, w in windows.items()})
         self.system = sysm
+        Workspace.remember(sysm.root, forget=sysm.boards.values())    # the system in Recent, not each of its boards
         for w in windows.values():
             w.system_of, w.system_owner = sysm, self
             w.update_state()
@@ -810,6 +908,12 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"system {sysm.root.name}: {len(windows)} boards, {len(sysm.links)} UART link(s), "
                                      f"{len(sysm.espnow)} ESP-NOW group(s), {len(sysm.wifi)} Wi-Fi network(s). "
                                      "Run all boards: Ctrl+Shift+F5", 15000)
+
+    def stop_all_boards(self) -> None:
+        owner = self.system_owner or self
+        for w in [owner] + owner.system_windows:
+            if w.ws.session:
+                w._safe(w.ws.stop_sim)
 
     def run_all_boards(self) -> None:
         if not self.system and self.system_owner is not None and self.system_owner is not self:
@@ -845,6 +949,107 @@ class MainWindow(QMainWindow):
         return {"system": s.root.name, "name": self.board_name, "mac": s.mac_for(self.board_name),
                 "ip": s.ip_for(self.board_name), "ssid": net["ssid"] if net else None,
                 "links": links_of(self.board_name, s.data.get("links") or [])}
+
+    @staticmethod
+    def _projects_dir() -> Path:
+        return Path.home() / "espsim-projects"
+
+    @staticmethod
+    def _copy_tree(src: Path, dst: Path) -> None:
+        import shutil
+        shutil.copytree(src, dst, ignore=shutil.ignore_patterns("build", ".espsim", "captures", "recordings", "__pycache__"))
+
+    def open_example(self, path: str, kind: str) -> None:
+        """An example opens as the user's own copy in ~/espsim-projects: the shipped one stays as it came (and updates
+        cleanly). A copy made before opens again, or a fresh one is made."""
+        src = Path(path)
+        base = self._projects_dir()
+        dst = base / src.name
+        if dst.exists():
+            box = QMessageBox(QMessageBox.Question, "Open example",
+                              f"You have a copy of {src.name} already ({dst}).", parent=self)
+            mine = box.addButton("Open my copy", QMessageBox.AcceptRole)
+            fresh = box.addButton("Fresh copy", QMessageBox.ActionRole)
+            box.addButton(QMessageBox.Cancel)
+            box.exec()
+            if box.clickedButton() is fresh:
+                k = 2
+                while (base / f"{src.name}-{k}").exists():
+                    k += 1
+                dst = base / f"{src.name}-{k}"
+            elif box.clickedButton() is not mine:
+                return
+        if not dst.exists():
+            try:
+                base.mkdir(parents=True, exist_ok=True)
+                self._copy_tree(src, dst)
+            except OSError as e:
+                QMessageBox.warning(self, "Open example", f"Could not copy {src} to {dst}: {e}")
+                return
+        if kind == "system":
+            self.open_system(str(dst))
+        else:
+            self.leave_system()
+            self.open_project(str(dst))
+        self.statusBar().showMessage(f"{src.name}: your copy in {dst} (the example itself is unchanged)", 10000)
+
+    def _rename_project(self, name: str) -> None:
+        """The project's name (espsim.json), shown in the title, Recent and the start page; the folder keeps its name."""
+        name = name.strip()
+        if not self.ws.project or not name or name == self.ws.project.name:
+            return
+        self.ws.project.data["name"] = name
+        self._safe(lambda: self.ws.save_project())
+        self.refresh_files()
+        self.update_state()
+        self.statusBar().showMessage(f"project renamed to {name} (its folder stays {self.ws.project.root.name})", 6000)
+
+    def export_wiring(self) -> None:
+        if not self.ws.project:
+            return
+        p = self.ws.project
+        path, _ = QFileDialog.getSaveFileName(self, "Export wiring list", str(p.root / f"{p.name}-wiring.md"),
+                                              "Markdown (*.md);;All files (*)")
+        if path:
+            Path(path).write_text(self.ws.wiring_list())
+            self.statusBar().showMessage(f"wiring list: {path}", 8000)
+
+    def sim_settings(self) -> None:
+        if not self.ws.project:
+            return
+        from .sim_settings import SimSettings
+        if SimSettings(self.ws, self).exec():
+            self.inspector.show_project(self.ws.project, self.selected)
+            self.statusBar().showMessage("simulation settings saved: they apply at the next run (Restart: now)", 8000)
+
+    def save_copy_as(self) -> None:
+        """The open project (or the whole system) copied to a new folder, then opened there."""
+        s = self.system_of
+        src = s.root if s else (self.ws.project.root if self.ws.project else None)
+        if src is None:
+            return
+        self.save_all()
+        name, ok = QInputDialog.getText(self, "Save a copy as", "The copy's name (a folder of that name is made):",
+                                        text=f"{src.name}-copy")
+        if not ok or not name.strip():
+            return
+        where = QFileDialog.getExistingDirectory(self, "Where the copy goes", str(src.parent))
+        if not where:
+            return
+        dst = Path(where) / name.strip()
+        if dst.exists():
+            QMessageBox.warning(self, "Save a copy as", f"{dst} exists already: pick another name.")
+            return
+        try:
+            self._copy_tree(src, dst)
+        except OSError as e:
+            QMessageBox.warning(self, "Save a copy as", str(e))
+            return
+        if s:
+            (self.system_owner or self).open_system(str(dst))
+        else:
+            self.open_project(str(dst))
+        self.statusBar().showMessage(f"working on the copy in {dst}", 8000)
 
     def new_system(self) -> None:
         """A new system: a folder, then its boards and links in the system editor."""
@@ -909,7 +1114,10 @@ class MainWindow(QMainWindow):
     def _fill_recent(self) -> None:
         self.recent_menu.clear()
         for r in Workspace.recent_projects():
-            self.recent_menu.addAction(r).triggered.connect(lambda _=False, r=r: self.open_project(r))
+            if (Path(r) / "system.json").exists():
+                self.recent_menu.addAction(f"{r}  (system)").triggered.connect(lambda _=False, r=r: self.open_system(r))
+            else:
+                self.recent_menu.addAction(r).triggered.connect(lambda _=False, r=r: (self.leave_system(), self.open_project(r)))
         if self.recent_menu.isEmpty():
             self.recent_menu.addAction("(none)").setEnabled(False)
 
@@ -999,6 +1207,19 @@ class MainWindow(QMainWindow):
             self.select_part(r["part"]["id"])
             self.tabs.setCurrentIndex(0)
 
+    def _selection(self) -> list[str]:
+        ids = self.circuit.selected_ids()
+        return ids or ([self.selected] if self.selected else [])
+
+    def delete_selected(self) -> None:
+        ids = self._selection()
+        if len(ids) == 1:
+            self.delete_part(ids[0])
+        elif ids and QMessageBox.question(self, "Delete parts", f"Delete {len(ids)} parts ({', '.join(ids)})?") == QMessageBox.Yes:
+            self.selected = None
+            for pid in ids:
+                self._safe(lambda pid=pid: self.ws.remove_part(pid))
+
     def delete_part(self, pid: str) -> None:
         if QMessageBox.question(self, "Delete part", f"Delete {pid}?") == QMessageBox.Yes:
             if self.selected == pid:
@@ -1006,11 +1227,12 @@ class MainWindow(QMainWindow):
             self._safe(lambda: self.ws.remove_part(pid))
 
     def copy_part(self) -> None:
-        if not (self.ws.project and self.selected):
+        ids = self._selection()
+        if not (self.ws.project and ids):
             return
-        part = dict(self.ws.project.part(self.selected))
-        QApplication.clipboard().setText(json.dumps({"espsim_parts": [part]}, indent=1))
-        self.statusBar().showMessage(f"copied {self.selected}", 4000)
+        parts = [dict(self.ws.project.part(pid)) for pid in ids]
+        QApplication.clipboard().setText(json.dumps({"espsim_parts": parts}, indent=1))
+        self.statusBar().showMessage(f"copied {', '.join(ids)}", 4000)
 
     def paste_part(self) -> None:
         if not self.ws.project:
@@ -1317,4 +1539,10 @@ class MainWindow(QMainWindow):
         self.ws.watcher.stop()
         for w in list(self.system_windows):         # a system's other boards go with it
             w.close()
+        owner = self.system_owner
+        if owner is not None and owner is not self and self in owner.system_windows:
+            owner.system_windows.remove(self)      # one board's window closed: that board leaves the running system
+            owner.statusBar().showMessage(f"{self.board_name} closed: it is out of the running system until the "
+                                          "system is opened again (File > Open recent)", 12000)
+        self.system_of = self.system_owner = None
         e.accept()

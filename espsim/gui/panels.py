@@ -22,6 +22,8 @@ class Console(QWidget):
         v = QVBoxLayout(self)
         v.setContentsMargins(2, 2, 2, 2)
         self.out = QPlainTextEdit()
+        self.out.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.out.customContextMenuRequested.connect(self._menu)
         self.out.setReadOnly(True)
         self.out.setMaximumBlockCount(20000)
         self.out.setFont(QFont(MONO, 9))
@@ -51,6 +53,23 @@ class Console(QWidget):
         v.addLayout(row)
         self._at_line_start = True
         self.sim_time = 0.0
+
+    def _menu(self, pos) -> None:
+        m = self.out.createStandardContextMenu()
+        m.addSeparator()
+        m.addAction(icon("device-floppy"), "Save as...").triggered.connect(self.save_as)
+        m.addAction(icon("eraser"), "Clear").triggered.connect(self.out.clear)
+        m.exec(self.out.mapToGlobal(pos))
+
+    def save_as(self, path: str | None = None) -> str | None:
+        """The console's text to a file (asks where without `path`)."""
+        if path is None:
+            from PySide6.QtWidgets import QFileDialog
+            path, _ = QFileDialog.getSaveFileName(self, "Save the console", "console.txt", "Text (*.txt *.log);;All files (*)")
+        if path:
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(self.out.toPlainText())
+        return path or None
 
     def _send(self) -> None:
         t = self.input.text()

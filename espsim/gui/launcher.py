@@ -59,7 +59,8 @@ def examples() -> list[tuple[str, str, Path, str]]:
 
 
 class StartPage(QDialog):
-    """Returns with `choice` set: ("open", path), ("system", path), ("new",), ("new_system",), ("open_dialog",), ("system_dialog",),
+    """Returns with `choice` set: ("open", path), ("system", path), ("example", path, "project"|"system"), ("new",),
+    ("new_system",), ("open_dialog",), ("system_dialog",),
     ("zip",), ("wokwi",), ("doctor",) or None (continue without a project)."""
 
     def __init__(self, recent: list[str], parent=None):
@@ -106,19 +107,23 @@ class StartPage(QDialog):
         self.recent = QListWidget()
         for r in recent:
             p = Path(r)
-            title, line = _describe_project(p)
+            system = (p / "system.json").exists()
+            title, line = _describe_system(p) if system else _describe_project(p)
             try:
-                when = time.strftime("%Y-%m-%d %H:%M", time.localtime((p / "espsim.json").stat().st_mtime))
+                when = time.strftime("%Y-%m-%d %H:%M", time.localtime((p / ("system.json" if system else "espsim.json")).stat().st_mtime))
             except OSError:
                 when = ""
-            self._add(self.recent, title, f"{line}\n{p}   changed {when}" if line else f"{p}   changed {when}", ("open", r))
+            self._add(self.recent, title, f"{line}\n{p}   changed {when}" if line else f"{p}   changed {when}",
+                      ("system" if system else "open", r))
+        self.recent.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.recent.customContextMenuRequested.connect(self._recent_menu)
         if not recent:
             empty = QListWidgetItem("No recent projects yet: start with an example, or a new project.")
             empty.setFlags(Qt.NoItemFlags)
             self.recent.addItem(empty)
         self.examples = QListWidget()
         for title, line, folder, kind in examples():
-            self._add(self.examples, title, line or str(folder), ("system" if kind == "system" else "open", str(folder)))
+            self._add(self.examples, title, line or str(folder), ("example", str(folder), kind))
         for lst in (self.recent, self.examples):
             lst.setWordWrap(True)
             lst.setSpacing(2)
@@ -129,10 +134,26 @@ class StartPage(QDialog):
             tabs.setCurrentWidget(self.examples)
         right = QVBoxLayout()
         right.addWidget(tabs, 1)
-        hint = QLabel("Double-click to open. Examples open in place: share as zip and open the copy to keep the original.")
+        hint = QLabel("Double-click to open. An example opens as your own copy (in espsim-projects), so the original "
+                      "stays as it came. Right-click a recent one to remove it from the list.")
         hint.setWordWrap(True)
         right.addWidget(hint)
         lay.addLayout(right, 1)
+
+    def _recent_menu(self, pos) -> None:
+        it = self.recent.itemAt(pos)
+        choice = it.data(Qt.UserRole) if it else None
+        if not choice:
+            return
+        from PySide6.QtWidgets import QMenu
+        from ..service import Workspace
+        m = QMenu(self)
+        m.addAction("Open").triggered.connect(lambda: self._done(choice))
+        def forget():
+            Workspace.forget(choice[1])
+            self.recent.takeItem(self.recent.row(it))
+        m.addAction("Remove from the list").triggered.connect(forget)
+        m.exec(self.recent.mapToGlobal(pos))
 
     @staticmethod
     def _add(lst: QListWidget, title: str, sub: str, choice) -> None:

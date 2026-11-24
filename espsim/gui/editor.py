@@ -250,6 +250,18 @@ class EditorTabs(QWidget):
                 ed.save()
         self.tabs.removeTab(i)
 
+    def close_path(self, path: Path, ask: bool = True) -> bool:
+        """Close the tab showing `path` (asking about unsaved changes when `ask`); False when the user cancelled."""
+        path = Path(path).resolve()
+        for i, ed in enumerate(self.editors()):
+            if ed.path == path:
+                if ask:
+                    n = self.tabs.count()
+                    self.close_tab(i)
+                    return self.tabs.count() < n
+                self.tabs.removeTab(i)
+        return True
+
     def close_all(self) -> None:
         while self.tabs.count():
             self.tabs.removeTab(0)
