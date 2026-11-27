@@ -2121,7 +2121,8 @@ def test_debugger_session(ws, tmp_path):
     time.sleep(1)
     g = ws.start_gdb(0)
     q = queue.Queue()
-    d = Debugger(g["gdb"], g["elf"], g["port"], on_event=lambda k, v: q.put((k, v)), source_map=g.get("source_map"))
+    d = Debugger(g["gdb"], g["elf"], g["port"], on_event=lambda k, v: q.put((k, v)), source_map=g.get("source_map"),
+                 rom_elf=g.get("rom_elf"))
     try:
         d.start()
         assert _wait_stop(q)["reason"] == "attached"
@@ -2198,13 +2199,42 @@ def test_debugger_in_the_app(tmp_path, monkeypatch):
         assert not w.a_pause.isEnabled()                          # the debugger holds the chip
         w.a_dbg_over.trigger()
         assert until(lambda: w.dbg.state == "stopped" and ed.exec_line == 12, 30)
-        w.stop_debugging()
-        assert w.dbg is None and not w.ws.project.data["sim"].get("gdb")
+        w.ws.stop_sim()                                       # the simulation's own Stop ends debugging too
+        assert until(lambda: w.dbg is None, 30) and ed.exec_line is None
+        assert not w.ws.project.data["sim"].get("gdb") and w.a_dbg_start.isEnabled()
     finally:
         if w.dbg is not None:
             w.stop_debugging()
         w.ws.watcher.stop()
         w.close()
+
+
+def test_debugger_steps_over_rom_code_on_the_c3(ws, tmp_path):
+    """On the C3 (no FPU) a float multiply calls a routine in the chip's ROM: with the ROM's symbols loaded, step over
+    goes on to the next line instead of stopping in the ROM ("Cannot find bounds of current function")."""
+    import queue, time
+    from espsim.debugger import Debugger
+    ws.new_project(str(tmp_path / "c3dbg"), board="esp32c3-devkitm-1", template="blink")
+    ws.set_sim_config(hostfwd=[], gdb=True)
+    ws.write_file("sketch/sketch.ino", DEBUG_SKETCH)
+    assert ws.build()["ok"]
+    ws.start_sim()
+    time.sleep(1)
+    g = ws.start_gdb(0)
+    assert g["rom_elf"] and g["rom_elf"].endswith("esp32c3_rev3_rom.elf")
+    q = queue.Queue()
+    d = Debugger(g["gdb"], g["elf"], g["port"], on_event=lambda k, v: q.put((k, v)), rom_elf=g["rom_elf"])
+    try:
+        d.start()
+        _wait_stop(q)
+        d.set_breakpoint(str((tmp_path / "c3dbg" / "sketch" / "sketch.ino").resolve()), 13)    # last.volts = next * 0.5f
+        d.cont()
+        assert _wait_stop(q)["line"] == 13
+        d.step_over()
+        st = _wait_stop(q)
+        assert (st["func"], st["line"]) == ("bumpCounter", 14), st
+    finally:
+        d.close()
 
 
 def test_profiler_finds_the_busy_function(ws, tmp_path):

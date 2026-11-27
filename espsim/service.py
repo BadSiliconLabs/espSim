@@ -1317,8 +1317,8 @@ class Workspace:
         return coverage.line_coverage(elf, elf.with_name(elf.name[:-4] + ".map"), s.opt.chip, s.blocks(), sketch)
 
     def setup_vscode(self, port: int = 3333, origin: str = "user") -> dict:
-        """VS Code for this project: .vscode/launch.json (debug through espSim's GDB server: Simulation > Debug with
-        GDB first), c_cpp_properties.json (IntelliSense from the build's compile_commands.json) and tasks.json (a
+        """VS Code for this project: .vscode/launch.json (debug through espSim's GDB server: Debug > GDB
+        server first), c_cpp_properties.json (IntelliSense from the build's compile_commands.json) and tasks.json (a
         headless run). Entries of espSim's own are added or replaced; the others stay."""
         from .crash import addr2line_for
         from .gdbserver import gdb_for
@@ -1394,8 +1394,8 @@ class Workspace:
         Connect with the toolchain's GDB: target remote :PORT, with the build's ELF file."""
         s = self._sess()
         if not s.opt.gdb:
-            raise WorkspaceError("the simulation is not in debug mode: set_sim_config(gdb=True) (Simulation > Debug "
-                                 "with GDB) and restart it")
+            raise WorkspaceError("the simulation is not in debug mode: set_sim_config(gdb=True) (Debug > GDB server "
+                                 "in the app) and restart it")
         from .gdbserver import GdbServer, gdb_for
         if getattr(self, "gdb_server", None):
             self.gdb_server.close()
@@ -1412,7 +1412,10 @@ class Workspace:
         if moved and Path(moved).resolve() == p.sketch_dir.resolve():
             moved = None
         subst = f" -ex 'set substitute-path {moved} {p.sketch_dir.resolve()}'" if moved else ""
+        from .sim import rom_elf
+        rom = rom_elf(s.opt.chip)
         return {"port": self.gdb_server.port, "elf": str(s.fw.elf), "gdb": str(gdb) if gdb else None,
+                "rom_elf": str(rom) if rom else None,
                 "source_map": {moved: str(p.sketch_dir.resolve())} if moved else {},
                 "command": f"{gdb or 'gdb'} {s.fw.elf}{subst} -ex 'target remote :{self.gdb_server.port}'"}
 

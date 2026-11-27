@@ -100,7 +100,7 @@ def checks() -> list[tuple[str, str]]:
         res.append(_line("fail", "arduino-cli", f"missing ({cli}); ./start.sh --setup installs it"))
     from .gdbserver import gdb_for
     g = gdb_for("s3")
-    res.append(_line("ok" if g else "warn", "GDB (Debug with GDB)", str(g) if g else "not in the toolchain"))
+    res.append(_line("ok" if g else "warn", "GDB (the debugger, Debug menu)", str(g) if g else "not in the toolchain"))
     mk = shutil.which("mkfs.fat") or next((p for p in ("/sbin/mkfs.fat", "/usr/sbin/mkfs.fat") if os.path.exists(p)), None)
     res.append(_line("ok" if shutil.which("mcopy") else "fail", "mtools (SD card images)",
                      shutil.which("mcopy") or "missing: install mtools"))

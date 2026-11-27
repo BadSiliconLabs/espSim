@@ -78,6 +78,17 @@ class SimOptions:
 _supports: dict = {}
 
 
+ROM_ELF = {"s3": "esp32s3_rev0_rom.elf", "esp32": "esp32_rev300_rom.elf", "c3": "esp32c3_rev3_rom.elf",
+           "c6": "esp32c6_rev0_rom.elf", "p4": "esp32p4_rev300_rom.elf"}
+
+
+def rom_elf(chip: str) -> Path | None:
+    """The chip's mask ROM as an ELF file (code the engine runs, symbols the debugger needs), when installed."""
+    name = ROM_ELF.get(chip)
+    f = paths.rom_dir() / name if name else None
+    return f if f and f.exists() else None
+
+
 def _engine_supports(flag: str) -> bool:
     """The engine binary knows this option (an engine built before it was added rejects it: "unknown arg")."""
     b = paths.engine_binary()
@@ -150,8 +161,7 @@ class SimSession:
     # ------------------------------------------------------------------ lifecycle
     def command_line(self) -> list[str]:
         o = self.opt
-        rom_chip = {"s3": "esp32s3_rev0_rom.elf", "esp32": "esp32_rev300_rom.elf", "c3": "esp32c3_rev3_rom.elf",
-                    "c6": "esp32c6_rev0_rom.elf", "p4": "esp32p4_rev300_rom.elf"}.get(o.chip)
+        rom_chip = ROM_ELF.get(o.chip)
         cmd = [str(paths.engine_binary()), "--chip", o.chip, "--boot", "rom", "--console", o.console, "--no-dump"]
         if _engine_supports("--exit-with-parent"):             # no engine left running if espSim crashes
             cmd.append("--exit-with-parent")

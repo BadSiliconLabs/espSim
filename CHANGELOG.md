@@ -3,6 +3,15 @@
 Each release is on the repository's Releases page as `espSim-VERSION.tar.xz` (with its SHA-256): unpack it and run
 `./start.sh`, which installs what is missing on the first run. `tools/release.sh VERSION` makes one.
 
+## Unreleased
+
+- Debugger: step over / out no longer stops inside the chip's ROM (soft-float and other ROM routines on the C3, C6
+  and classic ESP32): the ROM's symbols are loaded, as Espressif's own GDB setup does. Checked on the S3, ESP32, C3,
+  C6 and an ESP-IDF project.
+- Debugger: the simulation's own Stop (or a crash) ends debugging cleanly (it used to leave the debugger stuck on the
+  last line with debug mode on).
+- The doctor and messages name the Debug menu (no more "Simulation > Debug with GDB").
+
 ## 0.3.0
 
 - A debugger in the app: breakpoints in the editor's margin (kept per project, set and cleared while running),

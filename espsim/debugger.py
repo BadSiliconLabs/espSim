@@ -140,8 +140,10 @@ class DebuggerError(Exception):
 
 
 class Debugger:
-    def __init__(self, gdb: str, elf: str, port: int, on_event=None, source_map: dict | None = None):
+    def __init__(self, gdb: str, elf: str, port: int, on_event=None, source_map: dict | None = None,
+                 rom_elf: str | None = None):
         self.gdb, self.elf, self.port = str(gdb), str(elf), int(port)
+        self.rom_elf = str(rom_elf) if rom_elf else None
         self.on_event = on_event or (lambda kind, data: None)
         self.source_map = dict(source_map or {})
         self.proc: subprocess.Popen | None = None
@@ -165,6 +167,11 @@ class Debugger:
         self.cmd("-gdb-set confirm off")
         for a, b in self.source_map.items():
             self.cmd(f"-gdb-set substitute-path {mi_quote(a)} {mi_quote(b)}")
+        if self.rom_elf:                        # the ROM's functions (soft float, memcpy...): step over them, unwind
+            try:                                # out of them, as Espressif's own GDB setup does
+                self.cmd(f'-interpreter-exec console {mi_quote("add-symbol-file " + self.rom_elf)}', timeout=30)
+            except DebuggerError as e:
+                self.on_event("output", f"ROM symbols not loaded: {e}\n")
         self._attaching = True                  # the connect's own stop is reported once, as "attached"
         self.cmd(f"-target-select remote localhost:{self.port}", timeout=timeout)
         import time

@@ -377,7 +377,7 @@ class MainWindow(QMainWindow):
         from ..debugger import Debugger
         self.debug_view.show_status(f"Connecting the debugger (GDB server on port {r['port']})...")
         d = Debugger(r["gdb"], r["elf"], r["port"], on_event=lambda k, v: self._dbg_bridge.event.emit(k, v),
-                     source_map=r.get("source_map"))
+                     source_map=r.get("source_map"), rom_elf=r.get("rom_elf"))
         self._dbg_attaching = True
 
         def started(_):
@@ -513,10 +513,10 @@ class MainWindow(QMainWindow):
         self.debug_view.show_status(message)
         self._dbg_update_actions()
 
-    def stop_debugging(self) -> None:
+    def stop_debugging(self, message: str = "Not debugging. Breakpoints stay in the editor's margin for the next time.") -> None:
         """Detach, leave debug mode and stop the simulation (Run starts it again at full speed)."""
         self._dbg_wanted = False
-        self._dbg_cleanup("Not debugging. Breakpoints stay in the editor's margin for the next time.")
+        self._dbg_cleanup(message)
         if getattr(self.ws, "gdb_server", None):
             self.ws.gdb_server.close()
             self.ws.gdb_server = None
@@ -895,6 +895,8 @@ class MainWindow(QMainWindow):
             self.update_state()
         elif kind == "sim_stopped":
             self.audio.close()
+            if getattr(self, "dbg", None) is not None:      # the simulation went (Stop, a crash): so does debugging
+                self.stop_debugging(message="The simulation stopped, so debugging ended. Breakpoints stay in the margin.")
             self.circuit.set_running(False)
             self.console.note("simulation stopped")
             self.a_rec.setChecked(False)
@@ -1135,7 +1137,7 @@ class MainWindow(QMainWindow):
                 msg += " Left alone: " + "; ".join(r["left_alone"]) + "."
             if r["note"]:
                 msg += " " + r["note"][0].upper() + r["note"][1:] + "."
-            msg += " Debug: Simulation > Debug with GDB, then Run > espSim (GDB) in VS Code."
+            msg += " Debug: Debug > GDB server, then Run > espSim (GDB) in VS Code."
             QMessageBox.information(self, "Set up VS Code", msg)
 
     def show_start_page(self) -> None:
