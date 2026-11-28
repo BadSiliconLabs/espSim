@@ -2237,6 +2237,79 @@ def test_debugger_steps_over_rom_code_on_the_c3(ws, tmp_path):
         d.close()
 
 
+def test_espos_link_screen_and_keys(tmp_path):
+    """espOS's PC link (sketch/link.cpp, tools/espos-link.py): the hello, the whole screen as the display shows it,
+    keys typed through the link (FN included) reaching the shell, a key pressed on the device echoed back, and the
+    link ending without heartbeats."""
+    import importlib.util, io, shutil, time, base64
+    src = paths.ROOT / "examples" / "espos"
+    if not (src / "sketch" / "link.cpp").exists():
+        pytest.skip("espOS (with link.cpp) is not checked out")
+    spec = importlib.util.spec_from_file_location("espos_link", src / "tools" / "espos-link.py")
+    L = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(L)
+    from espsim.service import Workspace
+    root = tmp_path / "espos"
+    shutil.copytree(src, root, ignore=shutil.ignore_patterns("build", ".espsim", "hardware", "docs", ".git"))
+    w = Workspace(headless=True)
+    try:
+        w.open_project(str(root))
+        w.set_sim_config(hostfwd=[])
+        assert w.build()["ok"]
+        w.start_sim()
+        assert w.wait_serial("espOS ready", timeout=90)["found"]
+        parser, msgs, text = L.Parser(), [], []
+
+        def on(kind, v):
+            if kind == "uart_raw" and v["src"] == "uart0":
+                for m in parser.feed(v["bytes"]):
+                    (text.append(m[1]) if m[0] == "text" else msgs.append(m))
+        w.session.add_listener(on)
+        send = lambda m: w.session.uart_input("uart0", bytes([L.RS]) + m.encode() + b"\n")
+
+        def until(cond, sec):
+            end = time.time() + sec
+            while time.time() < end:
+                if cond():
+                    return True
+                time.sleep(0.05)
+            return False
+        send("H 2000000")
+        assert until(lambda: any(m[0] == "hello" for m in msgs), 10)
+        W, H = next(m for m in msgs if m[0] == "hello")[1:3]
+        send("S")
+        assert until(lambda: sum(m[2] for m in msgs if m[0] == "rows") >= H, 15)
+        fb = bytearray(W * H * 2)
+        for m in msgs:
+            if m[0] == "rows":
+                L.decode_rows(fb, W, m[1], m[2], m[3])
+        from PIL import Image
+        shot = w.screenshot("tft")
+        img = Image.open(io.BytesIO(base64.b64decode(shot["png_base64"]))).convert("RGB")
+        differ = 0
+        for y in range(0, H, 9):
+            for x in range(0, W, 9):
+                v = fb[(y * W + x) * 2] | fb[(y * W + x) * 2 + 1] << 8
+                R, G, B = img.getpixel((x, y))
+                differ += abs(((v >> 11) << 3) - R) > 16 or abs((((v >> 5) & 63) << 2) - G) > 16 or abs(((v & 31) << 3) - B) > 16
+        assert differ <= 5, differ                       # (the clock may tick between the two pictures)
+        n0 = len("".join(text))
+        for k in ["e", "c", "h", "o", " ", "o", "k"]:
+            send("K " + k)
+        send("F z")                                      # FN + z = {
+        send("K ENTER")
+        assert until(lambda: "ok{" in "".join(text)[n0:], 5), "".join(text)[n0:][-200:]
+        n_msgs = len(msgs)
+        send("P")
+        w.press_key("kbd_left", "q")
+        assert until(lambda: ("key", "q") in msgs[n_msgs:], 5)
+        n0 = len("".join(text))
+        assert until(lambda: "link: no PC" in "".join(text)[n0:], 9)
+    finally:
+        w.stop_sim()
+        w.watcher.stop()
+
+
 def test_profiler_finds_the_busy_function(ws, tmp_path):
     """The profiler (set_sim_config(profile=True)): the function that burns the CPU comes out on top; reset starts
     counting again; without the profiler the request says how to turn it on."""

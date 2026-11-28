@@ -11,6 +11,9 @@ Each release is on the repository's Releases page as `espSim-VERSION.tar.xz` (wi
 - Debugger: the simulation's own Stop (or a crash) ends debugging cleanly (it used to leave the debugger stuck on the
   last line with debug mode on).
 - The doctor and messages name the Debug menu (no more "Simulation > Debug with GDB").
+- Sessions report the exact bytes of the console UART too (`uart_raw` for UART0), for binary protocols on the
+  console such as espOS's PC link (espos-link); its integration test runs espOS in espSim.
+- espOS: espos-link, SD at lower clocks on long wires, tools/prepare-sd.sh.
 
 ## 0.3.0
 

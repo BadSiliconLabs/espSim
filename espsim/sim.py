@@ -369,9 +369,10 @@ class SimSession:
             src = j.get("src", "uart0")
             if not data:
                 return
-            if src in ("uart1", "uart2"):                  # the exact bytes, for links between boards and parts
-                raw = bytes.fromhex(j["hex"]) if j.get("hex") else data.encode("utf-8")
-                self._emit("uart_raw", {"src": src, "bytes": raw, "t": self.sim_time})
+            # the exact bytes of every port: links between boards and parts (UART1/2), binary protocols on the
+            # console (UART0: espOS's PC link)
+            raw = bytes.fromhex(j["hex"]) if j.get("hex") else data.encode("utf-8")
+            self._emit("uart_raw", {"src": src, "bytes": raw, "t": self.sim_time})
             # the console is the streams the project picked (usb, uart0, both, all): UART1/2 are usually wired to a
             # part (a LoRa companion, GPS) and carry its binary protocol, not text for the console
             want = {"usb": ("usb",), "uart": ("uart0",), "uart0": ("uart0",), "both": ("usb", "uart0"), "none": (),
