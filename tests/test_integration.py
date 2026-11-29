@@ -329,6 +329,69 @@ def test_espos_lua_apps_and_calculator(ws, tmp_path):
     assert ws.wait_serial(r"calc\.lua ended", 10, since=off)["found"]
 
 
+def test_espos_clipboard_select_and_sessions(ws, tmp_path):
+    """The clipboard (clip / paste, pipes, Lua), FN+ENTER select mode copying the screen's text, FN+TAB typing it,
+    app.on_exit when an app is stopped with Ctrl-C, and calc's sessions (saved, resumed, opened, tables pasted)."""
+    import shutil
+    proj = tmp_path / "espos"
+    shutil.copytree(paths.ROOT / "examples" / "espos", proj, ignore=shutil.ignore_patterns("build", ".espsim", "sd"))
+    ws.open_project(str(proj))
+    ws.set_sim_config(hostfwd=[])
+    ws.sd_write("/apps/exittest.lua", 'app.on_exit(function() local f = io.open("/sd/exit_ok.txt", "w") f:write("saved") '
+                                      'f:close() print("ON_EXIT RAN") end)\nwhile true do sys.delay(50) end\n')
+    ws.start_sim()
+    assert ws.wait_serial("espOS ready", 90, since=0)["found"]
+
+    def cmd(line, want, t=10):
+        off = ws.sim_state()["serial_offset"]
+        ws.serial_send(line)
+        assert ws.wait_serial(want, t, since=off)["found"], (line, want)
+
+    assert ws.wait_serial("gps: clock set", 30, since=0)["found"]       # the last of the boot messages
+    ws.run_for(2.0)
+    ws.serial_send("echo the quick brown fox"); ws.run_for(1.0)
+    ws.type_text("{FN}{ENTER}"); ws.run_for(1.0)                  # select mode, starting on the bottom line
+    ws.type_text("{UP}"); ws.run_for(0.3)                         # the echoed line
+    ws.type_text("l"); ws.run_for(1.5)                            # l: copy that line
+    cmd("clip", r"the quick brown fox")
+    cmd("clip hello there", "clipboard: 11 characters")
+    ws.type_text("echo "); ws.run_for(0.3)
+    off = ws.sim_state()["serial_offset"]
+    ws.type_text("{FN}{TAB}{FN}"); ws.run_for(2.0)                # FN+TAB types it
+    ws.type_text("{ENTER}")
+    assert ws.wait_serial(r"\nhello there", 5, since=off)["found"]
+    cmd("echo piped | clip", "clipboard: 5 characters")
+    cmd("paste", r"\npiped")
+    cmd('lua clip.set(2.5) print("KIND", select(2, clip.get()))', r"KIND\tnumber")
+    cmd("clip history", r"2 text +piped")
+    cmd("run exittest", r"\[running")
+    ws.run_for(1.0)
+    off = ws.sim_state()["serial_offset"]
+    ws.serial_send("\x03")
+    assert ws.wait_serial("ON_EXIT RAN", 5, since=off)["found"]
+    cmd("cat /sd/exit_ok.txt", r"\nsaved")
+    # calc's sessions
+    cmd("run calc", "calc ready", 30)
+    for line in ("f(x) = x^3 - 2x", "a = 7", ":mat A = 2 1; 1 2"):
+        cmd(line, "=")
+    cmd(":save experiment", "saved as experiment")
+    cmd("a = 99", "= 99")
+    cmd(":quit", r"calc\.lua ended")
+    cmd("run calc", "session resumed: experiment", 30)            # the automatic save, as calc was left
+    cmd("a + f(2)", "= 103")
+    cmd(":det A", "= 3")
+    cmd(":open experiment", "opened experiment")
+    cmd("a", "a = 7")
+    cmd(":copy", "copied = 7")
+    cmd(":quit", r"calc\.lua ended")
+    cmd("clip", r"clipboard \(number\)")
+    cmd('lua clip.set("1, 2.5\\n2, 4.9\\n3, 7.6", "table")', "")
+    cmd("run calc", "session resumed", 30)
+    cmd(":data paste", "3 pairs")
+    cmd(":mat B = paste", r"B \(3x2\)")
+    cmd(":quit", r"calc\.lua ended")
+
+
 def test_espos_app_suite_on_the_keyboard(ws, tmp_path):
     """The launcher and apps, used only through the simulated QWERTY keyboard."""
     import shutil
@@ -2307,6 +2370,19 @@ def test_espos_link_screen_and_keys(tmp_path):
         send("F z")                                      # FN + z = {
         send("K ENTER")
         assert until(lambda: "ok{" in "".join(text)[n0:], 5), "".join(text)[n0:][-200:]
+        # the clipboard both ways: the PC's (line ends escaped) here, typed by FN+TAB; espOS's to the PC
+        n0 = len("".join(text))
+        send("X two\\nlines")
+        for k in ["e", "c", "h", "o", " "]:
+            send("K " + k)
+        send("F TAB")
+        time.sleep(1.0)
+        send("K ENTER")
+        assert until(lambda: "\ntwo lines" in "".join(text)[n0:], 5), "".join(text)[n0:][-200:]
+        n_msgs = len(msgs)
+        for k in ["c", "l", "i", "p", " ", "a", "b", "c", "ENTER"]:
+            send("K " + k)
+        assert until(lambda: ("clip", "abc") in msgs[n_msgs:], 5)
         n_msgs = len(msgs)
         send("P")
         w.press_key("kbd_left", "q")
