@@ -1352,6 +1352,35 @@ def test_espos_machines(ws, tmp_path):
         assert want in out, (want, out[-1200:])
 
 
+def test_espos_compiled_cache(ws, tmp_path):
+    """Apps and modules start from bytecode kept on flash; a .lua file rewritten (even to the same size, the clock
+    unset) through io.open, write, rm or upload never runs from a stale copy."""
+    import shutil
+    proj = tmp_path / "espos"
+    shutil.copytree(paths.ROOT / "examples" / "espos", proj, ignore=shutil.ignore_patterns("build", ".espsim", "sd"))
+    ws.open_project(str(proj))
+    ws.set_sim_config(hostfwd=[])
+    ws.sd_write("/apps/ct.lua", 'print("VERSION one")\n')
+    ws.start_sim()
+    assert ws.wait_serial("espOS ready", 90, since=0)["found"]
+
+    def run(line, want):
+        off = ws.sim_state()["serial_offset"]
+        ws.serial_send(line)
+        assert ws.wait_serial(want, 15, since=off)["found"], (line, want, ws.serial_read(off)["text"][-300:])
+    run("run ct", r"\nVERSION one")
+    run("run ct", r"\nVERSION one")                                  # from the cache
+    run("ls /flash/luac", r"[0-9a-f]{8} +\d+")
+    run('lua local f = io.open("/sd/apps/ct.lua", "w") f:write(\'print("VERSION two")\\n\') f:close() print("w")', r"\nw")
+    run("run ct", r"\nVERSION two")                                  # the same size: io.open emptied the cache
+    run('write /sd/apps/ct.lua print("VERSION tri")', "wrote")
+    run("run ct", r"\nVERSION tri")
+    run("run calc", "calc ready")                                     # modules through require, cached too
+    run(":quit", r"calc\.lua ended")
+    run("run calc", "calc ready")
+    run(":quit", r"calc\.lua ended")
+
+
 def test_espos_lock_pin(ws, tmp_path):
     """lock: a PIN at boot, on wake from screen-off and on demand; wrong PINs refused; config can't remove it."""
     import shutil
@@ -2465,6 +2494,26 @@ def test_espos_link_screen_and_keys(tmp_path):
         for k in ["c", "l", "i", "p", " ", "a", "b", "c", "ENTER"]:
             send("K " + k)
         assert until(lambda: ("clip", "abc") in msgs[n_msgs:], 5)
+        # sync: a file to a new folder, in 8 KB pieces each acknowledged, checked by CRC32; a damaged one refused
+        import zlib
+        data = bytes((i * 7 + i // 300) % 256 for i in range(20000))
+        n_msgs = len(msgs)
+        send(f"W {len(data)} /sd/synced/deep/file.bin")
+        for k in range(0, len(data), 8192):
+            n_acks = sum(1 for m in msgs if m[0] == "ack")
+            send("D " + base64.b64encode(data[k:k + 8192]).decode())
+            assert until(lambda: sum(1 for m in msgs if m[0] == "ack") > n_acks, 10), "no ack for a piece"
+        send(f"E {zlib.crc32(data) & 0xFFFFFFFF:08x}")
+        assert until(lambda: ("wrote", "ok /sd/synced/deep/file.bin") in msgs[n_msgs:], 10), msgs[n_msgs:][-3:]
+        send("L /sd/synced")
+        assert until(lambda: any(m[0] == "list" for m in msgs[n_msgs:]), 10)
+        listing = [m[1] for m in msgs[n_msgs:] if m[0] == "list"][-1]
+        assert f"/sd/synced/deep/file.bin\t{len(data)}\t{zlib.crc32(data) & 0xFFFFFFFF:08x}" in listing, listing
+        n_msgs = len(msgs)
+        send("W 3 /sd/synced/deep/file.bin")
+        send("D " + base64.b64encode(b"xyz").decode())
+        send("E 00000000")                                             # the wrong CRC: the old file stays
+        assert until(lambda: any(m[0] == "wrote" and m[1].startswith("error") for m in msgs[n_msgs:]), 10)
         n_msgs = len(msgs)
         send("P")
         w.press_key("kbd_left", "q")
