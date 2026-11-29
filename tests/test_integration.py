@@ -352,7 +352,7 @@ def test_espos_clipboard_select_and_sessions(ws, tmp_path):
     def cmd(line, want, t=10):
         off = ws.sim_state()["serial_offset"]
         ws.serial_send(line)
-        assert ws.wait_serial(want, t, since=off)["found"], (line, want)
+        assert ws.wait_serial(want, t, since=off)["found"], (line, want, ws.serial_read(off)["text"][-600:])
 
     assert ws.wait_serial("gps: clock set", 30, since=0)["found"]       # the last of the boot messages
     ws.run_for(2.0)
@@ -1379,6 +1379,45 @@ def test_espos_compiled_cache(ws, tmp_path):
     run(":quit", r"calc\.lua ended")
     run("run calc", "calc ready")
     run(":quit", r"calc\.lua ended")
+
+
+def test_espos_interrupt_and_coroutines(ws, tmp_path):
+    """Ctrl-C stops a tight loop, also one inside a coroutine (the hook goes with coroutine.resume and wrap), and
+    coroutines keep their results and errors."""
+    import shutil
+    proj = tmp_path / "espos"
+    shutil.copytree(paths.ROOT / "examples" / "espos", proj, ignore=shutil.ignore_patterns("build", ".espsim", "sd"))
+    ws.open_project(str(proj))
+    ws.set_sim_config(hostfwd=[])
+    ws.sd_write("/apps/co.lua", "\n".join([
+        'local co = coroutine.create(function(a, b) local c = coroutine.yield(a + b) return c * 2 end)',
+        'print("CO", select(2, coroutine.resume(co, 1, 2)), select(2, coroutine.resume(co, 10)))',
+        'local g = coroutine.wrap(function() for i = 1, 3 do coroutine.yield(i) end end)',
+        'print("WRAP", g(), g(), g())',
+        'print("WERR", pcall(coroutine.wrap(function() error("boom", 0) end)))',
+        'print("LOOP") local n = 0',
+        'coroutine.wrap(function() while true do n = n + 1 end end)()', ""]))
+    ws.start_sim()
+    assert ws.wait_serial("espOS ready", 90, since=0)["found"]
+
+    def run(line, want, t=15):
+        off = ws.sim_state()["serial_offset"]
+        ws.serial_send(line)
+        assert ws.wait_serial(want, t, since=off)["found"], (line, want, ws.serial_read(off)["text"][-300:])
+        return off
+    off = ws.sim_state()["serial_offset"]
+    ws.serial_send("lua local n = 0 while true do n = n + 1 end")
+    ws.run_for(1.0)
+    ws.serial_send("\x03", newline=False)
+    assert ws.wait_serial(r"lua: interrupted", 10, since=off)["found"], ws.serial_read(off)["text"][-300:]
+    off = run("run co", r"\nLOOP")
+    text = ws.serial_read(off)["text"]
+    assert "CO\t3\t20" in text and "WRAP\t1\t2\t3" in text and "WERR\tfalse\tboom" in text, text[-400:]
+    ws.run_for(1.0)
+    off = ws.sim_state()["serial_offset"]
+    ws.serial_send("\x03", newline=False)
+    assert ws.wait_serial(r"co\.lua: interrupted", 10, since=off)["found"], ws.serial_read(off)["text"][-300:]
+    run("echo alive", r"\nalive")
 
 
 def test_espos_lock_pin(ws, tmp_path):

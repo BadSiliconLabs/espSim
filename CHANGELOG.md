@@ -3,6 +3,11 @@
 Each release is on the repository's Releases page as `espSim-VERSION.tar.xz` (with its SHA-256): unpack it and run
 `./start.sh`, which installs what is missing on the first run. `tools/release.sh VERSION` makes one.
 
+## Unreleased
+
+- espOS: apps run about twice as fast (see its CHANGES.md), and espos-link no longer resets a board connected
+  through its UART USB port. A new test covers Ctrl-C in tight loops and inside coroutines.
+
 ## 0.4.0
 
 - Debugger: step over / out no longer stops inside the chip's ROM (soft-float and other ROM routines on the C3, C6
