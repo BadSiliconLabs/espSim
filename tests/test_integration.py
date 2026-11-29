@@ -1310,6 +1310,28 @@ def test_espos_physics(ws, tmp_path):
     assert "0.98200" in saved, saved[-600:]                       # the first root of 10 = 15 t - 4.905 t^2
 
 
+def test_espos_circuit(ws, tmp_path):
+    """circuit: the examples simulated (circuit test) - DC, a transient, AC sweeps - against hand calculations."""
+    import shutil
+    proj = tmp_path / "espos"
+    shutil.copytree(paths.ROOT / "examples" / "espos", proj, ignore=shutil.ignore_patterns("build", ".espsim", "sd"))
+    ws.open_project(str(proj))
+    ws.set_sim_config(hostfwd=[])
+    ws.start_sim()
+    assert ws.wait_serial("espOS ready", 90, since=0)["found"]
+    off = ws.sim_state()["serial_offset"]
+    ws.serial_send("circuit test")
+    assert ws.wait_serial(r"CIRCUIT Wheatstone bridge DC", 120, since=off)["found"]
+    out = ws.serial_read(off)["text"]
+    for want in ("voltage divider DC P1=2.88V",                   # 9 V x 4.7k / 14.7k
+                 "LED1:2V,20mA A1:0V,20mA",                       # (5 - 2) / 150
+                 "TR P1 at 1RC=3.17",                             # 5 (1 - 1/e)
+                 "RLC resonance (AC sweep) AC peak -0.00 dB at 5.01kHz",   # 1 / (2 pi sqrt(LC)) = 5.03 kHz
+                 "max(2nd half)=9.26",                            # 10 V less a diode drop
+                 "Wheatstone bridge DC A1:0V,-397uA"):            # 0.4545 V / 1145 ohm
+        assert want in out, (want, out[-1500:])
+
+
 def test_espos_lock_pin(ws, tmp_path):
     """lock: a PIN at boot, on wake from screen-off and on demand; wrong PINs refused; config can't remove it."""
     import shutil
