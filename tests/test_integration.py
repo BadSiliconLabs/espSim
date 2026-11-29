@@ -313,7 +313,15 @@ def test_espos_lua_apps_and_calculator(ws, tmp_path):
     checks = [("2(3+4)-1", "= 13"), ("f(x) = x^3 - 2x - 5", "f(x) defined"), ("f(2)", "= -1"),
               (":solve x^3 - 2x = 5", "x=2.094551481"), (":poly 1 -6 11 -6", "x1=1  x2=2  x3=3"),
               (":poly 1 0 1", "x1=-1i  x2=1i"), (":lin 2 1 -1 8; -3 -1 2 -11; -2 1 2 -3", "x=2  y=3  z=-1"),
-              (":int exp(-x^2) from -10 to 10", "1.772453851"), (":diff x^3 at 2", "= 12")]
+              (":int exp(-x^2) from -10 to 10", "1.772453851"), (":diff x^3 at 2", "= 12"),
+              # the tools in modules (sd/apps/lib/calc_*.lua) and the optimiser: answers known in closed form
+              (":opt min 0.02pi r h + 0.06pi r^2 st pi r^2 h = 330; r > 0", "r=2.5965953  h=15.5795721"),
+              (":min x^3 - 3x from 0 to 3", "x=1"), (":sum 1/k^2 for k=1..inf", "1.644934067"),
+              (":limit (1-cos(x))/x^2 at 0", "= 0.5"), (":factor 600851475143", "71 * 839 * 1471 * 6857"),
+              (":frac 0.375", "3/8"), (":mat A = 2 1; 1 2", "A (2x2)"), (":det A", "= 3"),
+              (":eig A", "l1 = 3   v = (1, 1)"), (":data 1 3; 2 5; 3 7; 4 9", "4 pairs"), (":stats", "correlation r=1"),
+              ("normcdf(1.96)", "0.9750021"), (":lp max 3x + 2y st x + y <= 4; x >= 0; y >= 0; x + 3y <= 6",
+               "x=4  y=0  value=12"), ("q", "")]                     # q: out of the LP's drawing
     for line, want in checks:
         ws.serial_send(line)
         assert ws.wait_serial(re.escape(want), 15, since=off)["found"], line
