@@ -320,7 +320,12 @@ def test_espos_lua_apps_and_calculator(ws, tmp_path):
               (":limit (1-cos(x))/x^2 at 0", "= 0.5"), (":factor 600851475143", "71 * 839 * 1471 * 6857"),
               (":frac 0.375", "3/8"), (":mat A = 2 1; 1 2", "A (2x2)"), (":det A", "= 3"),
               (":eig A", "l1 = 3   v = (1, 1)"), (":data 1 3; 2 5; 3 7; 4 9", "4 pairs"), (":stats", "correlation r=1"),
-              ("normcdf(1.96)", "0.9750021"), (":lp max 3x + 2y st x + y <= 4; x >= 0; y >= 0; x + 3y <= 6",
+              ("normcdf(1.96)", "0.9750021"), ("tcdf(2, 10)", "0.9633059826"), ("invchi2(0.95, 3)", "7.81472"),
+              (":list A = 5.1 4.9 5.6 5.8 6.0 5.5 5.3", "list A"), (":ttest A 5", "t = 3.127849"),
+              (":chi2 20 30; 30 20", "chi2 = 4  df = 1"), (":bayes 0.01 0.95 0.05", "P(A|B) = 0.161017"),
+              (":markov 0.9 0.1; 0.5 0.5", "steady state (0.833333, 0.166667)"),
+              (":prob binom 10 0.5 <= 3", "0.171875"), ("q", ""), (":quantile normal 100 15 0.975", "x = 129.39"),
+              (":lp max 3x + 2y st x + y <= 4; x >= 0; y >= 0; x + 3y <= 6",
                "x=4  y=0  value=12"), ("q", "")]                     # q: out of the LP's drawing
     for line, want in checks:
         ws.serial_send(line)
@@ -1245,7 +1250,7 @@ def test_espos_hexcalc(ws, tmp_path):
 
 
 def test_espos_sheet(ws, tmp_path):
-    """sheet: numbers, a SUM formula and a reference, saved as CSV with the formulas as typed."""
+    """sheet: numbers, a SUM formula and a reference, saved (the menu) as CSV with the formulas as typed."""
     import shutil
     proj = tmp_path / "espos"
     shutil.copytree(paths.ROOT / "examples" / "espos", proj, ignore=shutil.ignore_patterns("build", ".espsim", "sd"))
@@ -1263,7 +1268,11 @@ def test_espos_sheet(ws, tmp_path):
     ty("\n"); ty("=SUM(A1:A3)\n", 0.6)
     ty("{RIGHT}"); ty("{UP}"); ty("\n"); ty("=A4*2\n", 0.8)
     ws.display_image("tft").save(tmp_path / "sheet.png")
-    ty("s"); ty("/sd/t.csv\n", 1.0); ty("{ESC}", 1.0)
+    ty("{ESC}"); ty("\n"); ty("/sd/t.csv\n", 1.0)                 # the menu: Save (asks the name)
+    ty("{ESC}")
+    for _ in range(19):                                             # the menu's last item: Quit
+        ty("{DOWN}", 0.05)
+    ty("\n", 1.5)
     text = ws.serial_read(off)["text"]
     assert "lua:" not in text and "stack traceback" not in text, text[-400:]
     ws.stop_sim()
