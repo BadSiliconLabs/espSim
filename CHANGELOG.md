@@ -3,7 +3,7 @@
 Each release is on the repository's Releases page as `espSim-VERSION.tar.xz` (with its SHA-256): unpack it and run
 `./start.sh`, which installs what is missing on the first run. `tools/release.sh VERSION` makes one.
 
-## Unreleased
+## 0.4.0
 
 - Debugger: step over / out no longer stops inside the chip's ROM (soft-float and other ROM routines on the C3, C6
   and classic ESP32): the ROM's symbols are loaded, as Espressif's own GDB setup does. Checked on the S3, ESP32, C3,
@@ -13,7 +13,14 @@ Each release is on the repository's Releases page as `espSim-VERSION.tar.xz` (wi
 - The doctor and messages name the Debug menu (no more "Simulation > Debug with GDB").
 - Sessions report the exact bytes of the console UART too (`uart_raw` for UART0), for binary protocols on the
   console such as espOS's PC link (espos-link); its integration test runs espOS in espSim.
-- espOS: espos-link, SD at lower clocks on long wires, tools/prepare-sd.sh.
+- espOS 1.2 is included (`examples/espos`): double-buffered drawing for apps, a clipboard and select mode for every
+  app, apps that keep their state, compiled apps cached on flash, espos-link (the device on a PC: screen, console,
+  keyboard, clipboard, folder sync), and new apps - calc as a maths workbench (optimisation, statistics,
+  probability, FFT, matrices...), a spreadsheet, a physics solver, a circuit simulator, machines (Turing machines,
+  automata, Life). Its `CHANGES.md` has the details.
+- New integration tests run those espOS features in espSim: the clipboard and select mode, sessions, the compiled
+  cache, the link's clipboard and sync protocol, calc's tools against closed-form answers, sheet, physics, circuit
+  (against hand calculations) and machines.
 
 ## 0.3.0
 
