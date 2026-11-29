@@ -324,7 +324,9 @@ def test_espos_lua_apps_and_calculator(ws, tmp_path):
               (":list A = 5.1 4.9 5.6 5.8 6.0 5.5 5.3", "list A"), (":ttest A 5", "t = 3.127849"),
               (":chi2 20 30; 30 20", "chi2 = 4  df = 1"), (":bayes 0.01 0.95 0.05", "P(A|B) = 0.161017"),
               (":markov 0.9 0.1; 0.5 0.5", "steady state (0.833333, 0.166667)"),
-              (":prob binom 10 0.5 <= 3", "0.171875"), ("q", ""), (":quantile normal 100 15 0.975", "x = 129.39"),
+              (":prob binom 10 0.5 <= 3", "0.171875"), ("q", ""),
+              (":fft sin(2pi 50 t) + 0.5 sin(2pi 120 t) for t=0..1 n=256", "f 120  amplitude 0.5"), ("q", ""),
+              (":list P = 1 2", "list P"), (":list Q = 1 3", "list Q"), (":conv P Q", "1 5 6"), (":quantile normal 100 15 0.975", "x = 129.39"),
               (":lp max 3x + 2y st x + y <= 4; x >= 0; y >= 0; x + 3y <= 6",
                "x=4  y=0  value=12"), ("q", "")]                     # q: out of the LP's drawing
     for line, want in checks:
