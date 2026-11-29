@@ -1332,6 +1332,26 @@ def test_espos_circuit(ws, tmp_path):
         assert want in out, (want, out[-1500:])
 
 
+def test_espos_machines(ws, tmp_path):
+    """machines: the Turing machines and automata of the examples give their known results (machines test)."""
+    import shutil
+    proj = tmp_path / "espos"
+    shutil.copytree(paths.ROOT / "examples" / "espos", proj, ignore=shutil.ignore_patterns("build", ".espsim", "sd"))
+    ws.open_project(str(proj))
+    ws.set_sim_config(hostfwd=[])
+    ws.start_sim()
+    assert ws.wait_serial("espOS ready", 90, since=0)["found"]
+    off = ws.sim_state()["serial_offset"]
+    ws.serial_send("machines test")
+    assert ws.wait_serial(r"MACHINE binary multiple of 3", 60, since=off)["found"]
+    out = ws.serial_read(off)["text"]
+    for want in ("1011 -> 1100 in done", "111+11 -> 11111 in done", "10101 ->  in accept",
+                 "_ -> 111111 in halt after 14 steps",                     # the 3-state busy beaver
+                 "111 -> 111_111 in done", "ab=y aab=y ba=n", "1101=y 0110=n",
+                 "binary multiple of 3: =y ab=n aab=n ba=n 11=y 1101=n 0110=y 110=y 1001=y"):
+        assert want in out, (want, out[-1200:])
+
+
 def test_espos_lock_pin(ws, tmp_path):
     """lock: a PIN at boot, on wake from screen-off and on demand; wrong PINs refused; config can't remove it."""
     import shutil
