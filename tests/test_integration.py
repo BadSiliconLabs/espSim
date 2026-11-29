@@ -1281,6 +1281,35 @@ def test_espos_sheet(ws, tmp_path):
     assert ws.sd_read("/t.csv") == "12,\n30,\n0.5,\n=SUM(A1:A3),=A4*2\n"
 
 
+def test_espos_physics(ws, tmp_path):
+    """physics: a formula solved for whichever quantity is missing, with units in (km/h) and out; both roots of a
+    quadratic; the answers kept for next time."""
+    import shutil
+    proj = tmp_path / "espos"
+    shutil.copytree(paths.ROOT / "examples" / "espos", proj, ignore=shutil.ignore_patterns("build", ".espsim", "sd"))
+    ws.open_project(str(proj))
+    ws.set_sim_config(hostfwd=[])
+    ws.start_sim()
+    assert ws.wait_serial("espOS ready", 90, since=0)["found"]
+
+    def ty(t, s=0.3):
+        ws.type_text(t); ws.run_for(s)
+
+    ws.serial_send("physics"); ws.run_for(2.0)
+    ty("\n"); ty("\n")                                          # Kinematics, speed after a time
+    ty("100 km/h\n"); ty("0\n"); ty("3\n")                     # v, u, a; t left unknown
+    ty("s", 1.0)
+    ws.display_image("tft").save(tmp_path / "physics.png")
+    ty("{ESC}"); ty("{DOWN}"); ty("\n")                          # distance in a time
+    ty("10\n"); ty("15\n"); ty("{DOWN}"); ty("-9.81\n"); ty("{UP}"); ty("s", 1.5)
+    ws.serial_send("q"); ty("{ESC}"); ty("{ESC}"); ty("{ESC}", 1.5)
+    off = ws.sim_state()["serial_offset"]
+    ws.serial_send("cat /sd/state/physics/autosave.state"); ws.run_for(1.5)
+    saved = ws.serial_read(off)["text"]
+    assert "9.259259" in saved, saved[-600:]                      # t = 27.78 m/s / 3 m/s^2
+    assert "0.98200" in saved, saved[-600:]                       # the first root of 10 = 15 t - 4.905 t^2
+
+
 def test_espos_lock_pin(ws, tmp_path):
     """lock: a PIN at boot, on wake from screen-off and on demand; wrong PINs refused; config can't remove it."""
     import shutil
