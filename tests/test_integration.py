@@ -1420,6 +1420,47 @@ def test_espos_interrupt_and_coroutines(ws, tmp_path):
     run("echo alive", r"\nalive")
 
 
+def test_espos_robustness(ws, tmp_path):
+    """Things a bug sweep found: error() with no message in a one-liner rebooted the board; sys.delay(-1) waited 49
+    days; Ctrl-C at the prompt stuck to the next command; cp copied a folder into an empty file; gfx refused
+    fractional coordinates; a link write request with a garbled path made files."""
+    import shutil
+    proj = tmp_path / "espos"
+    shutil.copytree(paths.ROOT / "examples" / "espos", proj, ignore=shutil.ignore_patterns("build", ".espsim", "sd"))
+    ws.open_project(str(proj))
+    ws.set_sim_config(hostfwd=[])
+    ws.start_sim()
+    assert ws.wait_serial("espOS ready", 90, since=0)["found"]
+
+    def run(line, want, t=10):
+        off = ws.sim_state()["serial_offset"]
+        ws.serial_send(line)
+        assert ws.wait_serial(want, t, since=off)["found"], (line, want, ws.serial_read(off)["text"][-300:])
+        return off
+    run("lua error()", r"lua: nil")
+    run("lua error({})", r"lua: table")
+    run('lua local t = sys.millis() sys.delay(-1) sys.delay(0.5) print("WAITED", sys.millis() - t < 400)', r"WAITED\ttrue")
+    run('lua gfx.line(10.5, 20.2, 300.7, 200) gfx.pixel(1.5, 2.5) gfx.text(5.5, 30.4, "x", 1, -3) print("GFX OK")', "GFX OK")
+    ws.serial_send("echo nev", newline=False)
+    ws.serial_send("\x03", newline=False)
+    run("echo after", r"\nafter")
+    run("mkdir /sd/rb", r"created|exists")
+    run("write /sd/rb/a.txt hi", "wrote")
+    run("cp /sd/rb /sd/rb2", "is a folder")
+    run("cp /sd/rb/a.txt /sd/rb/a.txt", "the same file")
+    run("cp /sd/rb/a.txt /flash/", "copied 3 bytes")
+    run("cat /flash/a.txt", r"\nhi")
+    off = ws.sim_state()["serial_offset"]
+    ws.serial_send("\x1eH", newline=True)
+    ws.run_for(0.5)
+    for bad in ["W 3 junk.txt", "W x /sd/junk.txt", "W", "W 0 /sd/"]:
+        ws.serial_send("\x1e" + bad, newline=True)
+    ws.serial_send("\x1eQ", newline=True)
+    ws.run_for(1.0)
+    run("ls /sd", r"apps/")
+    assert "junk" not in ws.serial_read(off)["text"].split("ls /sd")[-1]
+
+
 def test_espos_lock_pin(ws, tmp_path):
     """lock: a PIN at boot, on wake from screen-off and on demand; wrong PINs refused; config can't remove it."""
     import shutil

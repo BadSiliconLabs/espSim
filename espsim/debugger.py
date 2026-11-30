@@ -15,7 +15,6 @@ from __future__ import annotations
 import queue
 import subprocess
 import threading
-from pathlib import Path
 
 # ------------------------------------------------------------------ the GDB/MI output syntax
 

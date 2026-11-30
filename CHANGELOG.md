@@ -7,6 +7,8 @@ Each release is on the repository's Releases page as `espSim-VERSION.tar.xz` (wi
 
 - espOS: apps run about twice as fast (see its CHANGES.md), and espos-link no longer resets a board connected
   through its UART USB port. A new test covers Ctrl-C in tight loops and inside coroutines.
+- espOS bug sweep (see its CHANGES.md): a one-liner's error() rebooted the board, and more; a test for each.
+- Unused imports removed (pyflakes clean).
 
 ## 0.4.0
 
