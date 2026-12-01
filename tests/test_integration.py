@@ -1509,9 +1509,10 @@ def test_espos_doc(ws, tmp_path):
         ws.type_text("{HOME}"); ws.run_for(0.5)
         ws.type_text("{TAB}"); ws.run_for(0.5)
         ws.type_text("\n"); ws.run_for(1.0)                       # the first diagram in full (or a link)
-        ws.type_text("{ESC}"); ws.run_for(0.5)
-        ws.type_text("{ESC}"); ws.run_for(0.5)
-        ws.type_text("{ESC}"); ws.run_for(1.0)
+        for _ in range(3):                                       # out of what ENTER opened, then out of doc:
+            ws.type_text("{ESC}"); ws.run_for(0.8)               # (no more: ESC at the shell opens home)
+            if ws.wait_serial(r"\[doc (ended|stopped)", 1, since=off)["found"]:
+                break
         assert ws.wait_serial(r"\[doc (ended|stopped)", 10, since=off)["found"], (f, ws.serial_read(off)["text"][-400:])
         off = ws.sim_state()["serial_offset"]
     assert "doc.lua:" not in ws.serial_read(0)["text"], ws.serial_read(0)["text"][-600:]
