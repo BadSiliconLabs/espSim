@@ -1492,6 +1492,31 @@ def test_espos_field_guide(ws, tmp_path):
     assert "lua:" not in ws.serial_read(0)["text"]
 
 
+def test_espos_doc(ws, tmp_path):
+    """doc: the example project's Markdown (formulas, a flowchart, a table), its Mermaid file and its LaTeX document
+    render with no error, scroll to the end, and a diagram opens in full."""
+    import shutil
+    proj = tmp_path / "espos"
+    shutil.copytree(paths.ROOT / "examples" / "espos", proj, ignore=shutil.ignore_patterns("build", ".espsim", "sd"))
+    ws.open_project(str(proj))
+    ws.set_sim_config(hostfwd=[])
+    ws.start_sim()
+    assert ws.wait_serial("espOS ready", 90, since=0)["found"]
+    off = ws.sim_state()["serial_offset"]
+    for f in ("README.md", "physics.md", "diagram.mmd", "formulas.tex"):
+        ws.serial_send("doc /sd/docs/example/" + f); ws.run_for(4.0)
+        ws.type_text("{END}"); ws.run_for(1.0)
+        ws.type_text("{HOME}"); ws.run_for(0.5)
+        ws.type_text("{TAB}"); ws.run_for(0.5)
+        ws.type_text("\n"); ws.run_for(1.0)                       # the first diagram in full (or a link)
+        ws.type_text("{ESC}"); ws.run_for(0.5)
+        ws.type_text("{ESC}"); ws.run_for(0.5)
+        ws.type_text("{ESC}"); ws.run_for(1.0)
+        assert ws.wait_serial(r"\[doc (ended|stopped)", 10, since=off)["found"], (f, ws.serial_read(off)["text"][-400:])
+        off = ws.sim_state()["serial_offset"]
+    assert "doc.lua:" not in ws.serial_read(0)["text"], ws.serial_read(0)["text"][-600:]
+
+
 def test_espos_lock_pin(ws, tmp_path):
     """lock: a PIN at boot, on wake from screen-off and on demand; wrong PINs refused; config can't remove it."""
     import shutil
