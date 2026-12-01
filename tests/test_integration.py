@@ -1473,6 +1473,13 @@ def test_espos_robustness(ws, tmp_path):
     run('lua gfx.textf(10.3, 50.6, "zoom", 7, 1.7, 40, 60) gfx.textf(0, 0, "x", 1, 0) print("TEXTF OK")', "TEXTF OK")
     off = run("ls /sd", r"apps/")
     assert "=2" not in ws.serial_read(off)["text"]
+    # deep nesting: a catchable error, not a stack overflow that reboots the board (Lua counted 200 levels; the
+    # S3's frames made that more than the 32 KB stack)
+    run("lua print(pcall(load, 'return ' .. string.rep('(', 300) .. '1' .. string.rep(')', 300)))", r"C stack overflow")
+    run("lua local t = setmetatable({}, {__index = function(t, k) return t[k + 1] end}) print(pcall(function() return t[1] end))",
+        r"false\t.*C stack overflow")
+    run("lua print(pcall(string.find, string.rep('a', 3000), string.rep('a?', 1500) .. string.rep('a', 1500)))", r"pattern too complex")
+    run('lua print("STILL", 6 * 7)', r"STILL\t42")
 
 
 def test_espos_field_guide(ws, tmp_path):
