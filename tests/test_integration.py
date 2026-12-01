@@ -1297,7 +1297,7 @@ def test_espos_physics(ws, tmp_path):
         ws.type_text(t); ws.run_for(s)
 
     ws.serial_send("physics"); ws.run_for(2.0)
-    ty("\n"); ty("\n")                                          # Kinematics, speed after a time
+    ty("{DOWN}"); ty("\n"); ty("\n")                           # (Real problems first) Kinematics, speed after a time
     ty("100 km/h\n"); ty("0\n"); ty("3\n")                     # v, u, a; t left unknown
     ty("s", 1.0)
     ws.display_image("tft").save(tmp_path / "physics.png")
@@ -1309,6 +1309,15 @@ def test_espos_physics(ws, tmp_path):
     saved = ws.serial_read(off)["text"]
     assert "9.259259" in saved, saved[-600:]                      # t = 27.78 m/s / 3 m/s^2
     assert "0.98200" in saved, saved[-600:]                       # the first root of 10 = 15 t - 4.905 t^2
+    # a real problem: the depth of a well from 3 s to the splash (the sound's way up counted), copied to the clipboard
+    ws.serial_send("physics"); ws.run_for(2.0)
+    ty("\n", 0.6); ty("\n", 0.6)                                # Real problems, Ballistics and falling
+    ty("{DOWN}{DOWN}{DOWN}", 0.4); ty("\n", 0.8)                 # the well
+    ty("s", 1.5); ty("c", 1.0); ty("{ESC}")                       # solve, copy, close the "copied" note
+    ty("{ESC}"); ty("{ESC}"); ty("{ESC}"); ty("{ESC}"); ty("{ESC}", 1.5)   # results, form, list, menu, physics
+    off = ws.sim_state()["serial_offset"]
+    ws.serial_send("clip"); ws.run_for(1.0)
+    assert ws.wait_serial(r"depth: 40\.68", 5, since=off)["found"], ws.serial_read(off)["text"][-400:]
 
 
 def test_espos_circuit(ws, tmp_path):
