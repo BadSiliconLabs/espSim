@@ -333,7 +333,7 @@ def test_espos_lua_apps_and_calculator(ws, tmp_path):
         ws.serial_send(line)
         assert ws.wait_serial(re.escape(want), 15, since=off)["found"], line
     ws.serial_send(":quit")
-    assert ws.wait_serial(r"calc\.lua ended", 10, since=off)["found"]
+    assert ws.wait_serial(r"\[calc ended", 10, since=off)["found"]
 
 
 def test_espos_clipboard_select_and_sessions(ws, tmp_path):
@@ -383,20 +383,20 @@ def test_espos_clipboard_select_and_sessions(ws, tmp_path):
         cmd(line, "=")
     cmd(":save experiment", "saved as experiment")
     cmd("a = 99", "= 99")
-    cmd(":quit", r"calc\.lua ended")
+    cmd(":quit", r"\[calc ended")
     cmd("run calc", "session resumed: experiment", 30)            # the automatic save, as calc was left
     cmd("a + f(2)", "= 103")
     cmd(":det A", "= 3")
     cmd(":open experiment", "opened experiment")
     cmd("a", "a = 7")
     cmd(":copy", "copied = 7")
-    cmd(":quit", r"calc\.lua ended")
+    cmd(":quit", r"\[calc ended")
     cmd("clip", r"clipboard \(number\)")
     cmd('lua clip.set("1, 2.5\\n2, 4.9\\n3, 7.6", "table")', "")
     cmd("run calc", "session resumed", 30)
     cmd(":data paste", "3 pairs")
     cmd(":mat B = paste", r"B \(3x2\)")
-    cmd(":quit", r"calc\.lua ended")
+    cmd(":quit", r"\[calc ended")
 
 
 def test_espos_app_suite_on_the_keyboard(ws, tmp_path):
@@ -414,7 +414,7 @@ def test_espos_app_suite_on_the_keyboard(ws, tmp_path):
     off = ws.sim_state()["serial_offset"]
     ty("{ESC}", 1.5)                                       # ESC on an empty line: home
     ty("{ESC}", 0.5)
-    assert ws.wait_serial(r"home\.lua ended", 10, since=off)["found"]
+    assert ws.wait_serial(r"\[home ended", 10, since=off)["found"]
     ty("run notes\n", 1.2); ty("a", 0.5); ty("Buy milk!\n", 0.6); ty("{ESC}", 0.8)
     ty("run edit /sd/apps/hi.lua\n", 1.2)
     ty("for i = 1, 2 do\n  print('hi ' .. i)\n{HOME}end\n", 0.5)
@@ -422,7 +422,7 @@ def test_espos_app_suite_on_the_keyboard(ws, tmp_path):
     ty("{ESC}", 0.6); ty("r\n", 3.0)                    # menu: Run
     assert ws.wait_serial(r"hi 2", 15, since=off)["found"]
     ws.run_for(1.0); ty("{ESC}", 0.6); ty("q\n", 1.0)
-    assert ws.wait_serial(r"edit\.lua ended", 10, since=off)["found"]
+    assert ws.wait_serial(r"\[edit ended", 10, since=off)["found"]
     ty("cat /sd/notes.txt\n", 1.0)
     assert ws.wait_serial(r"\[ \] Buy milk!", 10, since=off)["found"]
     assert "lua:" not in ws.serial_read(since=off)["text"], "an app raised an error"
@@ -438,7 +438,8 @@ def test_espos_scroll_wheel_and_power_button(ws, tmp_path):
     ws.start_sim()
     assert ws.wait_serial("espOS ready", 90, since=0)["found"]
     bl = lambda: ws.sim_state()["parts"]["tft"]["backlight"]
-    ws.type_text("{ESC}"); ws.run_for(1.5)                  # the launcher: the apps in name order
+    ws.type_text("{ESC}"); ws.run_for(1.5)                  # the launcher
+    ws.type_text("{LEFT}"); ws.run_for(0.5)                 # from the first tab to "All": every app in name order
     apps = sorted(f.stem for f in (proj / "sd_seed" / "apps").glob("*.lua") if f.stem != "home")
     for _ in range(apps.index("files")):
         ws.turn_encoder("wheel", 1); ws.run_for(0.15)
@@ -1376,9 +1377,9 @@ def test_espos_compiled_cache(ws, tmp_path):
     run('write /sd/apps/ct.lua print("VERSION tri")', "wrote")
     run("run ct", r"\nVERSION tri")
     run("run calc", "calc ready")                                     # modules through require, cached too
-    run(":quit", r"calc\.lua ended")
+    run(":quit", r"\[calc ended")
     run("run calc", "calc ready")
-    run(":quit", r"calc\.lua ended")
+    run(":quit", r"\[calc ended")
 
 
 def test_espos_interrupt_and_coroutines(ws, tmp_path):
@@ -1409,14 +1410,14 @@ def test_espos_interrupt_and_coroutines(ws, tmp_path):
     ws.serial_send("lua local n = 0 while true do n = n + 1 end")
     ws.run_for(1.0)
     ws.serial_send("\x03", newline=False)
-    assert ws.wait_serial(r"lua: interrupted", 10, since=off)["found"], ws.serial_read(off)["text"][-300:]
+    assert ws.wait_serial(r"\[stopped\]", 10, since=off)["found"], ws.serial_read(off)["text"][-300:]
     off = run("run co", r"\nLOOP")
     text = ws.serial_read(off)["text"]
     assert "CO\t3\t20" in text and "WRAP\t1\t2\t3" in text and "WERR\tfalse\tboom" in text, text[-400:]
     ws.run_for(1.0)
     off = ws.sim_state()["serial_offset"]
     ws.serial_send("\x03", newline=False)
-    assert ws.wait_serial(r"co\.lua: interrupted", 10, since=off)["found"], ws.serial_read(off)["text"][-300:]
+    assert ws.wait_serial(r"\[co stopped\]", 10, since=off)["found"], ws.serial_read(off)["text"][-300:]
     run("echo alive", r"\nalive")
 
 
@@ -1637,6 +1638,7 @@ def test_espos_app_memory_limit(ws, tmp_path):
     assert ws.wait_serial("espOS ready", 90, since=0)["found"]
     off = ws.sim_state()["serial_offset"]
     ws.serial_send("config app_mem 1"); ws.run_for(0.3)
+    ws.serial_send("config app_stats 1"); ws.run_for(0.3)        # the app's figures after it ends
     ws.serial_send("hog")
     assert ws.wait_serial(r"not enough memory", 120, since=off)["found"]
     assert ws.wait_serial(r"the app used all of its 1 MB", 5, since=off)["found"]
@@ -2038,7 +2040,7 @@ def test_espos_cardkb(ws, tmp_path):
     ws.open_project(str(proj))
     ws.set_sim_config(hostfwd=[])
     ws.start_sim()
-    assert ws.wait_serial("keyboard: CardKB found", 90, since=0)["found"], ws.serial_read(0)["text"][-400:]
+    assert ws.wait_serial("keyboard: CardKB", 90, since=0)["found"], ws.serial_read(0)["text"][-400:]
     assert ws.wait_serial("espOS ready", 60, since=0)["found"]
     ws.run_for(1.0)
     off = ws.sim_state()["serial_offset"]
@@ -2092,7 +2094,7 @@ def test_espos_shell_fixes_from_qa(ws, tmp_path):
     ws.start_sim()
     assert ws.wait_serial("espOS ready", 90, since=0)["found"]
     boot = ws.serial_read(0)["text"]
-    assert "esp_littlefs" not in boot and "first boot" in boot, boot[:600]
+    assert "esp_littlefs" not in boot and "first start" in boot, boot[:600]
     off = ws.sim_state()["serial_offset"]
 
     def cmd(line, expect, t=5):
@@ -2599,7 +2601,7 @@ def test_espos_link_screen_and_keys(tmp_path):
         w.press_key("kbd_left", "q")
         assert until(lambda: ("key", "q") in msgs[n_msgs:], 5)
         n0 = len("".join(text))
-        assert until(lambda: "link: no PC" in "".join(text)[n0:], 9)
+        assert until(lambda: "link: the PC stopped answering" in "".join(text)[n0:], 9)
     finally:
         w.stop_sim()
         w.watcher.stop()
