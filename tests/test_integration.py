@@ -1433,7 +1433,7 @@ def test_espos_interrupt_and_coroutines(ws, tmp_path):
 def test_espos_robustness(ws, tmp_path):
     """Things a bug sweep found: error() with no message in a one-liner rebooted the board; sys.delay(-1) waited 49
     days; Ctrl-C at the prompt stuck to the next command; cp copied a folder into an empty file; gfx refused
-    fractional coordinates; a link write request with a garbled path made files."""
+    fractional coordinates; a link write request with a garbled path made files; "3 >= 2" wrote a file called "=2"."""
     import shutil
     proj = tmp_path / "espos"
     shutil.copytree(paths.ROOT / "examples" / "espos", proj, ignore=shutil.ignore_patterns("build", ".espsim", "sd"))
@@ -1469,6 +1469,10 @@ def test_espos_robustness(ws, tmp_path):
     ws.run_for(1.0)
     run("ls /sd", r"apps/")
     assert "junk" not in ws.serial_read(off)["text"].split("ls /sd")[-1]
+    run('lua print("GE", 3 >= 2)', r"GE\ttrue")                      # ">=" is a comparison, not "> file =2"
+    run('lua gfx.textf(10.3, 50.6, "zoom", 7, 1.7, 40, 60) gfx.textf(0, 0, "x", 1, 0) print("TEXTF OK")', "TEXTF OK")
+    off = run("ls /sd", r"apps/")
+    assert "=2" not in ws.serial_read(off)["text"]
 
 
 def test_espos_field_guide(ws, tmp_path):
