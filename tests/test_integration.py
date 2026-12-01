@@ -1012,7 +1012,7 @@ def test_espos_text_tools(ws, tmp_path):
     ws.serial_send("grep -rn best( /sd/apps")
     assert ws.wait_serial(r"/sd/apps/mines\.lua:\d+:", 10, since=off)["found"] or ws.wait_serial(r"/sd/apps/lib/game\.lua:\d+:", 1, since=off)["found"]
     ws.serial_send("grep -rc  ESC /sd/man/apps")
-    assert ws.wait_serial(r"/sd/man/apps/snake\.txt: \d+", 10, since=off)["found"]
+    assert ws.wait_serial(r"/sd/man/apps/snake\.txt: \d+", 30, since=off)["found"], ws.serial_read(off)["text"][-1500:]   # (50+ pages)
 
 
 def test_espos_ble_scan_and_wifi_nearby(ws, tmp_path):
@@ -1516,6 +1516,31 @@ def test_espos_doc(ws, tmp_path):
         assert ws.wait_serial(r"\[doc (ended|stopped)", 10, since=off)["found"], (f, ws.serial_read(off)["text"][-400:])
         off = ws.sim_state()["serial_offset"]
     assert "doc.lua:" not in ws.serial_read(0)["text"], ws.serial_read(0)["text"][-600:]
+
+
+def test_espos_lab_and_hid(ws, tmp_path):
+    """lab's RISC-V machine assembles and runs the example programs inside espOS (the sieve's primes, a recursive
+    factorial, bubble sort); hid starts USB on demand and types without a PC connected, without hanging."""
+    import shutil
+    proj = tmp_path / "espos"
+    shutil.copytree(paths.ROOT / "examples" / "espos", proj, ignore=shutil.ignore_patterns("build", ".espsim", "sd"))
+    ws.open_project(str(proj))
+    ws.set_sim_config(hostfwd=[])
+    ws.start_sim()
+    assert ws.wait_serial("espOS ready", 90, since=0)["found"]
+
+    def run(line, want, t=30):
+        off = ws.sim_state()["serial_offset"]
+        ws.serial_send(line)
+        assert ws.wait_serial(want, t, since=off)["found"], (line, want, ws.serial_read(off)["text"][-400:])
+    for name, want in (("primes", r"RV exit .*2 3 5 7 11 13 .*197 199"), ("factorial", r"RV exit 0 479001600"),
+                       ("sort", r"(?s)RV exit .*after:  -3 0 4 7 15 19 23 42 61 88")):
+        run('lua local RV = require("rv32") local f = io.open("/sd/lab/%s.s") local p = RV.assemble(f:read("a")) f:close() '
+            'local m = RV.machine(p, {}) local r, c = m:run(100000) print("RV " .. r .. " " .. tostring(c) .. " " .. m.out)' % name, want)
+    # the simulator has no USB controller: hid.start says why instead of hanging (the device starts; checked there)
+    run('lua local ok, why = hid.start() print("HID", ok and "started" or ("no: " .. tostring(why)), hid.type("x"))',
+        r"HID\t(started\t1|no: .+\t0)")
+    run("echo alive", r"\nalive")
 
 
 def test_espos_lock_pin(ws, tmp_path):
