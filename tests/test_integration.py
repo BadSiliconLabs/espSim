@@ -1480,6 +1480,10 @@ def test_espos_robustness(ws, tmp_path):
         r"false\t.*C stack overflow")
     run("lua print(pcall(string.find, string.rep('a', 3000), string.rep('a?', 1500) .. string.rep('a', 1500)))", r"pattern too complex")
     run('lua print("STILL", 6 * 7)', r"STILL\t42")
+    # bad arguments: refused, not a hang or junk saved (gfx.fill counted a 16-bit loop forever with 1e9 sizes)
+    run('lua gfx.fill(1e9, 1e9, 1e9, 1e9, 1e9) gfx.fill(-1e9, -1e9, 1e9, 1e9, 3) gfx.rect(-1e9, 0, 1e9, 1e9) print("BIG OK")', "BIG OK", t=15)
+    run('lua print(wifi.save(string.rep("x", 40), "12345678"))', r"nil\t.*1 to 32 bytes")
+    run('lua print(wifi.save("net", "short"))', r"nil\t.*8 to 63")
 
 
 def test_espos_field_guide(ws, tmp_path):
