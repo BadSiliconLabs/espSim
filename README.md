@@ -167,6 +167,12 @@ backpacks, CardKB, MQ-2, WS2812, MAX7219) with the fix in words; a module's `sup
 Templates (File > New project): Arduino `empty`, `blink`, `oled`, `tft`, `neopixel`, `webserver`;
 ESP-IDF `idf-hello`, `idf-blink`. An ESP-IDF project has `"framework": "esp-idf"` and its CMake project in
 `firmware/` (`firmware/main/main.c`, `sdkconfig.defaults`); Build > menuconfig opens IDF's configuration in a terminal.
+Two optional keys help larger IDF projects: `build_inputs` (folders outside the CMake project that it compiles,
+e.g. `["sketch"]` for sources shared with an Arduino build; they count for the build cache) and `prebuild` (a command
+run in the project folder before each build, e.g. `["python3", "idf/prepare.py"]` to fetch components). Builds
+get `ESPSIM_TOOLS`, espSim's tools folder, in their environment. IDF builds are cached like Arduino ones.
+Flash writes the bootloader, the partition table, an erased OTA selection and the app where the partition table
+puts them, never the whole-flash image: a board keeps its own files (LittleFS, SPIFFS) across flashes.
 `examples/kitchen_sink` uses most parts at once.
 
 ### Parts

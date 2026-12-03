@@ -95,6 +95,7 @@ class IdfBuilder:
             if r.returncode != 0:
                 raise RuntimeError("ESP-IDF environment failed: " + r.stderr.decode(errors="replace")[-1500:])
             env = dict(item.split("=", 1) for item in r.stdout.decode(errors="replace").split("\0") if "=" in item)
+            env["ESPSIM_TOOLS"] = str(paths.TOOLS)      # (for projects that use espSim's Arduino core or libraries)
             self._env = env
         return self._env
 
@@ -114,12 +115,75 @@ class IdfBuilder:
             self._proc = None
         return rc
 
+    # files in an IDF project folder that are made by the build, not written by people: not part of the cache key
+    _GENERATED = ("build/", "managed_components/")
+    _GENERATED_FILES = {"sdkconfig", "sdkconfig.old"}
+
+    def cache_key(self, project) -> str:
+        """What goes into the build: the project folder, the folders it declares in "build_inputs" (sources it shares
+        with another build, e.g. ["sketch"]), the target, ESP-IDF itself and the Arduino libraries folder."""
+        import hashlib
+        h = hashlib.sha256()
+        h.update(f"idf-v1|{project.board.idf_target}|{self.idf_path}|".encode())
+        try:
+            h.update(str((self.idf_path / "tools" / "idf.py").stat().st_mtime_ns).encode())
+            h.update((self.idf_path / "version.txt").read_bytes() if (self.idf_path / "version.txt").exists() else b"")
+        except OSError:
+            pass
+        dirs = [project.sketch_dir] + [project.root / d for d in project.data.get("build_inputs", [])]
+        for i, d in enumerate(dirs):
+            if not d.is_dir():
+                continue
+            h.update(f"|dir{i}|".encode())
+            for f in sorted(d.rglob("*")):
+                rel = f.relative_to(d).as_posix()
+                if not f.is_file() or "/." in "/" + rel:
+                    continue
+                if i == 0 and (rel.startswith(self._GENERATED) or rel in self._GENERATED_FILES):
+                    continue
+                h.update(rel.encode() + b"\0")
+                h.update(hashlib.sha256(f.read_bytes()).digest())
+        h.update(BuildCache._tree_state(paths.TOOLS / "arduino-user" / "libraries", 1).encode())
+        return "idf-" + h.hexdigest()[:32]
+
+    def _prebuild(self, project, on_line, lines) -> int:
+        """The project's "prebuild" command (a list: program and arguments, run in the project folder), if any:
+        e.g. fetching components the build needs."""
+        cmd = project.data.get("prebuild")
+        if not cmd:
+            return 0
+        import sys
+        args = [sys.executable if a == "python3" else a for a in cmd]
+        return self._run(args, project.root, on_line, lines)
+
     def compile(self, project, on_line: Callable[[str], None] | None = None, clean: bool = False) -> BuildResult:
         ok, why = self.available()
         if not ok:
             return BuildResult(False, 0.0, None, log=why)
         t0 = time.time()
         src = project.sketch_dir
+        lines0: list[str] = []
+        if self._prebuild(project, on_line, lines0) != 0:
+            return BuildResult(False, time.time() - t0, None, log="the project's prebuild step failed:\n" + "\n".join(lines0[-40:]))
+        # the build cache: identical sources built before come back without compiling (a fresh test copy, a reopen)
+        bc = BuildCache()
+        key = None
+        if not clean and bc.enabled:
+            try:
+                key = self.cache_key(project)
+            except OSError:
+                key = None
+            hit = bc.get_dir(key, project.build_dir) if key else None
+            if hit is not None:
+                name = hit.get("name", "app")
+                out = project.build_dir
+                fw = Firmware(out / "bootloader.bin", out / "partition-table.bin", out / f"{name}.bin", out / f"{name}.elf",
+                              out / "merged.bin" if (out / "merged.bin").exists() else None)
+                if fw.app.exists():
+                    note = f"identical sources were built before: the firmware comes from the build cache ({bc.root / key})"
+                    if on_line:
+                        on_line(note)
+                    return BuildResult(True, time.time() - t0, fw, [], note + "\n" + hit.get("log", ""), hit.get("size", {}))
         bdir = project.root / ".espsim" / "idf-build"
         target = project.board.idf_target
         lines: list[str] = []
@@ -140,6 +204,15 @@ class IdfBuilder:
             m = DIAG_RE.match(line)
             if m:
                 diags.append(Diagnostic(m["file"], int(m["line"]), int(m["col"] or 0), m["level"].replace("fatal error", "error"), m["msg"]))
+        if rc != 0 and not any(d.level == "error" for d in diags):
+            # errors without a file:line (the linker's: "undefined reference to ..."), so the failure says why
+            for line in lines:
+                m = re.search(r"(undefined reference to .*|multiple definition of .*|region .* overflowed.*|CMake Error at .*"
+                              r"|.* is invalid for .*)", line)
+                if m:
+                    diags.append(Diagnostic("", 0, 0, "error", m[1][:300]))
+                    if len([d for d in diags if d.level == "error"]) >= 20:
+                        break
         fw = None
         size: dict = {}
         if rc == 0:
@@ -162,6 +235,9 @@ class IdfBuilder:
             if m:
                 used, part = int(m[1], 16), int(m[2], 16)
                 size = {"flash_bytes": used, "flash_pct": round(100 * used / part)}
+            if key and not any(d.level == "error" for d in diags):
+                bc.put_dir(key, out, [f for f in (fw.bootloader, fw.partitions, fw.app, fw.elf, fw.merged) if f],
+                           {"name": name, "size": size, "log": log[-4000:]})
         return BuildResult(fw is not None, time.time() - t0, fw, diags, "\n".join(lines), size)
 
     def cancel(self) -> None:
@@ -271,6 +347,46 @@ class BuildCache:
             return m
         except (OSError, ValueError):
             return None
+
+    def get_dir(self, key: str, out: Path) -> dict | None:
+        """An entry saved with put_dir: its files copied into out, its meta returned (None: not there)."""
+        import shutil
+        d = self.root / key
+        meta = d / "meta.json"
+        if not self.enabled or not meta.exists():
+            return None
+        try:
+            m = json.loads(meta.read_text())
+            out.mkdir(parents=True, exist_ok=True)
+            for f in d.iterdir():
+                if f.name != "meta.json":
+                    shutil.copy2(f, out / f.name)
+            d.touch()
+            return m
+        except (OSError, ValueError):
+            return None
+
+    def put_dir(self, key: str, out: Path, files: list, meta: dict) -> None:
+        """Save these output files (by name) and meta under key."""
+        import shutil
+        if not self.enabled:
+            return
+        d = self.root / key
+        tmp = self.root / (key + ".tmp")
+        try:
+            shutil.rmtree(tmp, ignore_errors=True)
+            tmp.mkdir(parents=True)
+            for f in files:
+                shutil.copy2(f, tmp / Path(f).name)
+            (tmp / "meta.json").write_text(json.dumps(meta))
+            shutil.rmtree(d, ignore_errors=True)
+            tmp.rename(d)
+            entries = sorted((e for e in self.root.iterdir() if e.is_dir() and not e.name.endswith(".tmp")),
+                             key=lambda e: e.stat().st_mtime, reverse=True)
+            for e in entries[self.KEEP:]:
+                shutil.rmtree(e, ignore_errors=True)
+        except OSError:
+            shutil.rmtree(tmp, ignore_errors=True)
 
     def put(self, key: str, out: Path, sketch_name: str, meta: dict, extra: dict | None = None) -> None:
         import shutil

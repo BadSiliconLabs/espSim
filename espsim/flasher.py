@@ -34,22 +34,54 @@ def _esptool() -> list[str]:
     return [sys.executable, "-m", "esptool"]
 
 
+def partition_layout(partitions_bin: Path) -> dict:
+    """From a partition table image: {"otadata": (offset, size) or None, "app": offset of the first app}."""
+    import struct
+    data = Path(partitions_bin).read_bytes()
+    out = {"otadata": None, "app": None}
+    for i in range(0, len(data) - 31, 32):
+        magic, ptype, sub, off, size = struct.unpack_from("<HBBII", data, i)
+        if magic != 0x50AA:
+            break
+        if ptype == 1 and sub == 0 and out["otadata"] is None:
+            out["otadata"] = (off, size)
+        if ptype == 0 and out["app"] is None:
+            out["app"] = off
+    return out
+
+
 def flash(fw: Firmware, port: str, chip: str = "s3", baud: int = 921600, on_line: Callable[[str], None] | None = None,
           erase: bool = False, cancel: threading.Event | None = None) -> tuple[bool, str]:
-    """Write the build to a real board. Uses the merged image when Arduino produced one."""
+    """Write the build to a real board: the bootloader, the partition table, a fresh OTA selection and the app,
+    each where the partition table puts it - as the Arduino IDE does. Not the merged image: Arduino's covers the
+    whole flash, so it wiped the board's own files (a LittleFS or SPIFFS partition) at every flash. The merged
+    image is used only when the parts are missing."""
     ec = CHIP_ESPTOOL.get(chip, "auto")
     args = _esptool() + ["--chip", ec, "--port", port, "--baud", str(baud), "--before", "default-reset", "--after", "hard-reset", "write-flash"]
     if erase:
         args.append("--erase-all")
     args += ["-z"]
-    if fw.merged and Path(fw.merged).exists():
+    parts = all(f and Path(f).exists() for f in (fw.bootloader, fw.partitions, fw.app))
+    if not parts and fw.merged and Path(fw.merged).exists():
         args += ["0x0", str(fw.merged)]
-    else:
-        boot_app0 = Path(fw.app).parent / "boot_app0.bin"
-        args += [hex(BOOTLOADER_OFFSET.get(chip, 0)), str(fw.bootloader), "0x8000", str(fw.partitions)]
-        if boot_app0.exists():
-            args += ["0xe000", str(boot_app0)]
-        args += ["0x10000", str(fw.app)]
+        return _run(args, on_line, cancel)
+    layout = {"otadata": (0xe000, 0x2000), "app": 0x10000}
+    try:
+        found = partition_layout(Path(fw.partitions))
+        layout["otadata"] = found["otadata"]
+        layout["app"] = found["app"] if found["app"] is not None else 0x10000
+    except (OSError, ValueError):
+        pass
+    args += [hex(BOOTLOADER_OFFSET.get(chip, 0)), str(fw.bootloader), "0x8000", str(fw.partitions)]
+    if layout["otadata"]:
+        # an erased OTA selection (all 0xFF): the bootloader starts the first app - this one, not one an OTA
+        # update put in the other slot
+        off, size = layout["otadata"]
+        blank = Path(fw.app).parent / "otadata-blank.bin"
+        if not blank.exists() or blank.stat().st_size != size:
+            blank.write_bytes(b"\xff" * size)
+        args += [hex(off), str(blank)]
+    args += [hex(layout["app"]), str(fw.app)]
     return _run(args, on_line, cancel)
 
 

@@ -3114,3 +3114,56 @@ def test_espos_lab_cpu_view(ws, tmp_path):
         "ui = require('ui') ui.message = function() end V.show(m, 'load') print('A0', m.x[10], m.cycles)")
     assert ws.wait_serial(r"A0\t42\t", 60, since=off)["found"], ws.serial_read(off)["text"][-400:]
     assert "lua:" not in ws.serial_read(0)["text"]
+
+
+def test_espos_app_permissions(ws, tmp_path):
+    """App permissions: an undeclared use is refused with its name; a declared one is asked about at the first run
+    (declined: the app doesn't start; allowed: kept, not asked again; revoked: asked again); the protected files need
+    "system" (reading the Wi-Fi passwords, changing apps) while reading an app's code doesn't; the debug library is
+    cut down without "debug"; code typed at the prompt has everything."""
+    import shutil
+    proj = tmp_path / "espos"
+    shutil.copytree(paths.ROOT / "examples" / "espos", proj, ignore=shutil.ignore_patterns("build", ".espsim", "sd"))
+    apps = proj / "sd_seed" / "apps"
+    (apps / "plain.lua").write_text(
+        "-- plain: no permissions\n"
+        "print('NET', pcall(http.get, 'http://10.0.2.2:1/'))\n"
+        "print('READAPP', io.open('/sd/apps/plain.lua', 'r') ~= nil)\n"
+        "print('WIFICFG', pcall(io.open, '/flash/wifi.cfg', 'r'))\n"
+        "print('WRITEAPP', pcall(io.open, '/sd/APPS/../apps/x.lua', 'w'))\n"
+        "print('MYFILE', io.open('/sd/plain.txt', 'w') ~= nil)\n"
+        "print('DEBUG', debug.sethook == nil, type(debug.traceback))\n")
+    (apps / "asker.lua").write_text("-- asker: asks for network\n-- needs: network\nprint('ASKER RAN', type(http.get))\n")
+    ws.open_project(str(proj))
+    ws.set_sim_config(hostfwd=[])
+    ws.start_sim()
+    assert ws.wait_serial("espOS ready", 120, since=0)["found"]
+
+    def run(line, want, t=20):
+        off = ws.sim_state()["serial_offset"]
+        ws.serial_send(line)
+        assert ws.wait_serial(want, t, since=off)["found"], (line, want, ws.serial_read(off)["text"][-500:])
+        return ws.serial_read(off)["text"]
+    out = run("run plain", r"\[plain ended\]")
+    assert "NET\tfalse\tplain: this app hasn't the 'network' permission" in out, out[-600:]
+    assert "READAPP\ttrue" in out and "MYFILE\ttrue" in out and "DEBUG\ttrue\tfunction" in out, out[-600:]
+    assert "WIFICFG\tfalse" in out and "'system'" in out.split("WIFICFG")[1].split("\n")[0], out[-600:]
+    assert "WRITEAPP\tfalse" in out, out[-600:]
+    # the first run asks: n declines, the app doesn't start
+    ws.serial_send("run asker")
+    ws.run_for(3)
+    ws.type_text("n")
+    run("echo after", r"\nafter")
+    assert "ASKER RAN" not in ws.serial_read(0)["text"] and "asker not started" in ws.serial_read(0)["text"]
+    # y allows it; the next run doesn't ask
+    ws.serial_send("run asker")
+    ws.run_for(3)
+    ws.type_text("y")
+    run("echo after2", r"\nafter2")
+    assert "ASKER RAN\tfunction" in ws.serial_read(0)["text"]
+    run("run asker", r"ASKER RAN\tfunction", 10)
+    run("lua for _, p in ipairs(sys.permissions()) do print('ALLOWED', p.app, p.needs) end", r"ALLOWED\tasker\tnetwork")
+    run("lua print('REVOKED', sys.revoke('asker'))", r"REVOKED\ttrue")
+    # the prompt's code has everything
+    run("lua print('PROMPT', pcall(io.open, '/flash/wifi.cfg', 'r'))", r"PROMPT\ttrue")
+    assert "lua:" not in ws.serial_read(0)["text"]

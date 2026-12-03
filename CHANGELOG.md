@@ -5,6 +5,13 @@ Each release is on the repository's Releases page as `espSim-VERSION.tar.xz` (wi
 
 ## Unreleased
 
+- **Flash keeps the board's files:** it writes the bootloader, the partition table, an erased OTA selection and the
+  app at the partition table's offsets, as the Arduino IDE does. It used to write Arduino's merged image, which covers
+  the whole 16 MB and wiped a LittleFS or SPIFFS partition at every flash.
+- **ESP-IDF builds are cached** like Arduino builds (a test's fresh copy, a reopened project: no rebuild). New
+  project keys `build_inputs` and `prebuild`; builds see `ESPSIM_TOOLS`.
+- espOS builds with ESP-IDF and Arduino as a component (examples/espos/idf): about 52 KB more free internal RAM.
+
 - espOS: apps run about twice as fast (see its CHANGES.md), and espos-link no longer resets a board connected
   through its UART USB port. A new test covers Ctrl-C in tight loops and inside coroutines.
 - espOS bug sweep (see its CHANGES.md): a one-liner's error() rebooted the board, and more; a test for each.
