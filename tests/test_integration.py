@@ -1484,6 +1484,11 @@ def test_espos_robustness(ws, tmp_path):
     run('lua gfx.fill(1e9, 1e9, 1e9, 1e9, 1e9) gfx.fill(-1e9, -1e9, 1e9, 1e9, 3) gfx.rect(-1e9, 0, 1e9, 1e9) print("BIG OK")', "BIG OK", t=15)
     run('lua print(wifi.save(string.rep("x", 40), "12345678"))', r"nil\t.*1 to 32 bytes")
     run('lua print(wifi.save("net", "short"))', r"nil\t.*8 to 63")
+    # the reading font: 8 px a character, UTF-8 too; readers with it on draw without errors
+    run('lua print("BW", gfx.bigtext(0, 0, "abcé", 1, 0))', r"BW\t32")
+    run("config big_font 1", r"big_font = 1")
+    ws.serial_send("man shell alarm"); ws.run_for(3); ws.type_text("{ESC}"); ws.run_for(1)
+    run("config big_font 0", r"big_font = 0")
 
 
 def test_espos_field_guide(ws, tmp_path):
