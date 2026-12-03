@@ -9,6 +9,10 @@ Each release is on the repository's Releases page as `espSim-VERSION.tar.xz` (wi
   through its UART USB port. A new test covers Ctrl-C in tight loops and inside coroutines.
 - espOS bug sweep (see its CHANGES.md): a one-liner's error() rebooted the board, and more; a test for each.
 - Unused imports removed (pyflakes clean).
+- espOS app store server (examples/espos/tools/appstore) with a static security scanner; tests/test_appstore.py
+  (pure Python, fine for the fast CI job) and an integration test of the device's store app against it.
+- espOS QA and UI/UX sweeps 3 and 4 (see its CHANGES.md): a gfx call that hung the board, Lua stack overflows that
+  rebooted it, Bluetooth memory, selected value prompts, the clock and time zone from espos-link.
 
 ## 0.4.0
 
