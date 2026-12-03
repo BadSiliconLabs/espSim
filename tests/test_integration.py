@@ -3083,3 +3083,34 @@ def test_espos_store_server(ws, tmp_path):
         assert "lua:" not in ws.serial_read(0)["text"]
     finally:
         srv.shutdown()
+
+
+def test_espos_lab_cpu_view(ws, tmp_path):
+    """lab's processor view: factorial.s goes through fetch/decode/execute/write/next to its end at full speed with
+    the right answer, and a load is shown with its memory stage."""
+    import shutil
+    proj = tmp_path / "espos"
+    shutil.copytree(paths.ROOT / "examples" / "espos", proj, ignore=shutil.ignore_patterns("build", ".espsim", "sd"))
+    ws.open_project(str(proj))
+    ws.set_sim_config(hostfwd=[])
+    ws.start_sim()
+    assert ws.wait_serial("espOS ready", 90, since=0)["found"]
+    # the whole program at full speed, through the view (keys scripted: + to the top speed, then nothing)
+    off = ws.sim_state()["serial_offset"]
+    ws.serial_send(
+        "lua local RV = require('rv32') local V = require('rv32view') local f = io.open('/sd/lab/factorial.s') "
+        "local src = f:read('a') f:close() local out = {} local m = RV.machine(RV.assemble(src), {write = function(s) "
+        "out[#out + 1] = s end}) local keys = {'+', '+', '+', '+'} key.wait = function() return table.remove(keys, 1) end "
+        "ui = require('ui') ui.message = function(t, s) print('END', t, s) end V.show(m, 'test') "
+        "print('OUT', table.concat(out), m.cycles)")
+    assert ws.wait_serial(r"END\tProgram ended\texit code 0", 60, since=off)["found"], ws.serial_read(off)["text"][-400:]
+    assert ws.wait_serial(r"OUT\t.*479001600", 10, since=off)["found"], ws.serial_read(off)["text"][-400:]
+    # a load, stage by stage: its stages and the value it reads
+    off = ws.sim_state()["serial_offset"]
+    ws.serial_send(
+        "lua local RV = require('rv32') local V = require('rv32view') "
+        "local m = RV.machine(RV.assemble('.data\\nv: .word 42\\n.text\\nmain:\\nla t0, v\\nlw a0, 0(t0)\\nli a7, 10\\necall\\n'), {}) "
+        "local keys = {' '} for i = 1, 40 do keys[#keys + 1] = 'RIGHT' end key.wait = function() return table.remove(keys, 1) or 'ESC' end "
+        "ui = require('ui') ui.message = function() end V.show(m, 'load') print('A0', m.x[10], m.cycles)")
+    assert ws.wait_serial(r"A0\t42\t", 60, since=off)["found"], ws.serial_read(off)["text"][-400:]
+    assert "lua:" not in ws.serial_read(0)["text"]
