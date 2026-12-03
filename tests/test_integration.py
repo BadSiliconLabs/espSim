@@ -3167,3 +3167,89 @@ def test_espos_app_permissions(ws, tmp_path):
     # the prompt's code has everything
     run("lua print('PROMPT', pcall(io.open, '/flash/wifi.cfg', 'r'))", r"PROMPT\ttrue")
     assert "lua:" not in ws.serial_read(0)["text"]
+
+
+def test_espos_services(ws, tmp_path):
+    """Services: a timer set by an app rings later inside another app; the shell's timer command; a notification
+    shows across the top over an app and the app's pixels come back after it."""
+    import shutil
+    proj = tmp_path / "espos"
+    shutil.copytree(paths.ROOT / "examples" / "espos", proj, ignore=shutil.ignore_patterns("build", ".espsim", "sd"))
+    apps = proj / "sd_seed" / "apps"
+    (apps / "settimer.lua").write_text("-- settimer: sets a timer and ends\nprint('TIMER', sys.timer(3, 'from an app'))\n")
+    (apps / "waiter.lua").write_text("-- waiter: a title bar, then waits\nlocal ui = require('ui')\nui.clear('waiter', 'ESC quit')\n"
+                                     "sys.notify('hello over the app')\nkey.wait()\n")
+    ws.open_project(str(proj))
+    ws.set_sim_config(hostfwd=[])
+    ws.start_sim()
+    assert ws.wait_serial("espOS ready", 120, since=0)["found"]
+
+    def run(line, want, t=20):
+        off = ws.sim_state()["serial_offset"]
+        ws.serial_send(line)
+        assert ws.wait_serial(want, t, since=off)["found"], (line, want, ws.serial_read(off)["text"][-500:])
+        return off
+    run("timer 2s tea", r"timer \d+: 0:02 tea")
+    run("timer", r"0:0[12] .*tea")
+    assert ws.wait_serial(r"reminder: timer: tea", 10, since=0)["found"]
+    ws.type_text("x")                                        # any key closes the banner
+    ws.run_for(1)
+    # a timer from one app rings inside another
+    run("run settimer", r"\[settimer ended\]")
+    off = ws.sim_state()["serial_offset"]
+    ws.serial_send("run waiter")
+    assert ws.wait_serial(r"notify: hello over the app", 10, since=off)["found"]
+    ws.run_for(0.5)
+    img = ws.display_image("tft").convert("RGB")
+    w = img.width
+    green = img.getpixel((w - 3, 5))                         # the notification's band across the top
+    assert green[1] > green[0] + 20 and green[1] > green[2] + 20, green
+    ws.run_for(5)                                            # gone after 4 s: the app's title bar again
+    img = ws.display_image("tft").convert("RGB")
+    bar = img.getpixel((w - 3, 5))
+    assert not (bar[1] > bar[0] + 20 and bar[1] > bar[2] + 20), bar
+    assert ws.wait_serial(r"reminder: timer: from an app", 10, since=off)["found"]
+    ws.type_text("x")
+    ws.run_for(1)
+    ws.type_text("{ESC}")
+    run("echo done", r"\ndone")
+    assert "lua:" not in ws.serial_read(0)["text"]
+
+
+def test_espos_background_music(ws, tmp_path):
+    """Background music: play -b plays the music folder on its own core while another app runs (the speaker keeps
+    getting samples), each track shows as a notification, and play stop ends it."""
+    import shutil
+    proj = tmp_path / "espos"
+    shutil.copytree(paths.ROOT / "examples" / "espos", proj, ignore=shutil.ignore_patterns("build", ".espsim", "sd"))
+    (proj / "sd_seed" / "apps" / "waiter.lua").write_text("-- waiter: waits\nlocal ui = require('ui')\nui.clear('waiter', 'ESC quit')\nkey.wait()\n")
+    ws.open_project(str(proj))
+    ws.set_sim_config(hostfwd=[])
+    ws.start_sim()
+    assert ws.wait_serial("espOS ready", 120, since=0)["found"]
+
+    def samples():
+        return ws.sim_state().get("audio", {}).get("samples", 0)
+
+    def run(line, want, t=20):
+        off = ws.sim_state()["serial_offset"]
+        ws.serial_send(line)
+        assert ws.wait_serial(want, t, since=off)["found"], (line, want, ws.serial_read(off)["text"][-500:])
+    run("play -b /sd/music", r"playing in the background")
+    assert ws.wait_serial(r"notify: music: .*\.wav", 10, since=0)["found"]
+    run("play -b", r"playing /sd/music/")
+    ws.serial_send("run waiter")                             # another app has the screen and the keys
+    ws.run_for(2)
+    a = samples()
+    ws.run_for(3)
+    b = samples()
+    rate = ws.sim_state()["audio"]["rate"] or 16000
+    assert b - a > rate * 2, (a, b, rate)                    # at least 2 s of sound in 3 s, while the app runs
+    ws.type_text("{ESC}")
+    run("play stop", r"music stopped")
+    ws.run_for(1)
+    c = samples()
+    ws.run_for(2)
+    assert samples() - c < rate * 0.3, (c, samples())         # quiet
+    run("play -b", r"nothing plays in the background")
+    assert "lua:" not in ws.serial_read(0)["text"]
