@@ -2623,6 +2623,8 @@ def test_espos_link_screen_and_keys(tmp_path):
         assert w.build()["ok"]
         w.start_sim()
         assert w.wait_serial("espOS ready", timeout=90)["found"]
+        w.wait_serial("gps: clock set", timeout=20)       # (the boot's last lines: none may scroll the screen between the pictures)
+        w.run_for(1)
         parser, msgs, text = L.Parser(), [], []
 
         def on(kind, v):
@@ -3435,4 +3437,103 @@ def test_espos_lab_exercises(ws, tmp_path):
     off = ws.sim_state()["serial_offset"]
     ws.serial_send("cat /sd/lab/course/done.txt")
     assert ws.wait_serial(r"\nadd\r?\n", 10, since=off)["found"], ws.serial_read(off)["text"]
+    assert "lua:" not in ws.serial_read(0)["text"]
+
+
+def test_espos_app_run_nests_and_italian(ws, tmp_path):
+    """app.run chains nest: an app started from another with "come back", which starts a third, runs that third one
+    next, then itself again, then the first (they used to queue behind the first). And the interface in Italian
+    (config lang it): ui's titles, footers and lists through /sd/lang/it.lua; settings' Language entry."""
+    import shutil
+    proj = tmp_path / "espos"
+    shutil.copytree(paths.ROOT / "examples" / "espos", proj, ignore=shutil.ignore_patterns("build", ".espsim", "sd"))
+    apps = proj / "sd_seed" / "apps"
+    (apps / "qhome.lua").write_text("-- qhome: test\nif app.args == 'back' then print('QHOME BACK') else print('QHOME') app.run('qx', 'go', 'back') end\n")
+    (apps / "qx.lua").write_text("-- qx: test\nif app.args == 'go' then print('QX') app.run('qy', '', 'back') else print('QX BACK') end\n")
+    (apps / "qy.lua").write_text("-- qy: test\nprint('QY')\n")
+    ws.open_project(str(proj))
+    ws.set_sim_config(hostfwd=[])
+    ws.start_sim()
+    assert ws.wait_serial("espOS ready", 90, since=0)["found"]
+    off = ws.sim_state()["serial_offset"]
+    ws.serial_send("run qhome")
+    assert ws.wait_serial(r"QHOME BACK", 30, since=off)["found"], ws.serial_read(off)["text"]
+    order = [l.strip() for l in ws.serial_read(off)["text"].splitlines() if l.strip() in ("QHOME", "QX", "QY", "QX BACK", "QHOME BACK")]
+    assert order == ["QHOME", "QX", "QY", "QX BACK", "QHOME BACK"], order
+    # Italian
+    off = ws.sim_state()["serial_offset"]
+    ws.serial_send("config lang it")
+    ws.run_for(1)
+    ws.serial_send("lua local ui = require('ui') print('IT', ui.lang, ui.T('ESC back'), ui.T('Settings'), ui.T('not in the table'), "
+                   "ui.F('%d updates', 3))")
+    assert ws.wait_serial(r"IT\tit\tESC indietro\tImpostazioni\tnot in the table\t3 aggiornamenti", 20, since=off)["found"], \
+        ws.serial_read(off)["text"][-400:]
+    ws.serial_send("run settings")
+    ws.run_for(4)
+    ws.screenshot("tft", str(tmp_path / "settings_it.png"))
+    ws.type_text("{ESC}")
+    ws.run_for(2)
+    ws.serial_send("config lang en")
+    ws.run_for(1)
+    off = ws.sim_state()["serial_offset"]
+    ws.serial_send("lua print('EN', require('ui').T('ESC back'))")
+    assert ws.wait_serial(r"EN\tESC back", 20, since=off)["found"]
+    assert "lua:" not in ws.serial_read(0)["text"]
+
+
+def test_espos_notifications_kept(ws, tmp_path):
+    """What was notified is kept: sys.notifications() newest first with an unread count, "read" and "clear"; an
+    app without the "system" permission can't read them (they can hold messages)."""
+    import shutil
+    proj = tmp_path / "espos"
+    shutil.copytree(paths.ROOT / "examples" / "espos", proj, ignore=shutil.ignore_patterns("build", ".espsim", "sd"))
+    (proj / "sd_seed" / "apps" / "peek.lua").write_text("-- peek: reads the notifications\nprint('PEEK', pcall(sys.notifications))\n")
+    ws.open_project(str(proj))
+    ws.set_sim_config(hostfwd=[])
+    ws.start_sim()
+    assert ws.wait_serial("espOS ready", 90, since=0)["found"]
+    off = ws.sim_state()["serial_offset"]
+    ws.serial_send("lua sys.notifications('clear') sys.notify('first one') sys.notify('second one') "
+                   "local l, n = sys.notifications() print('N1', n, #l, l[1].text, l[2].text, l[1].new) "
+                   "sys.notifications('read') l, n = sys.notifications() print('N2', n, l[1].new) "
+                   "sys.notifications('clear') l, n = sys.notifications() print('N3', #l, n)")
+    assert ws.wait_serial(r"N1\t2\t2\tsecond one\tfirst one\ttrue", 20, since=off)["found"], ws.serial_read(off)["text"][-400:]
+    assert ws.wait_serial(r"N2\t0\tfalse", 5, since=off)["found"]
+    assert ws.wait_serial(r"N3\t0\t0", 5, since=off)["found"]
+    ws.serial_send("run peek")
+    assert ws.wait_serial(r"PEEK\tfalse\t.*system", 20, since=off)["found"], ws.serial_read(off)["text"][-400:]
+
+
+def test_espos_nano_shares_the_clipboard(ws, tmp_path):
+    """nano's cut buffer is the system clipboard: ^U pastes what the shell put there; ^K puts the cut line there
+    for the shell's paste."""
+    import shutil
+    proj = tmp_path / "espos"
+    shutil.copytree(paths.ROOT / "examples" / "espos", proj, ignore=shutil.ignore_patterns("build", ".espsim", "sd"))
+    ws.open_project(str(proj))
+    ws.set_sim_config(hostfwd=[])
+    ws.start_sim()
+    assert ws.wait_serial("espOS ready", 90, since=0)["found"]
+
+    def ty(t, s=0.8):
+        ws.type_text(t)
+        ws.run_for(s)
+    ws.serial_send("clip from the shell")
+    ws.run_for(1)
+    ws.serial_send("nano /sd/cliptest.txt")
+    ws.run_for(3)
+    ty("{ESC}u")                                  # ^U: the clipboard
+    ty("{ENTER}line two")
+    ty("{ESC}o", 1.5)                             # ^O write
+    ty("{ENTER}", 1.5)
+    ty("{UP}")
+    ty("{ESC}k")                                  # ^K: cut "from the shell" (to the clipboard)
+    ty("{ESC}x", 1.5)                             # ^X exit
+    ty("n", 2)                                    # (don't save the cut)
+    off = ws.sim_state()["serial_offset"]
+    ws.serial_send("cat /sd/cliptest.txt")
+    assert ws.wait_serial(r"from the shell\r?\nline two", 10, since=off)["found"], ws.serial_read(off)["text"]
+    off = ws.sim_state()["serial_offset"]
+    ws.serial_send("paste")
+    assert ws.wait_serial(r"paste\r?\nfrom the shell", 10, since=off)["found"], ws.serial_read(off)["text"]
     assert "lua:" not in ws.serial_read(0)["text"]
