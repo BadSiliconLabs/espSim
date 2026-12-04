@@ -3258,3 +3258,76 @@ def test_espos_background_music(ws, tmp_path):
     assert samples() - c < rate * 0.3, (c, samples())         # quiet
     run("play -b", r"nothing plays in the background")
     assert "lua:" not in ws.serial_read(0)["text"]
+
+
+def test_espos_mail(ws, tmp_path):
+    """The mail app against a small IMAP and SMTP server (tests/fake_mail.py): the inbox, newest first, decoded
+    (=?UTF-8?B?, quoted-printable Latin-1, HTML); reading marks it seen; delete moves it to the Trash; a draft is
+    sent (AUTH PLAIN, dot-stuffing, an encoded subject) with a copy in Sent; the password stays in the app's private
+    folder, which another app can't read."""
+    import base64
+    import shutil
+    import sys as _sys
+    _sys.path.insert(0, str(Path(__file__).parent))
+    from fake_mail import FakeMail
+    srv = FakeMail()
+    proj = tmp_path / "espos"
+    shutil.copytree(paths.ROOT / "examples" / "espos", proj, ignore=shutil.ignore_patterns("build", ".espsim", "sd"))
+    (proj / "sd_seed" / "apps" / "snoop.lua").write_text(
+        "-- snoop: tries to read the mail password\nprint('SNOOP', pcall(io.open, '/flash/private/mail/accounts.lua', 'r'))\n")
+    try:
+        ws.open_project(str(proj))
+        ws.set_sim_config(hostfwd=[])
+        ws.start_sim()
+        assert ws.wait_serial("espOS ready", 120, since=0)["found"]
+
+        def run(line, want, t=20):
+            off = ws.sim_state()["serial_offset"]
+            ws.serial_send(line)
+            assert ws.wait_serial(want, t, since=off)["found"], (line, want, ws.serial_read(off)["text"][-500:])
+
+        def ty(t, s=1.0):
+            ws.type_text(t)
+            ws.run_for(s)
+        run("wifi connect espsim-home espsim-pass", r"connected", 40)
+        acct = ('{ { ["name"] = "test", ["email"] = "me@test.local", ["user"] = "me@test.local", ["pass"] = "app pass \\195\\171", '
+                '["from_name"] = "Me", ["insecure"] = true, '
+                f'["imap"] = {{ ["host"] = "10.0.2.2", ["port"] = {srv.imap_port}, ["security"] = "none" }}, '
+                f'["smtp"] = {{ ["host"] = "10.0.2.2", ["port"] = {srv.smtp_port}, ["security"] = "none" }} }} }}')
+        run("mkdir /flash/private/mail", r"created|exists")
+        run(f"lua local f = io.open('/flash/private/mail/accounts.lua', 'w') f:write([[{acct}]]) f:close() print('ACCT OK')", r"ACCT OK")
+        # the inbox, read, delete
+        ws.serial_send("run mail")
+        ws.run_for(8)
+        assert "imap SELECT \"INBOX\"" in srv.log and any(l.startswith("imap FETCH 1:2") for l in srv.log), srv.log
+        ty("{ENTER}", 5)                                     # the newest: Photos (uid 2)
+        assert any("UID FETCH 2" in l for l in srv.log) and "\\Seen" in srv.mailbox[1]["flags"], srv.log
+        ty("{ESC}", 2)
+        ty("d", 1.5)
+        ty("y", 5)
+        assert [m["uid"] for m in srv.trash] == [2], srv.log
+        ty("{ESC}", 1.5)
+        ty("{ESC}", 2)
+        # a draft, sent
+        run("mkdir /sd/mail", r"created|exists")
+        run("lua local f = io.open('/sd/mail/draft.txt', 'w') f:write('Account: me@test.local\\nTo: Bob <bob@example.net>\\nCc: \\n"
+            "Subject: Perch\\195\\169 no?\\n--- your text below this line ---\\nCiao Bob,\\n"
+            ".a line starting with a dot\\n') f:close() print('DRAFT OK')", r"DRAFT OK")
+        ws.serial_send("run mail send")
+        ws.run_for(5)
+        ty("{ENTER}", 10)                                    # send it
+        assert srv.sent, srv.log
+        m = srv.sent[0]
+        assert m["from"] == "me@test.local" and m["to"] == ["bob@example.net"], m
+        assert "Subject: =?UTF-8?B?" + base64.b64encode("Perché no?".encode()).decode() + "?=" in m["data"], m["data"][:400]
+        assert "\n.a line starting with a dot" in m["data"].replace("\r\n", "\n"), m["data"]
+        assert getattr(srv, "sent_copy", b"").find(b"Ciao Bob") > 0          # the copy in Sent
+        ty("x", 1.5)
+        ty("{ESC}", 1.5)
+        ty("{ESC}", 2)
+        run("ls /sd/mail/sent", r"\.eml")
+        # another app can't read the password
+        run("run snoop", r"SNOOP\tfalse\t.*'system'")
+        assert "lua:" not in ws.serial_read(0)["text"]
+    finally:
+        srv.close()
