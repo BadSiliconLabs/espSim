@@ -3537,3 +3537,55 @@ def test_espos_nano_shares_the_clipboard(ws, tmp_path):
     ws.serial_send("paste")
     assert ws.wait_serial(r"paste\r?\nfrom the shell", 10, since=off)["found"], ws.serial_read(off)["text"]
     assert "lua:" not in ws.serial_read(0)["text"]
+
+
+def test_espos_background_jobs(ws, tmp_path):
+    """Background jobs (bg, jobs, kill, sys.spawn): a job runs in turns while the shell and apps go on - its print to
+    its log, sys.notify on screen; one that never waits is still time-sliced and killed; no screen in a job; an app
+    whose permissions weren't allowed isn't started; jobs boot starts one at the next boot."""
+    import shutil
+    proj = tmp_path / "espos"
+    shutil.copytree(paths.ROOT / "examples" / "espos", proj, ignore=shutil.ignore_patterns("build", ".espsim", "sd"))
+    a = proj / "sd_seed" / "apps"
+    (a / "tick.lua").write_text("-- tick: counts\nlocal n = 0\nwhile true do n = n + 1 print('tick', n) "
+                                "if n == 3 then sys.notify('tick reached 3') end sys.delay(300) end\n")
+    (a / "busy.lua").write_text("-- busy: spins\nlocal x = 0\nwhile true do x = x + 1 end\n")
+    (a / "drawer.lua").write_text("-- drawer: tries the screen\ngfx.clear()\n")
+    (a / "netty.lua").write_text("-- netty: wants the network\n-- needs: network\nprint(http.get('http://x/'))\n")
+    ws.open_project(str(proj))
+    ws.set_sim_config(hostfwd=[])
+    ws.start_sim()
+    assert ws.wait_serial("espOS ready", 90, since=0)["found"]
+
+    def run(line, want, t=10):
+        off = ws.sim_state()["serial_offset"]
+        ws.serial_send(line)
+        assert ws.wait_serial(want, t, since=off)["found"], (line, want, ws.serial_read(off)["text"][-600:])
+        return ws.serial_read(off)["text"]
+    run("bg tick", r"job 1: tick in the background")
+    assert ws.wait_serial(r"notify: tick reached 3", 10, since=0)["found"]
+    run("lua print('FG', 6 * 7)", r"FG\t42")                    # the shell and Lua go on meanwhile
+    run("jobs log 1", r"tick\t3")
+    run("bg busy", r"job 2: busy")
+    out = run("lua local t = sys.millis() local x = 0 for i = 1, 200000 do x = x + i end print('LOOP', sys.millis() - t)",
+              r"LOOP\t\d+", 30)
+    run("jobs", r"2 busy\s+running")
+    run("kill 2", r"stopping it")
+    ws.run_for(1)
+    run("jobs", r"2 busy\s+stopped")
+    run("bg drawer", r"job 3")
+    assert ws.wait_serial(r"notify: job drawer failed: .*gfx: not in a background job", 10, since=0)["found"]
+    run("bg netty", r"bg: netty asks for permissions not allowed yet")
+    run("lua print('SPAWN', sys.spawn('nothing-here'))", r"SPAWN\tnil\tnothing-here: no such app")
+    # at boot
+    run("jobs boot tick", r"starts at boot")
+    off = ws.sim_state()["serial_offset"]
+    ws.serial_send("reboot")
+    assert ws.wait_serial(r"job: tick started", 120, since=off)["found"], ws.serial_read(off)["text"][-600:]
+    assert ws.wait_serial(r"\[tick\] tick\t2", 10, since=off)["found"]
+    run("jobs noboot tick", r"not at boot")
+    run("kill 1", r"stopping it")                          # (a job waiting in sys.delay stops too)
+    ws.run_for(1)
+    run("jobs", r"1 tick\s+stopped")
+    import re as _re
+    assert not _re.search(r"(?m)^lua: ", ws.serial_read(0)["text"])
