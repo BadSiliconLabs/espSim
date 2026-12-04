@@ -90,7 +90,8 @@ def test_publish_list_download_update(server):
     code, body = req(server + "/api/list")
     lines = body.splitlines()
     assert lines[0] == "#espos-store 1" and lines[1].split("\t")[:4] == ["greet", "1.0", "A", "100"]
-    assert lines[1].split("\t")[-1] == "says hello"
+    f = lines[1].split("\t")
+    assert f[8] == "says hello" and f[9:] == ["other", "", "0"]                      # category, no rating yet
     assert req(server + "/api/download/greet") == (200, "-- greet: says hello\nprint('hi')\n")
     assert req(server + "/apps/greet.lua")[0] == 200
     assert req(server + "/api/list")[1].splitlines()[1].split("\t")[4] == "2"      # two downloads counted
@@ -141,3 +142,46 @@ def test_web_pages_escape_what_apps_say(server):
     assert code == 200 and "print(&#x27;&lt;b&gt;&#x27;)" in detail and "<b>'" not in detail
     assert req(server + "/?q=nomatch")[1].count("<tr>") == 0
     assert req(server + "/app/none")[0] == 404
+
+
+def test_ratings_reviews_and_categories(server):
+    assert up(server, "rocks2", "1.0", "-- rocks2: a game\n-- category: game\nprint(1)\n")[0] == 200
+    assert up(server, "plain", "1.0", "-- plain: no category\n-- category: bogus\nprint(1)\n")[0] == 200
+    a = {"X-Device-Id": "esp-aaaa1111", "X-Device-Key": KEY_A}             # the author
+    b = {"X-Device-Id": "esp-bbbb2222", "X-Device-Key": KEY_B}
+    c = {"X-Device-Id": "esp-cccc3333", "X-Device-Key": "c" * 32}
+    assert req(server + "/api/rate?name=rocks2&stars=5", b"mine!", a)[0] == 403      # not its own
+    assert req(server + "/api/rate?name=rocks2&stars=6", b"", b)[0] == 400
+    assert req(server + "/api/rate?name=nothing&stars=3", b"", b)[0] == 404
+    assert req(server + "/api/rate?name=rocks2&stars=2", b"meh", b)[0] == 200
+    assert req(server + "/api/rate?name=rocks2&stars=4", "good\tfun\n<i>really</i>".encode(), b)[0] == 200   # changed
+    assert req(server + "/api/rate?name=rocks2&stars=5", b"", c)[0] == 200
+    rows = {l.split("\t")[0]: l.split("\t") for l in req(server + "/api/list")[1].splitlines()[1:]}
+    assert rows["rocks2"][9:] == ["games", "4.5", "2"] and rows["plain"][9:] == ["other", "", "0"]
+    revs = req(server + "/api/reviews/rocks2")[1].splitlines()
+    assert len(revs) == 2 and revs[1].split("\t")[0] == "4" and revs[1].split("\t")[3] == "good fun <i>really</i>"
+    info = req(server + "/api/info/rocks2")[1]
+    assert "category: games" in info and "rating: 4.5" in info and "ratings: 2" in info
+    page = req(server + "/app/rocks2")[1]
+    assert "&lt;i&gt;really" in page and "<i>really" not in page and "4.5/5" in page
+    assert req(server + "/?cat=games")[1].count("<tr>") == 2 and req(server + "/?cat=tools")[1].count("<tr>") == 0
+    assert req(server + "/api/delete?name=rocks2", b"", a)[0] == 200
+    assert req(server + "/api/reviews/rocks2")[0] == 404
+
+
+def test_older_store_gets_categories(tmp_path):
+    import sqlite3
+    d = tmp_path / "data"
+    (d / "apps" / "old").mkdir(parents=True)
+    (d / "apps" / "old" / "1.0.lua").write_text("-- old: from before\n-- category: tools\nprint(1)\n")
+    db = sqlite3.connect(str(d / "store.db"))
+    db.executescript("""CREATE TABLE apps (name TEXT PRIMARY KEY, owner TEXT NOT NULL, version TEXT NOT NULL,
+        description TEXT, created REAL, updated REAL, downloads INTEGER DEFAULT 0, size INTEGER, sha256 TEXT,
+        score INTEGER, grade TEXT, report TEXT);
+        INSERT INTO apps VALUES ('old', 'esp-x', '1.0', 'from before', 0, 0, 0, 10, '', 100, 'A', '{}');""")
+    db.commit()
+    db.close()
+    store = appstore.Store(d, appstore.BUILTIN)
+    assert store.list()[0][9] == "tools" and store.get("old")["category"] == "tools"
+    code, rep = store.upload("esp-x", "local", "new", "1.0", b"print(2)\n")
+    assert code == 200 and store.get("new")["category"] == "other"

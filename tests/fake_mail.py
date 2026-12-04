@@ -2,6 +2,7 @@
 simulated board reaches it as 10.0.2.2). It answers the commands lib/imap.lua and lib/smtp.lua use, keeps a log of
 them, and keeps what was sent."""
 import base64
+import re
 import socket
 import threading
 
@@ -51,6 +52,9 @@ class FakeMail:
         finally:
             c.close()
 
+    def uidnext(self):
+        return max([m["uid"] for m in self.mailbox + self.trash] + [0]) + 1
+
     def close(self):
         self.imap.close()
         self.smtp.close()
@@ -76,13 +80,20 @@ class FakeMail:
                 _, user, pw = base64.b64decode(rest.split(" ")[2]).split(b"\0")
                 authed = user.decode() == self.user and pw.decode() == self.password
                 w(f"{tag} {'OK logged in' if authed else 'NO [AUTHENTICATIONFAILED] wrong password'}\r\n")
+            elif cmd == "LOGIN":
+                user, pw = [re.sub(r'\\(.)', r'\1', x) for x in re.findall(r'"((?:[^"\\]|\\.)*)"', rest)]
+                authed = user == self.user and pw == self.password
+                w(f"{tag} {'OK logged in' if authed else 'NO [AUTHENTICATIONFAILED] wrong password'}\r\n")
             elif not authed:
                 w(f"{tag} BAD log in first\r\n")
             elif cmd == "LIST":
                 w('* LIST (\\HasNoChildren) "/" "INBOX"\r\n* LIST (\\HasNoChildren \\Trash) "/" "Trash"\r\n'
                   '* LIST (\\HasNoChildren \\Sent) "/" "Sent"\r\n' + f"{tag} OK done\r\n")
             elif cmd == "SELECT":
-                w(f"* {len(self.mailbox)} EXISTS\r\n{tag} OK [READ-WRITE] selected\r\n")
+                w(f"* {len(self.mailbox)} EXISTS\r\n* OK [UIDNEXT {self.uidnext()}] next\r\n{tag} OK [READ-WRITE] selected\r\n")
+            elif cmd == "STATUS":
+                unseen = sum(1 for m in self.mailbox if "\\Seen" not in m["flags"])
+                w(f"* STATUS INBOX (UNSEEN {unseen} UIDNEXT {self.uidnext()})\r\n{tag} OK done\r\n")
             elif cmd == "FETCH":
                 a, b = rest.split(" ")[1].split(":")
                 for seq in range(int(a), int(b) + 1):

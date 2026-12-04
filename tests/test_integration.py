@@ -3078,7 +3078,21 @@ def test_espos_store_server(ws, tmp_path):
         ty("{ENTER}", 2)
         ty("{ENTER}", 8)                       # version 1.0 (selected)
         ty("{ESC}", 6)
+        # a newer greet in the store: noted for the home screen when the list loads again; then rated from here
+        assert up("greet", "1.3", "-- greet: says hello\n-- category: tools\nprint('hello again')\n").startswith("ok\t")
+        ty("r", 6)
+        ty("/", 1)
+        ty("greet{ENTER}", 1.5)
+        ty("{ENTER}", 5)                       # its page
+        ty("r", 1.5)
+        ty("{ENTER}", 1)                       # 5 stars
+        ty("nice one{ENTER}", 6)
+        ty("{ENTER}", 6)                       # (the thanks; the page again)
         ty("{ESC}", 2)
+        ty("{ESC}", 2)
+        run("cat /sd/apps/.updates", r"greet 1\.3")
+        assert store.rating("greet") == (5.0, 1) and store.reviews("greet")[0][3] == "nice one"
+        assert [r for r in store.list() if r[0] == "greet"][0][9] == "tools"
         run("cat /sd/apps/greet.lua", r"hello from the store")
         run("ls /sd/apps", r"greet\.lua")
         assert "grabber" not in run("ls /sd/apps", r"greet\.lua")
@@ -3284,7 +3298,7 @@ def test_espos_mail(ws, tmp_path):
         def run(line, want, t=20):
             off = ws.sim_state()["serial_offset"]
             ws.serial_send(line)
-            assert ws.wait_serial(want, t, since=off)["found"], (line, want, ws.serial_read(off)["text"][-500:])
+            assert ws.wait_serial(want, t, since=off)["found"], (line, want, ws.serial_read(0)["text"][-2500:])
 
         def ty(t, s=1.0):
             ws.type_text(t)
@@ -3302,7 +3316,8 @@ def test_espos_mail(ws, tmp_path):
         assert "imap SELECT \"INBOX\"" in srv.log and any(l.startswith("imap FETCH 1:2") for l in srv.log), srv.log
         ty("{ENTER}", 5)                                     # the newest: Photos (uid 2)
         assert any("UID FETCH 2" in l for l in srv.log) and "\\Seen" in srv.mailbox[1]["flags"], srv.log
-        ty("{ESC}", 2)
+        ty("s", 2)                                           # its attachment, saved (then the inbox again)
+        ty("{ENTER}", 2)
         ty("d", 1.5)
         ty("y", 5)
         assert [m["uid"] for m in srv.trash] == [2], srv.log
@@ -3326,8 +3341,98 @@ def test_espos_mail(ws, tmp_path):
         ty("{ESC}", 1.5)
         ty("{ESC}", 2)
         run("ls /sd/mail/sent", r"\.eml")
+        run("ls /sd/mail/files", r"beach\.jpg")
+        # the new-mail check (a service): its first look tells the unread count, in any app
+        run(f"lua local f = io.open('/flash/private/mail/check.cfg', 'w') f:write('email=me@test.local\\nhost=10.0.2.2\\n"
+            f"port={srv.imap_port}\\nsecurity=none\\nuser=me@test.local\\npass=app pass \\195\\171\\nminutes=5\\n') f:close() "
+            "print('CHECK ON')", r"CHECK ON")
+        t0 = ws.sim_state()["sim_time"]
+        run("sleep 70", r"notify: mail: 1 unread", 90)
+        ws.run_for(max(0.5, 71 - (ws.sim_state()["sim_time"] - t0)))       # (the sleep over)
+        assert any(l.startswith("imap STATUS INBOX") for l in srv.log), srv.log
         # another app can't read the password
         run("run snoop", r"SNOOP\tfalse\t.*'system'")
         assert "lua:" not in ws.serial_read(0)["text"]
     finally:
         srv.close()
+
+
+def test_espos_lab_pipeline(ws, tmp_path):
+    """lab's pipeline view: a short loop over a list to its end, cycle by cycle, with forwarding (load-use stalls) and
+    without (more stalls, more cycles); every instruction the machine ran goes through, plus the 4 cycles to fill."""
+    import shutil
+    proj = tmp_path / "espos"
+    shutil.copytree(paths.ROOT / "examples" / "espos", proj, ignore=shutil.ignore_patterns("build", ".espsim", "sd"))
+    ws.open_project(str(proj))
+    ws.set_sim_config(hostfwd=[])
+    ws.start_sim()
+    assert ws.wait_serial("espOS ready", 90, since=0)["found"]
+    ws.serial_send("lua local f = io.open('/sd/lab/pipe.s', 'w') f:write('.data\\nl: .word 3, 9, 4\\n.text\\nmain:\\nla t0, l\\nli t1, 3\\nli a0, 0\\n"
+                   "loop:\\nlw t2, 0(t0)\\nadd a0, a0, t2\\naddi t0, t0, 4\\naddi t1, t1, -1\\nbnez t1, loop\\n"
+                   "call done\\ndone:\\nli a7, 1\\necall\\nli a7, 10\\necall\\n') f:close()")
+    ws.run_for(2)
+    for fwd, keys in (("on", "{}"), ("off", "{'f'}")):
+        off = ws.sim_state()["serial_offset"]
+        ws.serial_send(
+            "lua local RV = require('rv32') local f = io.open('/sd/lab/pipe.s') local src = f:read('a') f:close() "
+            "local m = RV.machine(RV.assemble(src), {write = function() end}) "
+            f"local keys = {keys} local n = 0 key.wait = function() n = n + 1 if n >= 121 then return 'ESC' end "
+            "return table.remove(keys, 1) or 'RIGHT' end local t = require('rv32pipe').show(m, 'test') "
+            "print('PIPE', t.instructions, m.cycles, t.cycles, t.stalls, t.flushes)")
+        assert ws.wait_serial(r"PIPE\t\d+", 120, since=off)["found"], ws.serial_read(off)["text"][-400:]
+        f = ws.serial_read(off)["text"].split("PIPE\t")[1].split()[:5]
+        done, ran, cycles, stalls, flushes = map(int, f)
+        assert done == ran and cycles >= ran + 4 and flushes > 0, f
+        if fwd == "on":
+            base = (cycles, stalls)
+        else:
+            assert stalls > base[1] and cycles > base[0], (base, f)
+    assert "lua:" not in ws.serial_read(0)["text"]
+
+
+def test_espos_lab_exercises(ws, tmp_path):
+    """lab's exercises (lib/labcourse.lua): every answer passes its check and every starting program fails it, on
+    the board; then one exercise through the app - check, marked done."""
+    import shutil
+    proj = tmp_path / "espos"
+    shutil.copytree(paths.ROOT / "examples" / "espos", proj, ignore=shutil.ignore_patterns("build", ".espsim", "sd"))
+    ws.open_project(str(proj))
+    ws.set_sim_config(hostfwd=[])
+    ws.start_sim()
+    assert ws.wait_serial("espOS ready", 90, since=0)["found"]
+    off = ws.sim_state()["serial_offset"]
+    ws.serial_send("lua local K = require('labcourse') local bad = {} for i, ex in ipairs(K.list) do "
+                   "if not K.check(ex, ex.solution) then bad[#bad + 1] = ex.id .. '+' end "
+                   "if K.check(ex, ex.start) then bad[#bad + 1] = ex.id .. '-' end end "
+                   "print('COURSE', #K.list, table.concat(bad, ','))")
+    assert ws.wait_serial(r"COURSE\t8\t\r?\n", 60, since=off)["found"], ws.serial_read(off)["text"][-400:]
+    # exercise 3 through the app: the starting file fails, the answer (written in) passes and is marked done
+    off = ws.sim_state()["serial_offset"]
+    ws.serial_send("run lab exercise 3")
+    ws.run_for(4)
+    ws.type_text("c")
+    ws.run_for(4)
+    ws.type_text("{ENTER}")
+    ws.run_for(1)
+    ws.type_text("{ESC}")
+    ws.run_for(1)
+    ws.type_text("{ESC}")
+    ws.run_for(2)
+    assert ws.wait_serial(r"\[lab ended\]", 10, since=off)["found"]
+    ws.serial_send("lua local K = require('labcourse') local f = io.open('/sd/lab/course/03-add.s', 'w') "
+                   "f:write(K.list[3].solution) f:close() print('WROTE')")
+    assert ws.wait_serial(r"WROTE", 10, since=off)["found"]
+    ws.serial_send("run lab exercise 3")
+    ws.run_for(4)
+    ws.type_text("c")
+    ws.run_for(4)
+    ws.type_text("{ENTER}")
+    ws.run_for(1)
+    ws.type_text("{ESC}")
+    ws.run_for(1)
+    ws.type_text("{ESC}")
+    ws.run_for(2)
+    off = ws.sim_state()["serial_offset"]
+    ws.serial_send("cat /sd/lab/course/done.txt")
+    assert ws.wait_serial(r"\nadd\r?\n", 10, since=off)["found"], ws.serial_read(off)["text"]
+    assert "lua:" not in ws.serial_read(0)["text"]
