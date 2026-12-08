@@ -1,5 +1,17 @@
 # espSim to-do
 
+## Plan 2026-12-08 (the user: "go on with everything"; a cron job resumes it every 4 hours)
+
+- [x] Licence: PolyForm Noncommercial 1.0.0 for espSim and espOS (non-commercial use with credit; companies ask)
+- [ ] Flashing from espSim on the real board (and its serial monitor)
+- [ ] Release 0.5.0 (tools/release.sh; test the downloaded archive fresh)
+- [ ] Simulation: saved states and rewind; bit-level hardware SPI/I2C in the analyzer; more circuit checks
+- [ ] App: breadboard view; board pictures; presets (Cardputer ADV, T-Display S3, XIAO S3); SX1262 LoRa part
+- [ ] Speed and infrastructure: faster tests (a shared engine), CI on GitHub Actions, a prebuilt release
+- [ ] MicroPython projects (the user said go on with everything: downloading MicroPython's firmware is OK)
+- [ ] The GitHub page: README, description, topics (the repositories stay private)
+- [ ] Promotional material: screenshots, a short video, a one-page overview
+
 Roughly in order of priority. espOS has its own list in `examples/espos/TODO.md`.
 
 ## Tonight (2026-11-23 to 24, overnight run)
@@ -28,8 +40,8 @@ Roughly in order of priority. espOS has its own list in `examples/espos/TODO.md`
 
 ## Before going public
 
-- [ ] Choose a licence for espSim and add `LICENSE`. The esp32sim engine, Lua and Tabler Icons keep their own
-      licences; see `CREDITS.md`.
+- [x] Licence: PolyForm Noncommercial 1.0.0 (LICENSE.md, NOTICE; 2026-12-08). The esp32sim engine, Lua and
+      Tabler Icons keep their own licences; see `CREDITS.md`.
 - [ ] Check the large files the engine brings with it. Look at `engine/esp32sim/hw/atech` (8 MB flash dumps) and
       the demo firmware in `engine/esp32sim/web/wasm/fw/public`, and drop what espSim doesn't need.
 

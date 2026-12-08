@@ -1,0 +1,17 @@
+espSim
+Required Notice: Copyright 2026 Bad Silicon Labs (https://github.com/BadSiliconLabs)
+
+espSim is licensed under the PolyForm Noncommercial License 1.0.0 (LICENSE.md,
+https://polyformproject.org/licenses/noncommercial/1.0.0): you may use, change and share it for any
+noncommercial purpose - personal projects, study, research, teaching, hobbies, charities, schools, public
+institutions - as long as anyone who gets a copy from you also gets the licence and the Required Notice line
+above (that is the credit).
+
+Commercial use is not licensed. A company, or anyone using espSim for a commercial purpose (a product, paid work,
+an internal tool at a business), needs a separate commercial licence: contact Bad Silicon Labs through
+https://github.com/BadSiliconLabs to work out an agreement.
+
+Parts made by others keep their own licences and are not covered by the above:
+- engine/esp32sim (the esp32sim emulator, with espSim's changes to it): MIT, engine/esp32sim/LICENSE
+- Tabler Icons in espsim/gui/icons: MIT, espsim/gui/icons/LICENSE.txt
+- the third-party firmware, data and libraries listed in CREDITS.md, under the licences given there

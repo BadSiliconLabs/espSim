@@ -411,3 +411,14 @@ Credits: espSim includes the esp32sim engine (MIT; Joakim Eriksson, Alice, Matti
 Lua 5.4.7 (MIT, Lua.org, PUC-Rio), Tabler Icons (MIT, Paweł Kuna) and glyphs from the X11 misc-fixed font
 (public domain), and builds on Qt for Python, pyqtgraph, esptool, the Arduino-ESP32 core, ESP-IDF and many
 Arduino libraries. [CREDITS.md](CREDITS.md) lists them all with their authors and licences.
+
+## Licence
+
+espSim is © 2026 Bad Silicon Labs, licensed under the
+[PolyForm Noncommercial License 1.0.0](LICENSE.md): free to use, change and share for any **noncommercial**
+purpose (personal projects, study, research, teaching, hobbies, charities, schools, public institutions), as long as
+the credit in [NOTICE](NOTICE) goes along with every copy. **Commercial use** - by a company, for a product, for
+paid work - needs a separate licence: contact [Bad Silicon Labs](https://github.com/BadSiliconLabs) to work out an
+agreement. The parts made by others keep their own licences (the esp32sim engine, with espSim's changes to it, is
+MIT); [NOTICE](NOTICE) and [CREDITS.md](CREDITS.md) list them. espSim is source-available, not open source in the
+OSI sense.

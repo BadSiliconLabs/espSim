@@ -5,6 +5,8 @@ Each release is on the repository's Releases page as `espSim-VERSION.tar.xz` (wi
 
 ## Unreleased
 
+- **Licence:** PolyForm Noncommercial 1.0.0 (LICENSE.md, NOTICE): free for noncommercial use with credit;
+  commercial use needs a licence from Bad Silicon Labs. The esp32sim engine stays MIT.
 - **Flash keeps the board's files:** it writes the bootloader, the partition table, an erased OTA selection and the
   app at the partition table's offsets, as the Arduino IDE does. It used to write Arduino's merged image, which covers
   the whole 16 MB and wiped a LittleFS or SPIFFS partition at every flash.
