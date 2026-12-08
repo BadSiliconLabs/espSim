@@ -3589,3 +3589,45 @@ def test_espos_background_jobs(ws, tmp_path):
     run("jobs", r"1 tick\s+stopped")
     import re as _re
     assert not _re.search(r"(?m)^lua: ", ws.serial_read(0)["text"])
+
+
+def test_saved_states_restore_exactly(ws, tmp_path):
+    """A saved state comes back exactly: the firmware restarted and the inputs replayed at their emulated times give
+    the same serial output and the same displays at the same time; rewind goes back in the run the same way."""
+    import hashlib
+    import shutil
+    proj = tmp_path / "ks"
+    shutil.copytree(paths.ROOT / "examples" / "kitchen_sink", proj, ignore=shutil.ignore_patterns("build", ".espsim"))
+    ws.open_project(str(proj))
+    ws.set_sim_config(hostfwd=[])
+    ws.start_sim()
+    ws.run_for(2.0)
+    ws.press("btn1")
+    ws.run_for(0.3)
+    ws.release("btn1")
+    ws.set_voltage("pot", 2.5)
+    ws.run_for(1.5)
+
+    def look():
+        return (ws.sim_state()["sim_time"], ws.serial_read(0)["text"],
+                {d: hashlib.sha256(ws.display_image(d).tobytes()).hexdigest() for d in ("tft", "oled")})
+    ws.session.pause()
+    time.sleep(0.5)
+    t1, ser1, img1 = look()
+    assert "button pressed 1" in ser1
+    saved = ws.save_state("pressed")
+    assert saved["inputs"] == 3 and [s["name"] for s in ws.list_states()] == ["pressed"]
+    ws.session.resume()
+    ws.press("btn1")
+    ws.run_for(2.0)
+    r = ws.restore_state("pressed", resume=False)
+    t2, ser2, img2 = look()
+    assert abs(t2 - t1) < 0.001 and r["inputs"] == 3, (t1, t2, r)
+    assert ser1 == ser2 and img1 == img2
+    ws.session.resume()
+    ws.run_for(1.0)
+    rw = ws.rewind(2.0, resume=False)
+    assert abs(rw["sim_time"] - (t2 + 1.0 - 2.0)) < 0.05, rw
+    assert "button pressed 2" not in ws.serial_read(0)["text"]
+    ws.delete_state("pressed")
+    assert ws.list_states() == []

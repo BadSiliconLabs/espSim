@@ -497,6 +497,32 @@ def export_vcd(path: str | None = None) -> str:
 
 # ---------------------------------------------------------------------- SD card image
 @mcp.tool()
+def save_state(name: str | None = None) -> str:
+    """Save the running simulation's state under a name (default: its time). restore_state comes back to it."""
+    return _j(B.call("save_state", name=name))
+
+
+@mcp.tool()
+def restore_state(name: str, resume: bool = True) -> str:
+    """Back to a saved state: the firmware restarts with the flash and inputs of that run and replays its inputs at
+    their exact emulated times, at full speed, up to the saved time (resume=false: paused there). The SD card and
+    traffic from outside the simulation are not rewound."""
+    return _j(B.call("restore_state", name=name, resume=resume))
+
+
+@mcp.tool()
+def rewind(seconds: float = 5.0, resume: bool = True) -> str:
+    """Back by some seconds of emulated time in the current run (replayed from its start, as restore_state)."""
+    return _j(B.call("rewind", seconds=seconds, resume=resume))
+
+
+@mcp.tool()
+def list_states() -> str:
+    """The saved states of this project: name, emulated time, inputs."""
+    return _j(B.call("list_states"))
+
+
+@mcp.tool()
 def record_test(on: bool = True) -> str:
     """Record the inputs given to the running simulation (buttons, keys, sensors, serial, touch...) with their
     emulated times; record_test(false) stops, then save_recorded_test writes them as a pytest file."""

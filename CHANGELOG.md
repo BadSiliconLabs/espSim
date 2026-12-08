@@ -5,6 +5,9 @@ Each release is on the repository's Releases page as `espSim-VERSION.tar.xz` (wi
 
 ## Unreleased
 
+- **Saved states and rewind** (Simulation > Saved states; MCP `save_state`, `restore_state`, `rewind`): back to a
+  saved moment, or 1, 5 or 30 s back. The firmware restarts with that run's flash and input levels and its inputs are
+  replayed at their exact emulated times at full speed: the same output and displays at the same moment.
 - **Circuit check:** I2C buses with no pull-up resistors (bare chips; each I2C part has a `pullups` property), and
   LEDs taking too much current from their pin (a `resistor` property: over 20 mA a warning, over 40 mA or none an error).
 

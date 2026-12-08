@@ -106,6 +106,7 @@ def _engine_supports(flag: str) -> bool:
 
 class SimSession:
     def __init__(self, firmware: Firmware, circuit_path: Path, options: SimOptions, pin_names: dict[int, str] | None = None):
+        self.replaying = False                 # a saved state being replayed (run_for steps exactly)
         self.fw = firmware
         self.circuit_path = Path(circuit_path)
         self.opt = options
@@ -710,7 +711,10 @@ class SimSession:
                 self._cond.wait(min(left, 0.25))
 
     def run_for(self, seconds: float, timeout: float | None = None) -> float:
-        """Block until emulated time advanced by `seconds` (resumes a paused run first)."""
+        """Block until emulated time advanced by `seconds` (resumes a paused run first). While a saved state is
+        replayed (`replaying`), exactly `seconds` and paused again: an input that waits (typing) stays exact."""
+        if self.replaying:
+            return self.step(seconds * 1000.0, timeout=timeout if timeout is not None else seconds * 30 + 10) if seconds > 0 else self.sim_time
         if self.paused:
             self.resume()
         target = self.sim_time + seconds

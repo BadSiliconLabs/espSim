@@ -171,7 +171,7 @@ Done so far from this list: `cardkb` (M5Stack CardKB keyboard), `max30102` (puls
 - [x] **Serial plotter:** the Plotter tab graphs numbers printed on the serial port (Arduino plotter format).
 - [x] **Speed control:** x0.1 to x10 in the toolbar (`set_speed` over MCP); the engine paces to the chosen factor.
 - [x] Stepping: Simulation > Step 1/10/100 ms (F6), `step` over MCP; it pauses again at the end.
-- [ ] **Saved states:** snapshot and restore the whole simulation, with a "rewind" of the last seconds.
+- [x] **Saved states:** snapshot and restore the whole simulation, with a "rewind" of the last seconds (2026-12-08: replayed inputs, exact).
 - [x] **Faults:** an I2C part that stops answering (`inject_fault part nack/none` over MCP).
 - [x] The I2C fault from the GUI (a checkbox in the part's properties).
 - [x] ADC noise (Simulation > ADC noise, `adc_noise`) and an SD card whose writes fail (`inject_fault sd write_fail`).

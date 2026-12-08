@@ -102,6 +102,14 @@ simulation with the engine's block profiler, about 25 % slower at full speed. **
 for agents) marks the sketch's lines in the editor: green ran (the tooltip says how often), red has code that never
 ran.
 
+**Saved states and rewind** (Simulation > Saved states; `save_state`, `restore_state`, `rewind`, `list_states`
+for agents): keep a moment of the simulation and come back to it, or step back 1, 5 or 30 seconds. A state is the
+run's starting flash and input levels plus every input given since (buttons, typing, sensors, serial, resets), each
+at its emulated time; restoring restarts the same firmware and replays them at their exact times, as fast as the
+engine goes - the same serial output and the same displays at the same moment (a test checks it). Kept in the
+project's `.espsim/states`. Not rewound: the SD card image and traffic from outside the simulation (a PC talking to a
+forwarded port, the internet). A state needs the same firmware: a rebuild makes the old ones unusable.
+
 **Build cache:** a finished build is kept by what went into it (the sketch folder, board options, core and
 libraries) in `~/.cache/espsim/builds` (the last 30). Building the same sources again, in this project or a copy of
 it, takes no time. `ESPSIM_BUILD_CACHE=0` turns it off; Clean build always compiles.
@@ -301,6 +309,7 @@ Tools (83), by what they are for:
   `stop_recording`, `list_signals`, `measure_signal`, `decode_signal`, `bus_log`, `export_vcd`, `export_sigrok`,
   `save_pcap`, `save_audio`, `get_activity_log`.
 - **Test:** `record_test`, `save_recorded_test`, `inject_fault`, `adc_noise`, `wifi_conditions`, `brownout`.
+- **States:** `save_state`, `restore_state`, `rewind`, `list_states`.
 - **Performance and power:** `profile`, `coverage`, `power_estimate`, `energy`.
 - **Debug:** `start_gdb` (with `set_sim_config(gdb=true)`).
 - **Several boards:** `start_system`, `on_board`, `stop_system`.

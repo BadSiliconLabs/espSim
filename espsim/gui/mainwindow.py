@@ -645,6 +645,12 @@ class MainWindow(QMainWindow):
         self.a_rectest = A("Record a test", None, None, self.toggle_record_test,
                            "Note the inputs you give the simulation, then save them as a pytest file", checkable=True)
         s.addAction(self.a_rectest)
+        sv = s.addMenu("Saved states")
+        sv.addAction(A("Save state...", None, "Ctrl+Alt+S", self.save_state, "Keep this moment of the simulation to come back to"))
+        sv.addAction(A("Restore state...", None, "Ctrl+Alt+R", self.restore_state, "Back to a saved moment (the run replayed to it)"))
+        for secs in (1, 5, 30):
+            sv.addAction(A(f"Rewind {secs} s", None, "Ctrl+Alt+Left" if secs == 5 else None,
+                           lambda _=False, secs=secs: self._rewind(secs), f"Back {secs} emulated seconds in this run"))
         s.addAction(A("Power estimate...", None, None, self.power_estimate, "Typical currents of the chip and the parts, battery life"))
         lu = s.addMenu("Live update")
         lu.addAction(self.a_auto_restart)
@@ -1636,6 +1642,51 @@ class MainWindow(QMainWindow):
         self.bottom.setCurrentWidget(self.build_out)
         self.build_out.add("---- starting the simulation (also logged to .espsim/run.log in the project)")
         run_async(lambda: self.ws.start_sim(build_first=True), None, self._task_error)
+
+    # ------------------------------------------------------------------ saved states
+    def save_state(self) -> None:
+        if not (self.ws.session and self.ws.session.running):
+            self.statusBar().showMessage("start the simulation first", 5000)
+            return
+        t = self.ws.session.sim_time
+        name, ok = QInputDialog.getText(self, "Save state", "A name for this moment:", text=f"t{t:.1f}s")
+        if ok and name.strip():
+            r = self._safe(lambda: self.ws.save_state(name.strip()))
+            if r:
+                self.statusBar().showMessage(f"state '{r['name']}' saved at {r['sim_time']:.2f} s ({r['inputs']} inputs)", 6000)
+
+    def restore_state(self) -> None:
+        if not self.ws.project:
+            return
+        states = self._safe(self.ws.list_states) or []
+        if not states:
+            QMessageBox.information(self, "Restore state", "No saved states yet: Simulation > Saved states > Save state.")
+            return
+        labels = [f"{st['name']}  -  {st['sim_time']:.2f} s, {st['inputs']} inputs" for st in states]
+        item, ok = QInputDialog.getItem(self, "Restore state",
+                                        "Back to which moment? (the firmware restarts and its inputs are replayed; the SD card "
+                                        "and traffic from outside are not rewound)", labels + ["(delete one...)"], 0, False)
+        if not ok:
+            return
+        if item == "(delete one...)":
+            item, ok = QInputDialog.getItem(self, "Delete a saved state", "Which one?", labels, 0, False)
+            if ok:
+                self._safe(lambda: self.ws.delete_state(states[labels.index(item)]["name"]))
+            return
+        name = states[labels.index(item)]["name"]
+        self.statusBar().showMessage(f"restoring '{name}'...")
+        run_async(lambda: self.ws.restore_state(name),
+                  lambda r: self.statusBar().showMessage(f"back at {r['sim_time']:.2f} s ('{name}', replayed in {r['replayed_in']} s)", 8000),
+                  self._task_error)
+
+    def _rewind(self, secs: float) -> None:
+        if not (self.ws.session and self.ws.session.running):
+            self.statusBar().showMessage("start the simulation first", 5000)
+            return
+        self.statusBar().showMessage(f"rewinding {secs:g} s...")
+        run_async(lambda: self.ws.rewind(secs),
+                  lambda r: self.statusBar().showMessage(f"back at {r['sim_time']:.2f} s (replayed in {r['replayed_in']} s)", 8000),
+                  self._task_error)
 
     def _task_error(self, msg: str) -> None:
         self.statusBar().showMessage(msg.splitlines()[0][:200], 10000)

@@ -641,6 +641,14 @@ class Workspace:
         flash_mb = s.get("flash_mb") or p.board.flash_mb
         self._progress(0.74, f"preparing the {flash_mb} MB flash image (saved data + this build)")
         flash_image = self._compose_flash(fw, flash_mb)
+        replay = getattr(self, "_replay", None)
+        if replay and flash_image and replay.get("flash") is not None:
+            paths.atomic_write(flash_image, replay["flash"])          # the flash as it was when that run started
+        try:                                                         # kept for save_state: this run's starting flash
+            import zlib
+            self._run_flash = zlib.compress(Path(flash_image).read_bytes(), 1) if flash_image else None
+        except OSError:
+            self._run_flash = None
         hostfwd = self._free_hostfwd(s.get("hostfwd", []))
         nearby = s.get("wifi_nearby", [])
         if nearby and not s.get("wifi"):                 # the engine puts nearby networks beside an access point
@@ -670,6 +678,13 @@ class Workspace:
                 pin = part.get("pins", {}).get("io")
                 if pin is not None and pin not in sess.inputs:
                     sess.inputs[pin] = 1 if part.get("active", "low") == "low" else 0
+        if replay:                    # the input levels that run started with, not the last session's
+            sess.inputs.clear(); sess.inputs.update({int(k): v for k, v in replay["levels"]["inputs"].items()})
+            sess.analog_in.clear(); sess.analog_in.update({int(k): v for k, v in replay["levels"]["analog_in"].items()})
+            sess.part_values.clear(); sess.part_values.update({k: dict(v) for k, v in replay["levels"]["part_values"].items()})
+        self._run_levels = {"inputs": dict(sess.inputs), "analog_in": dict(sess.analog_in),
+                            "part_values": {k: dict(v) for k, v in sess.part_values.items()}}
+        self._inputs = []                                            # every input of this run (saved states replay them)
         sess.add_listener(lambda k, v: self.emit("sim", (k, v)))
         self._energy = {"t": None, "mas": 0.0, "secs": 0.0, "by_state": {}}          # the energy meter (energy())
         sess.add_listener(lambda k, v: k == "stat" and self._energy_tick())
@@ -1497,6 +1512,121 @@ class Workspace:
         self.emit("flash_done", ok)
         return {"ok": ok, "port": port, "output": text}
 
+    # ------------------------------------------------------------------ saved states and rewind
+    # A state is this run's starting point (the flash and input levels it started with) plus every input since, up to
+    # a time: restoring starts the same firmware again and replays the inputs at their emulated times, as fast as the
+    # engine goes (up to 100x). The emulation is deterministic for what happens inside it; traffic from outside (a PC
+    # talking to a forwarded port, the internet) and the SD card are not rewound.
+    def _states_dir(self) -> Path:
+        return self._need_project().root / ".espsim" / "states"
+
+    def _fw_hash(self) -> str:
+        import hashlib
+        fw = self.last_build.firmware if self.last_build and self.last_build.ok else None
+        return hashlib.sha256(Path(fw.app).read_bytes()).hexdigest()[:16] if fw else ""
+
+    def save_state(self, name: str | None = None, origin: str = "user") -> dict:
+        """Save the running simulation's state under a name (default: the time)."""
+        import json, re, time as _t, zlib
+        s = self._sess()
+        if getattr(self, "_inputs", None) is None:
+            raise WorkspaceError("no run to save: start the simulation")
+        t = s.sim_time
+        name = name or f"t{t:.1f}s"
+        if not re.fullmatch(r"[\w.\-]{1,40}", name):
+            raise WorkspaceError("a state name: letters, digits, . _ - (40 at most)")
+        d = self._states_dir(); d.mkdir(parents=True, exist_ok=True)
+        meta = {"name": name, "sim_time": t, "saved": _t.time(), "firmware": self._fw_hash(),
+                "levels": {"inputs": {str(k): v for k, v in self._run_levels["inputs"].items()},
+                           "analog_in": {str(k): v for k, v in self._run_levels["analog_in"].items()},
+                           "part_values": self._run_levels["part_values"]},
+                "inputs": [[ti, n, kw] for ti, n, kw in self._inputs if ti <= t]}
+        paths.atomic_write(d / f"{name}.json", json.dumps(meta, default=str).encode())
+        if getattr(self, "_run_flash", None) is not None:
+            paths.atomic_write(d / f"{name}.flash.z", self._run_flash)
+        self.log(origin, "state saved", f"{name} at {t:.2f} s ({len(meta['inputs'])} inputs)")
+        return {"name": name, "sim_time": t, "inputs": len(meta["inputs"])}
+
+    def list_states(self) -> list[dict]:
+        import json
+        out = []
+        d = self._states_dir()
+        for f in sorted(d.glob("*.json")) if d.exists() else []:
+            try:
+                m = json.loads(f.read_text())
+                out.append({"name": m["name"], "sim_time": m["sim_time"], "inputs": len(m["inputs"]), "saved": m.get("saved")})
+            except (OSError, ValueError, KeyError):
+                pass
+        return out
+
+    def delete_state(self, name: str) -> dict:
+        d = self._states_dir()
+        for f in (d / f"{name}.json", d / f"{name}.flash.z"):
+            f.unlink(missing_ok=True)
+        return {"deleted": name}
+
+    def _replay_to(self, meta: dict, origin: str, resume: bool = True) -> dict:
+        import time as _t
+        fw_now = self._fw_hash()
+        if meta.get("firmware") and fw_now and meta["firmware"] != fw_now:
+            raise WorkspaceError("the firmware changed since that state was saved: it can't be replayed")
+        speed0 = self.session.speed if self.session else 1.0
+        t0 = _t.time()
+        self._replay = meta
+        try:
+            self.start_sim(build_first=False, origin=origin)
+        finally:
+            self._replay = None
+        s = self._sess()
+        s.set_speed(100)                       # (as fast as the engine goes)
+
+        def to(t):                             # paused exactly at emulated time t
+            gap = t - s.sim_time
+            if gap > 1e-6:
+                s.step(gap * 1000.0, timeout=gap * 30 + 10)
+        try:
+            s.step(0.001)                      # paused from here on: each input at its exact time
+            s.replaying = True                 # (inputs that wait, like typing, step exactly too)
+            for ti, name, kw in meta["inputs"]:
+                to(ti)
+                getattr(self, name)(**kw)
+            to(meta["sim_time"])
+        finally:
+            s.replaying = False
+            s.set_speed(speed0)
+        if resume:
+            s.resume()
+        return {"sim_time": s.sim_time, "inputs": len(meta["inputs"]), "replayed_in": round(_t.time() - t0, 1)}
+
+    def restore_state(self, name: str, resume: bool = True, origin: str = "user") -> dict:
+        """Back to a saved state: the firmware restarted and its inputs replayed up to the saved time."""
+        import json, zlib
+        d = self._states_dir()
+        f = d / f"{name}.json"
+        if not f.exists():
+            raise WorkspaceError(f"no saved state '{name}' (list_states lists them)")
+        meta = json.loads(f.read_text())
+        fl = d / f"{name}.flash.z"
+        meta["flash"] = zlib.decompress(fl.read_bytes()) if fl.exists() else None
+        res = self._replay_to(meta, origin, resume)
+        self.log(origin, "state restored", f"{name}: {res['inputs']} inputs replayed to {res['sim_time']:.2f} s in {res['replayed_in']} s")
+        return dict(res, name=name)
+
+    def rewind(self, seconds: float = 5.0, resume: bool = True, origin: str = "user") -> dict:
+        """Back by some seconds of emulated time in this run (replayed from its start)."""
+        import zlib
+        s = self._sess()
+        if getattr(self, "_inputs", None) is None:
+            raise WorkspaceError("no run to rewind: start the simulation")
+        target = max(0.0, s.sim_time - float(seconds))
+        meta = {"sim_time": target, "firmware": "", "inputs": [list(x) for x in self._inputs if x[0] <= target],
+                "levels": {"inputs": dict(self._run_levels["inputs"]), "analog_in": dict(self._run_levels["analog_in"]),
+                           "part_values": self._run_levels["part_values"]},
+                "flash": zlib.decompress(self._run_flash) if getattr(self, "_run_flash", None) else None}
+        res = self._replay_to(meta, origin, resume)
+        self.log(origin, "rewind", f"{seconds:g} s back: now at {res['sim_time']:.2f} s")
+        return res
+
     # ------------------------------------------------------------------ recorded tests
     def record_test(self, on: bool = True, origin: str = "user") -> dict:
         """Start (on) or stop recording the inputs given to the running simulation, to save them as a test."""
@@ -1563,12 +1693,16 @@ def _recorded(name):
 
     def wrapper(self, *args, **kwargs):
         rec = getattr(self, "_recording", None)
-        if rec is not None and kwargs.get("origin", "user") != "silent" and self.session:
+        log = getattr(self, "_inputs", None)
+        if (rec is not None or log is not None) and kwargs.get("origin", "user") != "silent" and self.session:
             import inspect
             bound = inspect.signature(fn).bind(self, *args, **kwargs)
             bound.apply_defaults()
             kw = {k: v for k, v in bound.arguments.items() if k not in ("self", "origin")}
-            rec["steps"].append((self.session.sim_time, name, kw))
+            if rec is not None:
+                rec["steps"].append((self.session.sim_time, name, kw))
+            if log is not None:
+                log.append((self.session.sim_time, name, kw))
         return fn(self, *args, **kwargs)
     wrapper.__name__ = fn.__name__
     wrapper.__doc__ = fn.__doc__
@@ -1576,5 +1710,6 @@ def _recorded(name):
 
 
 for _n in ("press", "release", "set_switch", "set_voltage", "serial_send", "touch", "press_key", "type_keys", "type_text",
-           "turn_encoder", "set_sensor", "radio_say", "type_on_part", "inject_fault", "adc_noise", "wifi_conditions", "brownout"):
+           "turn_encoder", "set_sensor", "radio_say", "type_on_part", "inject_fault", "adc_noise", "wifi_conditions", "brownout",
+           "reset"):
     setattr(Workspace, _n, _recorded(_n))
