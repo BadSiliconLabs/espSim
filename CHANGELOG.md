@@ -5,6 +5,8 @@ Each release is on the repository's Releases page as `espSim-VERSION.tar.xz` (wi
 
 ## Unreleased
 
+- **Flashing tested on a real board** (ESP32-S3 N16R8): espOS (ESP-IDF) and an Arduino sketch, the board's files kept
+  across both; the serial monitor reads it. `tests/test_flash_device.py` (on demand, `ESPSIM_FLASH_DEVICE=PORT`).
 - **Licence:** PolyForm Noncommercial 1.0.0 (LICENSE.md, NOTICE): free for noncommercial use with credit;
   commercial use needs a licence from Bad Silicon Labs. The esp32sim engine stays MIT.
 - **Flash keeps the board's files:** it writes the bootloader, the partition table, an erased OTA selection and the

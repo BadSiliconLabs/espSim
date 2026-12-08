@@ -3,7 +3,7 @@
 ## Plan 2026-12-08 (the user: "go on with everything"; a cron job resumes it every 4 hours)
 
 - [x] Licence: PolyForm Noncommercial 1.0.0 for espSim and espOS (non-commercial use with credit; companies ask)
-- [ ] Flashing from espSim on the real board (and its serial monitor)
+- [x] Flashing from espSim on the real board (and its serial monitor)
 - [ ] Release 0.5.0 (tools/release.sh; test the downloaded archive fresh)
 - [ ] Simulation: saved states and rewind; bit-level hardware SPI/I2C in the analyzer; more circuit checks
 - [ ] App: breadboard view; board pictures; presets (Cardputer ADV, T-Display S3, XIAO S3); SX1262 LoRa part
@@ -49,7 +49,7 @@ Roughly in order of priority. espOS has its own list in `examples/espos/TODO.md`
 
 - [ ] **CI:** run the tests on GitHub Actions. The full suite takes about 11 minutes, so split it into a fast set for
       every push and the slow integration tests for nightly runs.
-- [ ] **Flashing:** test against a real board. It has only been tested against esptool's error paths.
+- [x] **Flashing:** tested on a real ESP32-S3 (2026-12-08): espOS (ESP-IDF) and an Arduino sketch, files kept; tests/test_flash_device.py.
 - [ ] **Faster tests:** share one engine where the tests allow it (builds are cached since 2026-11-24).
 
 ## The app

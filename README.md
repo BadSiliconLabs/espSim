@@ -404,8 +404,8 @@ pattern appears, the firmware crashes (the backtrace is printed decoded) or the 
   the S3 (it reads `timerCount[-1]` after taking an MCPWM timer); drive servos with `ledcAttach`/`ledcWrite`.
 - LedControl 1.0.6 does not compile for the ESP32 (it includes `avr/pgmspace.h`); use MD_MAX72XX for MAX7219.
 - XPT2046_Touchscreen and Adafruit_FT6206 both define `TS_Point`; a sketch can include only one of them.
-- Flashing is implemented with esptool and tested against its error paths; it has not yet been run against a
-  physical board in this setup.
+- Flashing is tested on a real ESP32-S3 (N16R8, CH343 USB-serial) with Arduino and ESP-IDF projects: the board's
+  own files survive a flash. `tests/test_flash_device.py` repeats it on demand (`ESPSIM_FLASH_DEVICE=PORT`).
 
 Credits: espSim includes the esp32sim engine (MIT; Joakim Eriksson, Alice, Mattia Fiumara and contributors),
 Lua 5.4.7 (MIT, Lua.org, PUC-Rio), Tabler Icons (MIT, Paweł Kuna) and glyphs from the X11 misc-fixed font
