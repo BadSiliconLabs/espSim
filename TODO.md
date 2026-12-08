@@ -4,7 +4,7 @@
 
 - [x] Licence: PolyForm Noncommercial 1.0.0 for espSim and espOS (non-commercial use with credit; companies ask)
 - [x] Flashing from espSim on the real board (and its serial monitor)
-- [ ] Release 0.5.0 (tools/release.sh; test the downloaded archive fresh)
+- [x] Release 0.5.0 (2026-12-08, with espOS 1.3; the downloaded archive tested fresh)
 - [ ] Simulation: saved states and rewind; bit-level hardware SPI/I2C in the analyzer; more circuit checks
 - [ ] App: breadboard view; board pictures; presets (Cardputer ADV, T-Display S3, XIAO S3); SX1262 LoRa part
 - [ ] Speed and infrastructure: faster tests (a shared engine), CI on GitHub Actions, a prebuilt release
