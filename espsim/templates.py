@@ -11,6 +11,8 @@ TEMPLATES = {
     "heltec-v3": "Board preset: Heltec WiFi LoRa 32 V3 (ESP32-S3) - its 0.96\" OLED, PRG button and LED",
     "t-deck": "Board preset: LilyGO T-Deck (ESP32-S3) - 2.8\" ST7789 screen, I2C keyboard, trackball",
     "cardputer": "Board preset: M5Stack Cardputer (StampS3) - 1.14\" ST7789 screen and its 56-key keyboard",
+    "cardputer-adv": "Board preset: M5Stack Cardputer-Adv (Stamp-S3A) - 1.14\" ST7789 screen, 56-key keyboard on a TCA8418",
+    "xiao-s3": "Board preset: Seeed XIAO ESP32-S3 - its user LED (GPIO21, active low) and BOOT button",
     "cyd": "Board preset: ESP32-2432S028 \"cheap yellow display\" (classic ESP32) - 2.8\" TFT, touch, RGB LED, light sensor",
     "idf-hello": "ESP-IDF: chip information and a counter (CMake project, main/main.c)",
     "idf-blink": "ESP-IDF: LED on GPIO5 and a button on GPIO0 with the GPIO driver",
@@ -311,6 +313,95 @@ void loop() {
 }
 """
 
+ADV_KEYS = [["`", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "=", "BKSP"],
+            ["TAB", "q", "w", "e", "r", "t", "y", "u", "i", "o", "p", "[", "]", "\\"],
+            ["FN", "SHIFT", "a", "s", "d", "f", "g", "h", "j", "k", "l", ";", "'", "ENTER"],
+            ["CTRL", "OPT", "ALT", "z", "x", "c", "v", "b", "n", "m", ",", ".", "/", "SPACE"]]
+ADV_SHIFT = [["~", "!", "@", "#", "$", "%", "^", "&", "*", "(", ")", "_", "+", ""],
+             ["", "Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P", "{", "}", "|"],
+             ["", "", "A", "S", "D", "F", "G", "H", "J", "K", "L", ":", '"', ""],
+             ["", "", "", "Z", "X", "C", "V", "B", "N", "M", "<", ">", "?", ""]]
+ADV_FN = {"`": "ESC", "\\": "DEL", "BKSP": "DEL", ";": "UP", ",": "LEFT", ".": "DOWN", "/": "RIGHT"}
+
+CARDPUTER_ADV = r"""// M5Stack Cardputer-Adv: Stamp-S3A, ST7789 135x240 on SPI (MOSI 35, SCK 36, CS 37, DC 34, RST 33, backlight 38),
+// the 56-key keyboard on a TCA8418 (I2C 0x34 on SDA 8 / SCL 9, INT 11): its 7 rows x 8 columns fold onto the 4 x 14
+// keys - controller (row r, column c) is key row c % 4, column 2r, or 2r + 1 when c >= 4.
+#include <SPI.h>
+#include <Wire.h>
+#include <Adafruit_ST7789.h>
+#include <Adafruit_TCA8418.h>
+Adafruit_ST7789 tft(&SPI, 37, 34, 33);
+Adafruit_TCA8418 keys;
+const char *KEYS[4][14] = {
+  {"`", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "=", "BKSP"},
+  {"TAB", "q", "w", "e", "r", "t", "y", "u", "i", "o", "p", "[", "]", "\\"},
+  {"FN", "SHIFT", "a", "s", "d", "f", "g", "h", "j", "k", "l", ";", "'", "ENTER"},
+  {"CTRL", "OPT", "ALT", "z", "x", "c", "v", "b", "n", "m", ",", ".", "/", "SPACE"}};
+const char *SHIFTED = "~!@#$%^&*()_+";                         // over the number row
+String line;
+bool shift = false;
+void show() {
+  tft.fillRect(0, 40, 240, 20, ST77XX_BLACK);
+  tft.setTextColor(ST77XX_WHITE); tft.setCursor(6, 40); tft.print(line);
+}
+void setup() {
+  Serial.begin(115200);
+  pinMode(38, OUTPUT); digitalWrite(38, HIGH);
+  SPI.begin(36, 39, 35, 37);
+  tft.init(135, 240);
+  tft.setRotation(1);
+  tft.fillScreen(ST77XX_BLACK);
+  tft.setTextColor(ST77XX_ORANGE); tft.setTextSize(2);
+  tft.setCursor(6, 6); tft.print("Cardputer-Adv");
+  Wire.begin(8, 9);
+  if (!keys.begin(0x34, &Wire)) Serial.println("no TCA8418");
+  keys.matrix(7, 8);
+  keys.flush();
+  Serial.println("cardputer-adv ready");
+}
+void loop() {
+  while (keys.available() > 0) {
+    int e = keys.getEvent();
+    bool down = e & 0x80;
+    int k = (e & 0x7f) - 1, r = k / 10, c = k % 10;
+    if (r > 6 || c > 7) continue;
+    int y = c % 4, x = 2 * r + (c >= 4 ? 1 : 0);
+    String name = KEYS[y][x];
+    if (name == "SHIFT") { shift = down; continue; }
+    if (!down) continue;
+    if (name == "ENTER") { Serial.printf("line: %s\n", line.c_str()); line = ""; }
+    else if (name == "BKSP") { if (line.length()) line.remove(line.length() - 1); }
+    else if (name == "SPACE") line += ' ';
+    else if (name.length() == 1) {
+      char ch = name[0];
+      if (shift && y == 0 && x < 13) ch = SHIFTED[x];
+      else if (shift && ch >= 'a' && ch <= 'z') ch -= 32;
+      line += ch;
+    }
+    show();
+  }
+  delay(5);
+}
+"""
+
+XIAO_S3 = r"""// Seeed XIAO ESP32-S3: the user LED on GPIO21 (LED_BUILTIN, on when LOW) blinks; the BOOT button (GPIO0) makes it
+// fast. Pins D0..D10 are GPIO 1-6, 43, 44, 7, 8, 9; I2C on D4/D5 (5/6), SPI on D8-D10 (7/8/9).
+const int LED = LED_BUILTIN, BOOT = 0;
+void setup() {
+  Serial.begin(115200);
+  pinMode(LED, OUTPUT);
+  pinMode(BOOT, INPUT_PULLUP);
+  Serial.println("xiao ready");
+}
+void loop() {
+  static int n = 0;
+  bool fast = digitalRead(BOOT) == LOW;
+  digitalWrite(LED, LOW);  delay(fast ? 100 : 500);
+  digitalWrite(LED, HIGH); delay(fast ? 100 : 500);
+  Serial.printf("blink %d%s\n", ++n, fast ? " (fast)" : "");
+}
+"""
+
 CARDPUTER = r"""// M5Stack Cardputer: StampS3, ST7789 135x240 on SPI (MOSI 35, SCK 36, CS 37, DC 34, RST 33, backlight 38),
 // the keyboard: GPIO 8, 9, 11 select one of 8 lines through a 74HC138, GPIO 13, 15, 3, 4, 5, 6, 7 read it
 // (low = pressed). The scan and the key layout are the ones M5Cardputer's Keyboard library uses.
@@ -412,8 +503,10 @@ def apply_template(proj, name: str) -> None:
         proj.data["board"] = "esp32-devkitc"
     elif name == "t-deck":
         proj.data["board"] = "esp32s3-devkitc-1-n16r8"
-    elif name == "cardputer":
+    elif name in ("cardputer", "cardputer-adv"):
         proj.data["board"] = "m5stamp-s3"
+    elif name == "xiao-s3":
+        proj.data["board"] = "xiao-esp32s3"
     b = proj.board
     sda, scl = b.i2c_default
     spi = b.spi_default
@@ -457,6 +550,29 @@ def apply_template(proj, name: str) -> None:
         pins.update({f"c{i}": g for i, g in enumerate((13, 15, 3, 4, 5, 6, 7))})
         proj.add_part("cardputer_keyboard", pins, "keyboard", x=420, y=320)
         code = CARDPUTER
+    elif name == "cardputer-adv":
+        proj.add_part("st7789", {"sclk": 36, "mosi": 35, "cs": 37, "dc": 34, "rst": 33, "bl": 38}, "tft", x=420, y=40)
+        for k, v in {"width": 135, "height": 240, "x_offset": 52, "y_offset": 40}.items():
+            proj.part("tft")[k] = v
+        proj.add_part("tca8418", {"sda": 8, "scl": 9, "int": 11}, "kbd", x=740, y=40)
+        proj.part("kbd")["pullups"] = True                  # (the board has them)
+        # the 4 x 14 keyboard on the TCA8418's 7 rows x 8 columns: controller (row r, column c) is the key in row
+        # c % 4, column 2r (c < 4) or 2r + 1 (c >= 4) - two keypads, at columns 0 and 4
+        for half, col0 in (("keys_left", 0), ("keys_right", 4)):
+            base, shift, fn = [], [], []
+            for r in range(7):
+                for c in range(4):
+                    pr, pc = c, 2 * r + (1 if col0 else 0)
+                    base.append(ADV_KEYS[pr][pc]); shift.append(ADV_SHIFT[pr][pc]); fn.append(ADV_FN.get(ADV_KEYS[pr][pc], ""))
+            proj.add_part("keypad", {}, half, x=420 + (col0 // 4) * 220, y=320)
+            q = proj.part(half)
+            q.update({"keys": " ".join(base), "shift": shift, "fn": fn, "ctrl": "kbd", "row0": 0, "col0": col0})
+        code = CARDPUTER_ADV
+    elif name == "xiao-s3":
+        proj.add_part("led", {"a": 21}, "user_led", x=420, y=40)
+        proj.part("user_led").update({"active": "low", "color": "#ffcc00"})
+        proj.add_part("button", {"io": 0}, "boot", x=420, y=140)
+        code = XIAO_S3
     elif name == "cyd":
         proj.add_part("ili9341", {"sclk": 14, "mosi": 13, "miso": 12, "cs": 15, "dc": 2, "bl": 21}, "tft", x=420, y=40)
         proj.add_part("xpt2046", {"sclk": 25, "mosi": 32, "miso": 39, "cs": 33, "irq": 36}, "touch", x=740, y=40)

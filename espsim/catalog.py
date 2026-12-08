@@ -518,6 +518,13 @@ BOARDS["m5stamp-s3"] = BoardSpec(
     reserved={0: "strapping pin (BOOT button)", 3: "strapping pin", 45: "strapping pin", 46: "strapping pin",
               19: "native USB D-", 20: "native USB D+", 43: "UART0 TX", 44: "UART0 RX"},
     header=BOARDS["esp32s3-devkitc-1"].header, i2c_default=(2, 1), spi_default={"sclk": 36, "mosi": 35, "miso": 39, "cs": 37})
+BOARDS["xiao-esp32s3"] = BoardSpec(
+    "xiao-esp32s3", "Seeed XIAO ESP32-S3 (8 MB flash, 8 MB octal PSRAM)", "s3", "esp32:esp32:XIAO_ESP32S3:PSRAM=opi", 8, 8,
+    gpios=(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 21, 41, 42, 43, 44), adc=(1, 2, 3, 4, 5, 6, 7, 8, 9),
+    reserved={0: "BOOT button", 21: "user LED (yellow, active low)", 43: "UART0 TX (D6)", 44: "UART0 RX (D7)",
+              41: "pad on the back (D12)", 42: "pad on the back (D11)"},
+    header=(("1", "2", "3", "4", "5", "6", "43"), ("5V", "GND", "3V3", "9", "8", "7", "44")),
+    i2c_default=(5, 6), spi_default={"sclk": 7, "mosi": 9, "miso": 8, "cs": 4})
 # groundwork for the other chips: the engine runs them, but they are less mature
 BOARDS["esp32-devkitc"] = BoardSpec(
     "esp32-devkitc", "ESP32-DevKitC (classic ESP32) [beta]", "esp32", "esp32:esp32:esp32", 4, 0,

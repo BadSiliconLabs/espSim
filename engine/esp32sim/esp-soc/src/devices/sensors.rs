@@ -204,7 +204,8 @@ impl Tca8418 {
     pub fn new() -> Self { Tca8418 { regs: [0; 0x30], fifo: Default::default(), events: 0 } }
     pub fn key(&mut self, row: u8, col: u8, down: bool) {
         if row > 7 || col > 9 { return; }
-        let code = (row * 10 + col + 1) | if down { 0 } else { 0x80 };
+        // TI SCPS215G (TCA8418), KEY_EVENT_A: bit 7 is 1 for a press, 0 for a release (espSim had it inverted)
+        let code = (row * 10 + col + 1) | if down { 0x80 } else { 0 };
         if self.fifo.len() < 10 { self.fifo.push_back(code); self.regs[2] |= 0x01; self.events += 1; }
         else { self.regs[2] |= 0x08; }                    // OVR_FLOW_INT
     }
@@ -296,8 +297,8 @@ mod tests {
         t.key(4, 2, true); t.key(4, 2, false);
         assert!(t.irq());
         assert_eq!(t.read_reg(0x03) & 0x0f, 2);
-        assert_eq!(t.read_reg(0x04), 43);
-        assert_eq!(t.read_reg(0x04), 43 | 0x80);
+        assert_eq!(t.read_reg(0x04), 43 | 0x80);          // the press: bit 7 set
+        assert_eq!(t.read_reg(0x04), 43);                 // the release
         assert_eq!(t.read_reg(0x04), 0);
         t.write_reg(0x02, 0x01);
         assert!(!t.irq());

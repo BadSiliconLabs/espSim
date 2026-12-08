@@ -5,6 +5,10 @@ Each release is on the repository's Releases page as `espSim-VERSION.tar.xz` (wi
 
 ## Unreleased
 
+- **Fixed: the TCA8418 model reported presses as releases** (bit 7 of a key event is 1 for a press, per TI's
+  datasheet); espOS read it the same wrong way, which would have broken a real TCA8418 keyboard. Both fixed.
+- **Presets:** M5Stack Cardputer-Adv (its keyboard on a TCA8418, typed from the GUI or MCP) and Seeed XIAO ESP32-S3
+  (a new board).
 - **Hardware I2C at bit level** on the analyzer (ESP32-S3): the I2C controller's SDA/SCL waveform, timed from its
   programmed SCL periods, on the routed pins - the I2C decoder and VCD exports see it like a bit-banged bus (an
   engine change in the I2C model and the S3's bus; engine tests added).
