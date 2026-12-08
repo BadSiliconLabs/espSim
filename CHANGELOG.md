@@ -3,8 +3,10 @@
 Each release is on the repository's Releases page as `espSim-VERSION.tar.xz` (with its SHA-256): unpack it and run
 `./start.sh`, which installs what is missing on the first run. `tools/release.sh VERSION` makes one.
 
-## Unreleased
+## 0.5.0
 
+- **espOS 1.3** included (its own release: BadSiliconLabs/espOS v1.3): mail, background jobs, Italian, power
+  saving, store ratings, lab pipeline and exercises, and more - see examples/espos/CHANGES.md.
 - **Flashing tested on a real board** (ESP32-S3 N16R8): espOS (ESP-IDF) and an Arduino sketch, the board's files kept
   across both; the serial monitor reads it. `tests/test_flash_device.py` (on demand, `ESPSIM_FLASH_DEVICE=PORT`).
 - **Licence:** PolyForm Noncommercial 1.0.0 (LICENSE.md, NOTICE): free for noncommercial use with credit;
