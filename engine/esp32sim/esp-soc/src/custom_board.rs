@@ -1243,7 +1243,13 @@ impl BoardModel for CustomBoard {
     }
 
     fn take_probe_edges(&mut self) -> (Vec<(u64, u8, bool)>, u64) {
+        // (a hardware bus's waveform arrives after the batch it happened in: keep them in time order)
+        if self.edges.windows(2).any(|w| w[0].0 > w[1].0) { self.edges.sort_by_key(|e| e.0); }
         (std::mem::take(&mut self.edges), std::mem::take(&mut self.edges_dropped))
+    }
+    fn wants_bus_wire(&self) -> bool { true }
+    fn bus_wire(&mut self, edges: &[(VirtualCycle, u8, bool)]) {
+        for &(cycle, pin, level) in edges { self.push_edge(cycle, pin, level); }
     }
     fn set_probe_mask(&mut self, mask: u64) { self.probe_mask = mask; }
     fn host_input(&mut self, cycle: VirtualCycle, pin: u8, level: bool) { self.note_input(cycle, pin, level); }

@@ -5,7 +5,7 @@
 - [x] Licence: PolyForm Noncommercial 1.0.0 for espSim and espOS (non-commercial use with credit; companies ask)
 - [x] Flashing from espSim on the real board (and its serial monitor)
 - [x] Release 0.5.0 (2026-12-08, with espOS 1.3; the downloaded archive tested fresh)
-- [ ] Simulation: saved states and rewind; bit-level hardware SPI/I2C in the analyzer; more circuit checks
+- [x] Simulation: saved states and rewind; bit-level hardware I2C in the analyzer (SPI: see Engine); more circuit checks
 - [ ] App: breadboard view; board pictures; presets (Cardputer ADV, T-Display S3, XIAO S3); SX1262 LoRa part
 - [ ] Speed and infrastructure: faster tests (a shared engine), CI on GitHub Actions, a prebuilt release
 - [ ] MicroPython projects (the user said go on with everything: downloading MicroPython's firmware is OK)
@@ -196,7 +196,10 @@ Done so far from this list: `cardkb` (M5Stack CardKB keyboard), `max30102` (puls
 - [ ] Send espSim's engine changes upstream to mikroverk/esp32sim as pull requests. These are the custom board from
       JSON, the part models, display RAM read-back and the protocol extensions.
 - [ ] Update to newer upstream commits from time to time (`engine/ESP32SIM_UPSTREAM_COMMIT`).
-- [ ] Hardware SPI and I2C at bit level in the analyzer, not only as decoded transactions.
+- [x] Hardware I2C at bit level in the analyzer (ESP32-S3, 2026-12-08: the controller's SDA/SCL waveform from its
+      programmed timing, on the routed pins; decoded like a bit-banged bus).
+- [ ] Hardware SPI at bit level: the engine completes CPU-driven SPI transfers at once (only SPI2 DMA has a wire-time
+      model), so it first needs the transfer's duration modelled; then the waveform like I2C's. I2C on the C3/C6/ESP32.
 
 ## Install and release
 

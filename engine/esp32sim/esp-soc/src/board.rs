@@ -167,6 +167,11 @@ pub trait BoardModel {
     fn take_probe_edges(&mut self) -> (Vec<(u64, u8, bool)>, u64) { (Vec::new(), 0) }
     /// Which pins (bit n = GPIO n) `take_probe_edges` records.
     fn set_probe_mask(&mut self, _mask: u64) {}
+    /// espSim: whether the board wants the bit-level waveform of the hardware buses (`bus_wire`).
+    fn wants_bus_wire(&self) -> bool { false }
+    /// espSim: transitions a hardware bus controller made on its pins (I2C SDA/SCL), for the probe edges:
+    /// (bus cycle, pin, level), each pin in time order.
+    fn bus_wire(&mut self, _edges: &[(VirtualCycle, u8, bool)]) {}
     /// A level the host put on an input pad (button, switch, script), at the bus cycle it took effect.
     fn host_input(&mut self, _cycle: VirtualCycle, _pin: u8, _level: bool) {}
     /// Host input addressed to a part by id: sensor values (`temperature`, `distance`, ...) or a

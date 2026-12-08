@@ -5,6 +5,9 @@ Each release is on the repository's Releases page as `espSim-VERSION.tar.xz` (wi
 
 ## Unreleased
 
+- **Hardware I2C at bit level** on the analyzer (ESP32-S3): the I2C controller's SDA/SCL waveform, timed from its
+  programmed SCL periods, on the routed pins - the I2C decoder and VCD exports see it like a bit-banged bus (an
+  engine change in the I2C model and the S3's bus; engine tests added).
 - **Saved states and rewind** (Simulation > Saved states; MCP `save_state`, `restore_state`, `rewind`): back to a
   saved moment, or 1, 5 or 30 s back. The firmware restarts with that run's flash and input levels and its inputs are
   replayed at their exact emulated times at full speed: the same output and displays at the same moment.

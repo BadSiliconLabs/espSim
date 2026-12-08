@@ -32,7 +32,8 @@ Typical loop:
    get_sim_state (every part's state: LED on/brightness, servo angle, LCD text, NeoPixel colours...).
 6. interact: press_button, set_switch, set_voltage (pots/sensors), send_serial, touch.
 7. signals: list_signals / measure_signal (frequency, duty) / decode_signal (uart, i2c, spi on GPIO edges) /
-   export_vcd. Hardware SPI/I2C traffic is not on the GPIO edges; bit-banged and plain GPIO is.
+   export_vcd. Hardware I2C is on the GPIO edges at bit level (ESP32-S3: decode it like a bit-banged bus); hardware
+   SPI is not (bus_log has its transactions); bit-banged and plain GPIO is.
 8. flash_firmware writes the same build to a real board over USB.
 Editing espsim.json directly also works: the app reloads it and restarts a running simulation.
 Times are emulated seconds. The simulation runs in real time while started.

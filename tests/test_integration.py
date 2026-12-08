@@ -3631,3 +3631,22 @@ def test_saved_states_restore_exactly(ws, tmp_path):
     assert "button pressed 2" not in ws.serial_read(0)["text"]
     ws.delete_state("pressed")
     assert ws.list_states() == []
+
+
+def test_hardware_i2c_at_bit_level(ws, tmp_path):
+    """Hardware I2C shows on the analyzer at bit level: the controller's SDA/SCL waveform is on the pins it is routed
+    to, and the I2C decoder reads from it the same bytes the bus log has (the BME280's chip id: register 0xD0 -> 0x60,
+    with the master's NACK)."""
+    import shutil
+    proj = tmp_path / "sensors"
+    shutil.copytree(paths.ROOT / "examples" / "sensors", proj, ignore=shutil.ignore_patterns("build", ".espsim"))
+    ws.open_project(str(proj))
+    ws.set_sim_config(hostfwd=[])
+    ws.start_sim()
+    ws.run_for(2.0)
+    chans = {c["pin"]: c for c in ws.signals()["digital"]}
+    assert chans.get(8, {}).get("edges", 0) > 100 and chans.get(9, {}).get("edges", 0) > 100, chans
+    text = " ".join(f["text"] for f in ws.decode("i2c", {"sda": 8, "scl": 9}, t0=0, t1=2)["frames"])
+    assert "S addr 0x76 W ACK 0xd0 ACK P S addr 0x76 R ACK 0x60 NACK P" in text, text[:600]
+    log = ws.bus_log(0, 2, limit=20)["transactions"]
+    assert any("read reg 0xD0 -> 60" in t["what"] for t in log), log[:5]

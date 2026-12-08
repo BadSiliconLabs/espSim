@@ -402,8 +402,11 @@ pattern appears, the firmware crashes (the backtrace is printed decoded) or the 
 
 ## Known limits
 
-- Hardware SPI/I2C traffic is shown as decoded transactions (bus lanes, transaction table, `bus_log`), not as
-  bit-level waveforms; the GPIO traces show software-driven pins and bit-banged buses. I2C transactions to addresses
+- Hardware I2C is on the analyzer at bit level on the ESP32-S3: the controller's SDA/SCL waveform (start and stop
+  conditions, every bit and ACK, timed from its programmed SCL periods) on the pins it is routed to, so the I2C
+  decoder and a VCD export see it like a bit-banged bus. On the other chips, and for hardware SPI everywhere, traffic
+  is shown as decoded transactions (bus lanes, transaction table, `bus_log`): the engine completes a CPU-driven SPI
+  transfer at once, so a drawn waveform would show timing the emulation doesn't have. I2C transactions to addresses
   no part answers are not recorded.
 - Engine maturity: ESP32-S3 is mature; the classic ESP32, C3 and C6 pass the same parts and sensor tests (beta); the
   P4 is not offered (the engine runs ESP-IDF's hello_world on it, not an Arduino build).

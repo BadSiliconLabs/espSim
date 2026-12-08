@@ -956,12 +956,31 @@ impl SocBus {
         if c != 0 { self.tick_impl(c); }
     }
 
+    /// espSim: the I2C controllers' SDA/SCL transitions (recorded in controller-clock time, 80 MHz) as edges on the
+    /// pins those signals are routed to, for the board's probe (the analyzer's bit-level view of hardware I2C).
+    fn i2c_wire(&mut self) {
+        for bus in 0..2 {
+            if !self.periph.i2c[bus].wire_on { self.periph.i2c[bus].wire_on = true; }
+            let (now, events) = self.periph.i2c[bus].take_wire();
+            if events.is_empty() { continue; }
+            let sda = if bus == 0 { 90 } else { 92 };
+            let pins = [self.periph.i2c_pin(sda), self.periph.i2c_pin(sda - 1)];
+            let ratio = crate::periph::CPU_HZ / 80_000_000;
+            let out: Vec<(u64, u8, bool)> = events.into_iter()
+                .filter_map(|(t, line, level)| pins[usize::from(line & 1)]
+                    .map(|pin| (self.cycles.saturating_sub(now.saturating_sub(t) * ratio), pin, level)))
+                .collect();
+            if !out.is_empty() { self.board.bus_wire(&out); }
+        }
+    }
+
     fn tick_impl(&mut self, cycles: u32) -> u32 {
         // Board time advances before peripheral callbacks; inputs are delivered after them.
         if self.board_edges { self.board.advance_to(self.cycles); }
         // Reads may flush before the periodic backstop. Refresh for either edge
         // of a clocked source, without breaking every block that polls MMIO.
         self.irq_dirty |= self.periph.tick(cycles as u64);
+        if self.board.wants_bus_wire() { self.i2c_wire(); }
         if self.periph.uart.iter().any(|u| u.has_queued()) { self.pace_uart_input(cycles); }
         if self.uart_pins {
             for input in self.board.uart_rx(self.cycles) {

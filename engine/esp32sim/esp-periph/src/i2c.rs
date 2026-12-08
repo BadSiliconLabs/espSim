@@ -51,6 +51,13 @@ pub struct I2c<const N: usize = 8> {
     pub transactions: u64,
     command_index: u8,
     byte_index: u8,
+    /// espSim: the bus lines as the analyzer shows them. When `wire_on`, each command step leaves its SDA (line 0)
+    /// and SCL (line 1) transitions here, at controller-clock times (`wire_clock`, which advances while active):
+    /// the start and stop conditions, every data bit and the ACK, spread over the step's programmed duration.
+    pub wire_on: bool,
+    wire: Vec<(u64, u8, bool)>,
+    wire_clock: u64,
+    step_len: u64,
 }
 
 struct Program<const N: usize> {
@@ -68,7 +75,7 @@ impl I2c<$n> {
     fn with_slots() -> Self {
         I2c { regs: RegRam::new(), tx: VecDeque::new(), rx: VecDeque::new(), int_raw: 0, int_ena: 0, program: Box::new(Program { cmd: [0; $n], external_clock_config: None }),
               devices: Vec::new(), cur: Vec::new(), remaining: None, pins: None, expect_addr: false, nack: false, log: false, transactions: 0,
-              command_index: 0, byte_index: 0 }
+              command_index: 0, byte_index: 0, wire_on: false, wire: Vec::new(), wire_clock: 0, step_len: 0 }
     }
     /// C6 supplies its PCR divider in the S3/C3 CLK_CONF layout.
     pub fn set_external_clock_config(&mut self, config: Option<u32>) { self.program.external_clock_config = config; }
@@ -194,7 +201,45 @@ impl I2c<$n> {
             }
             _ => 0,
         };
-        self.remaining = Some(self.clock_ticks(cycles.into()));
+        let ticks = self.clock_ticks(cycles.into());
+        self.step_len = ticks;
+        self.remaining = Some(ticks);
+    }
+
+    /// espSim: the line transitions recorded since the last call, and the controller clock now (to place them).
+    pub fn take_wire(&mut self) -> (u64, Vec<(u64, u8, bool)>) { (self.wire_clock, std::mem::take(&mut self.wire)) }
+
+    /// One step's waveform, the step ending now: `bits` sent MSB first then the ACK bit, each in an SCL period
+    /// (low with the data changing early, then high); or a start / stop condition.
+    fn wire_step(&mut self, kind: u8, byte: u8, ack_low: bool) {
+        if !self.wire_on || self.wire.len() > 200_000 { return; }
+        let end = self.wire_clock;
+        let len = self.step_len.max(4);
+        let start = end.saturating_sub(len);
+        let w = &mut self.wire;
+        match kind {
+            0 => {                                                        // (repeated) start: SDA falls while SCL is high
+                w.push((start, 0, true)); w.push((start, 1, true));
+                w.push((start + len / 2, 0, false));
+                w.push((end, 1, false));
+            }
+            2 => {                                                        // stop: SDA rises while SCL is high
+                w.push((start, 0, false));
+                w.push((start + len / 3, 1, true));
+                w.push((start + 2 * len / 3, 0, true));
+            }
+            _ => {                                                        // a byte and its ACK, 9 SCL periods
+                let p = len / 9;
+                for k in 0..9u64 {
+                    let t = start + k * p;
+                    let sda = if k < 8 { (byte >> (7 - k)) & 1 != 0 } else { !ack_low };
+                    w.push((t, 1, false));
+                    w.push((t + p / 4, 0, sda));
+                    w.push((t + p / 2, 1, true));
+                }
+                w.push((end, 1, false));
+            }
+        }
     }
 
     fn run(&mut self) {
@@ -211,11 +256,13 @@ impl I2c<$n> {
 
     fn advance(&mut self, mut ticks: u64) {
         while let Some(remaining) = self.remaining {
-            if ticks < remaining { self.remaining = Some(remaining - ticks); return; }
+            if ticks < remaining { self.remaining = Some(remaining - ticks); self.wire_clock = self.wire_clock.wrapping_add(ticks); return; }
             ticks -= remaining;
+            self.wire_clock = self.wire_clock.wrapping_add(remaining);    // (the step ends now)
             self.step();
             if self.is_active() { self.schedule(); }
         }
+        self.wire_clock = self.wire_clock.wrapping_add(ticks);         // (the classic adapter passes u64::MAX)
     }
 
     fn step(&mut self) {
@@ -223,7 +270,7 @@ impl I2c<$n> {
         let c = self.program.cmd[i];
         let n = c as u8;
         match self.op() {
-            6 => self.expect_addr = true,
+            6 => { self.expect_addr = true; self.wire_step(0, 0, false); }
             1 if self.byte_index < n => {
                 let b = self.tx.pop_front().unwrap_or(0);
                 let ack = if self.expect_addr {
@@ -247,6 +294,7 @@ impl I2c<$n> {
                     }
                     ack
                 };
+                self.wire_step(1, b, ack);
                 if !ack && c & (1 << 8) != 0 {
                     self.nack = true; self.int_raw |= INT_NACK; self.program.cmd[i] |= 1 << 31;
                     self.cur.clear(); self.remaining = None;
@@ -259,12 +307,14 @@ impl I2c<$n> {
                 let mut b = 0xff;
                 for &k in &self.cur { b &= self.devices[k].1.read(); }
                 if self.log { eprintln!("[i2c]   read  {b:#04x}"); }
+                self.wire_step(1, b, c & (1 << 10) == 0);                 // (the master's ACK: ack_value 0)
                 if self.rx.len() < 32 { self.rx.push_back(b); }
                 self.byte_index += 1;
                 if self.byte_index < n { return; }
             }
             1 | 3 => {}
             2 => {
+                self.wire_step(2, 0, false);
                 for &k in &self.cur { self.devices[k].1.stop(); }
                 self.cur.clear(); self.int_raw |= INT_TRANS_COMPLETE; self.remaining = None;
             }
@@ -328,5 +378,42 @@ mod classic_tests {
         modern.advance(u64::MAX);
         assert_eq!(modern.read(0x94), 3 << 11);
         assert_ne!(modern.int_raw & INT_TRANS_COMPLETE, 0);
+    }
+
+    /// espSim: the recorded SDA/SCL waveform, read back as a receiver would (SDA sampled on SCL's rising edges,
+    /// start and stop from SDA changing while SCL is high), gives the address byte, the ACK and both conditions.
+    #[test]
+    fn wire_waveform_reads_back_as_sent() {
+        struct Ack;
+        impl I2cDevice for Ack { fn write(&mut self, _: u8) -> bool { true } fn read(&mut self) -> u8 { 0 } }
+        let mut i2c = I2c::new();
+        i2c.attach(0x76, Box::new(Ack));
+        i2c.wire_on = true;
+        i2c.write(0x1c, 0xEC);                       // 0x76, write
+        i2c.write(0x58, 6 << 11);                    // RSTART
+        i2c.write(0x5c, (1 << 11) | 1);              // WRITE 1 byte
+        i2c.write(0x60, 2 << 11);                    // STOP
+        i2c.write(4, 1 << 5);
+        for _ in 0..10_000 { if !i2c.is_active() { break; } i2c.advance(50); }
+        assert!(!i2c.is_active());
+        let (_, mut w) = i2c.take_wire();
+        w.sort_by_key(|e| e.0);
+        let (mut sda, mut scl) = (true, true);
+        let (mut bits, mut starts, mut stops) = (Vec::new(), 0, 0);
+        for (_, line, level) in w {
+            if line == 1 {
+                if level && !scl { bits.push(sda); }
+                scl = level;
+            } else {
+                if scl && sda && !level { starts += 1; }
+                if scl && !sda && level { stops += 1; }
+                sda = level;
+            }
+        }
+        assert_eq!((starts, stops), (1, 1));
+        let got: Vec<u8> = bits.iter().map(|&b| b as u8).collect();
+        // (a tenth clock rises before the stop condition, as on a real bus: the receiver drops it at the stop)
+        assert_eq!(got.len(), 10);
+        assert_eq!(got[..9], [1, 1, 1, 0, 1, 1, 0, 0, 0], "0xEC then ACK (low)");
     }
 }
