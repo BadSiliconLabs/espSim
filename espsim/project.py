@@ -432,6 +432,8 @@ class Project:
                     where = ", ".join(f"{n} on GPIO{g}" for n, g in wired)
                     issues.append(Issue("warning", pid, f"5 V module ({where}): " + advice.format(g=wired[0][1])
                                         + ". If it is powered from 3.3 V or already level-shifted, set its supply."))
+        issues += self._pullup_issues()
+        issues += self._current_issues()
         for g, users in drivers.items():
             if len(users) > 1:
                 issues.append(Issue("error", None, f"GPIO{g} is wired to {', '.join(users)}"))
@@ -440,6 +442,57 @@ class Project:
         if not self.sketch_main().exists():
             issues.append(Issue("warning", None, f"sketch file {self.sketch_main().relative_to(self.root)} does not exist"))
         return issues
+
+    def _pullup_issues(self) -> list[Issue]:
+        """An I2C bus (an SDA/SCL pair) where no part brings pull-up resistors."""
+        buses: dict[tuple, list[dict]] = {}
+        for p in self.parts:
+            pins = p.get("pins", {})
+            if isinstance(pins.get("sda"), int) and isinstance(pins.get("scl"), int) and not p.get("ctrl"):
+                buses.setdefault((pins["sda"], pins["scl"]), []).append(p)
+        out = []
+        for (sda, scl), parts in buses.items():
+            def has(p):
+                spec = catalog.PARTS.get(p.get("type"))
+                default = next((pr.default for pr in spec.props if pr.name == "pullups"), True) if spec else True
+                v = p.get("pullups", default)
+                return v is True or str(v).lower() in ("1", "true", "yes")
+            if not any(has(p) for p in parts):
+                names = ", ".join(p.get("id", "?") for p in parts)
+                out.append(Issue("warning", parts[0].get("id"), f"no pull-ups on the I2C bus SDA GPIO{sda} / SCL GPIO{scl} "
+                                 f"({names}: bare chips): add 4.7 k from SDA and from SCL to 3.3 V - the ESP32's internal "
+                                 "ones (about 45 k) are too weak. If a module there has them, set its pullups."))
+        return out
+
+    def _current_issues(self) -> list[Issue]:
+        """LEDs straight on GPIOs: the current their series resistor lets through, per pin."""
+        out = []
+        for p in self.parts:
+            ty = p.get("type")
+            if ty not in ("led", "rgb_led"):
+                continue
+            try:
+                r = int(p.get("resistor", 220))
+            except (TypeError, ValueError):
+                continue
+            colours = {"a": p.get("color", "#ff2020")} if ty == "led" else {"r": "#ff0000", "g": "#00ff00", "b": "#0000ff"}
+            for pin, colour in colours.items():
+                g = p.get("pins", {}).get(pin)
+                if not isinstance(g, int):
+                    continue
+                vf = catalog.led_forward_voltage(colour)
+                if r <= 0:
+                    out.append(Issue("error", p.get("id"), f"GPIO{g} ({pin}): no series resistor - the LED would take far more "
+                                     f"than the pin's {catalog.PIN_MA_MAX:.0f} mA. Add one (220 ohm is typical)."))
+                    continue
+                ma = max(0.0, (3.3 - vf) / r * 1000)
+                if ma > catalog.PIN_MA_MAX:
+                    out.append(Issue("error", p.get("id"), f"GPIO{g} ({pin}): {ma:.0f} mA through {r} ohm, over the pin's "
+                                     f"{catalog.PIN_MA_MAX:.0f} mA maximum: a bigger resistor"))
+                elif ma > catalog.PIN_MA_OK:
+                    out.append(Issue("warning", p.get("id"), f"GPIO{g} ({pin}): {ma:.0f} mA through {r} ohm, more than the "
+                                     f"{catalog.PIN_MA_OK:.0f} mA a pin drives comfortably: {int((3.3 - vf) / 0.015)} ohm or more"))
+        return out
 
     # ------------------------------------------------------------------ engine export
     def engine_circuit(self) -> dict:

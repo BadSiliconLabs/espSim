@@ -59,7 +59,7 @@ Roughly in order of priority. espOS has its own list in `examples/espos/TODO.md`
   - It covers pin conflicts, bus versus single-wire use, I2C addresses, strapping and USB pins, ADC pins, missing
     wires and unknown pins.
   - Added: outputs on input-only pins.
-- [ ] Circuit check, more: missing I2C pull-ups for bare chips, 5 V parts on 3.3 V pins, current per pin.
+- [x] Circuit check, more: missing I2C pull-ups for bare chips, 5 V parts on 3.3 V pins, current per pin (2026-12-08).
 - [x] **I2S speaker part** (`max98357a`): the engine's I2S audio stream plays on the PC (Qt Multimedia) and
       `save_audio` writes a WAV; `get_sim_state` shows the rate, samples and level.
 - [x] **Analyzer:**

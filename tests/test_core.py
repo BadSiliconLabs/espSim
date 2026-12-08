@@ -440,6 +440,31 @@ def test_five_volt_modules_are_flagged(tmp_path):
     assert any(pr.name == "supply" for pr in catalog.PARTS["ws2812"].props)
 
 
+def test_i2c_pullups_and_pin_current_are_checked(tmp_path):
+    """A bus of bare I2C chips has no pull-ups (a module on it has them); an LED's current per pin from its series
+    resistor: no resistor is an error, a small one a warning, 220 ohm fine."""
+    p = Project.create(tmp_path / "p", board="esp32s3-devkitc-1")
+    p.parts.append({"id": "io", "type": "mcp23017", "pins": {"sda": 8, "scl": 9}, "addr": 0x20})
+    pull = lambda: [i for i in p.validate() if "pull-ups on the I2C bus" in i.message]
+    assert pull() and pull()[0].level == "warning" and "SDA GPIO8 / SCL GPIO9" in pull()[0].message
+    p.parts.append({"id": "env", "type": "bme280", "pins": {"sda": 8, "scl": 9}, "addr": 0x76})
+    assert not pull()                                           # the BME280 module pulls the bus up
+    p.parts[-1]["pullups"] = False
+    assert pull()
+    next(q for q in p.parts if q["id"] == "io")["pullups"] = True
+    assert not pull()
+    p.parts.append({"id": "led", "type": "led", "pins": {"a": 5}, "color": "#ff0000"})
+    cur = lambda: [i for i in p.validate() if i.part == "led" and " mA" in i.message]
+    assert not cur()                                            # 220 ohm, red: 6 mA
+    p.parts[-1]["resistor"] = 47
+    assert cur() and cur()[0].level == "warning" and "28 mA" in cur()[0].message
+    p.parts[-1]["resistor"] = 20
+    assert cur()[0].level == "error"
+    p.parts[-1]["resistor"] = 0
+    assert cur()[0].level == "error" and "no series resistor" in cur()[0].message
+    assert any(pr.name == "pullups" for pr in catalog.PARTS["ssd1306"].props)
+
+
 def test_doctor_reports_every_check():
     from espsim import doctor
     res = doctor.checks()

@@ -163,7 +163,10 @@ board), `usb`, `uart0`, `both` (the ROM and a panic print on both, so those line
 The **circuit check** (Properties with nothing selected, `validate_circuit` for agents) reports pins wired twice, input-only
 or strapping pins, ADC pins, I2C address clashes, missing wiring, and 5 V modules on 3.3 V pins (HC-SR04 echo, LCD
 backpacks, CardKB, MQ-2, WS2812, MAX7219) with the fix in words; a module's `supply` property (`5V`,
-`5V, level-shifted`, `3.3V`) says how this one is powered.
+`5V, level-shifted`, `3.3V`) says how this one is powered. It also finds I2C buses with no pull-up resistors (bare
+chips such as the MCP23017 or AT24C32; each I2C part's `pullups` property says whether it brings its own) and LEDs
+taking too much current from their pin (the `resistor` property, 220 ohm by default: over 20 mA a warning, over the
+pin's 40 mA maximum or no resistor an error).
 Templates (File > New project): Arduino `empty`, `blink`, `oled`, `tft`, `neopixel`, `webserver`;
 ESP-IDF `idf-hello`, `idf-blink`. An ESP-IDF project has `"framework": "esp-idf"` and its CMake project in
 `firmware/` (`firmware/main/main.c`, `sdkconfig.defaults`); Build > menuconfig opens IDF's configuration in a terminal.

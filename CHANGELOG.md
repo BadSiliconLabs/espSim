@@ -3,6 +3,11 @@
 Each release is on the repository's Releases page as `espSim-VERSION.tar.xz` (with its SHA-256): unpack it and run
 `./start.sh`, which installs what is missing on the first run. `tools/release.sh VERSION` makes one.
 
+## Unreleased
+
+- **Circuit check:** I2C buses with no pull-up resistors (bare chips; each I2C part has a `pullups` property), and
+  LEDs taking too much current from their pin (a `resistor` property: over 20 mA a warning, over 40 mA or none an error).
+
 ## 0.5.0
 
 - **espOS 1.3** included (its own release: BadSiliconLabs/espOS v1.3): mail, background jobs, Italian, power

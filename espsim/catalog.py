@@ -572,6 +572,52 @@ def _five_volt_props() -> None:
 
 _five_volt_props()
 
+# I2C needs pull-up resistors on SDA and SCL. Modules (breakout boards) carry their own; these parts are usually used as
+# bare chips. The ESP32's internal pull-ups (about 45 kOhm) are too weak to count on.
+BARE_I2C_CHIPS = {"mcp23017", "at24c32", "tca8418"}
+
+
+def _i2c_pullup_props() -> None:
+    import dataclasses
+    for ty, spec in list(PARTS.items()):
+        if any(ps.name == "sda" for ps in spec.pins) and not any(p.name == "pullups" for p in spec.props):
+            pr = PropSpec("pullups", "bool", ty not in BARE_I2C_CHIPS,
+                          "the module has its own pull-up resistors on SDA and SCL (a bare chip doesn't: add 4.7 k to 3.3 V)")
+            PARTS[ty] = dataclasses.replace(spec, props=spec.props + (pr,))
+
+
+_i2c_pullup_props()
+
+# The current an LED takes from its GPIO: (3.3 V - its forward voltage) / the series resistor. The ESP32-S3 drives
+# 20 mA comfortably per pin; 40 mA is its absolute maximum.
+LED_VF = {"red": 2.0, "orange": 2.0, "yellow": 2.1, "green": 3.0, "blue": 3.0, "white": 3.0}
+PIN_MA_OK, PIN_MA_MAX = 20.0, 40.0
+
+
+def led_forward_voltage(color: str) -> float:
+    """The forward voltage of an LED of this colour (#rrggbb): red-ish 2.0 V, the rest 3.0 V."""
+    try:
+        r, g, b = (int(color.lstrip("#")[i:i + 2], 16) for i in (0, 2, 4))
+    except (ValueError, AttributeError):
+        return 2.0
+    if r > 150 and g < 120 and b < 120:
+        return LED_VF["red"]
+    if r > 150 and g > 120 and b < 100:
+        return LED_VF["yellow"]
+    return LED_VF["green"]
+
+
+def _led_resistor_props() -> None:
+    import dataclasses
+    pr = PropSpec("resistor", "int", 220, "the series resistor, ohms (0: none - far too much current)")
+    for ty in ("led", "rgb_led"):
+        spec = PARTS[ty]
+        if not any(p.name == "resistor" for p in spec.props):
+            PARTS[ty] = dataclasses.replace(spec, props=spec.props + (pr,))
+
+
+_led_resistor_props()
+
 def part_spec(type_: str) -> PartSpec:
     try:
         return PARTS[type_]
