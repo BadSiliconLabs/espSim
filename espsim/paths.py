@@ -14,7 +14,9 @@ def engine_binary() -> Path:
     env = os.environ.get("ESPSIM_ENGINE")
     if env:
         return Path(env)
-    return ROOT / "engine" / "esp32sim" / "target" / "release" / "esp32sim"
+    built = ROOT / "engine" / "esp32sim" / "target" / "release" / "esp32sim"
+    prebuilt = ROOT / "engine" / "prebuilt" / "esp32sim"         # a release's engine: no Rust needed
+    return built if built.exists() or not prebuilt.exists() else prebuilt
 
 
 def engine_web_dir() -> Path:

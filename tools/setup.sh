@@ -16,11 +16,15 @@ if [ ! -x .venv/bin/python ]; then python3 -m venv .venv; fi
 .venv/bin/pip install -q -r requirements.txt
 
 step "Rust toolchain and the simulation engine"
-if ! command -v cargo >/dev/null && [ ! -x "$HOME/.cargo/bin/cargo" ]; then
-  curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+if [ -x engine/prebuilt/esp32sim ] && [ "${ESPSIM_BUILD_ENGINE:-0}" != 1 ]; then
+  echo "using the release's prebuilt engine (engine/prebuilt; ESPSIM_BUILD_ENGINE=1 builds it from source)"
+else
+  if ! command -v cargo >/dev/null && [ ! -x "$HOME/.cargo/bin/cargo" ]; then
+    curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+  fi
+  CARGO="$(command -v cargo || echo "$HOME/.cargo/bin/cargo")"
+  (cd engine/esp32sim && "$CARGO" build --release -p esp32sim)
 fi
-CARGO="$(command -v cargo || echo "$HOME/.cargo/bin/cargo")"
-(cd engine/esp32sim && "$CARGO" build --release -p esp32sim)
 
 step "Espressif mask ROMs"
 if [ ! -f tools/roms/esp32s3_rev0_rom.elf ]; then bash engine/esp32sim/tools/fetch-rom-elfs.sh tools/roms; fi

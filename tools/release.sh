@@ -10,6 +10,8 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
 cd "$ROOT"
+# espSim's own Rust (start.sh installs it there), for the prebuilt engine
+[ -x tools/rust/cargo/bin/cargo ] && export RUSTUP_HOME="$ROOT/tools/rust/rustup" CARGO_HOME="$ROOT/tools/rust/cargo" PATH="$ROOT/tools/rust/cargo/bin:$PATH"
 VERSION="${1:-}"; DRY=0
 [ "${2:-}" = "--dry-run" ] && DRY=1
 if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
@@ -51,6 +53,14 @@ else
   echo "espOS not checked out: the archive has espSim's own examples only"
 fi
 rm -f "$DIST/$NAME/.gitmodules"                   # an archive is no git checkout: start.sh does not fetch anything
+# the engine, prebuilt: whoever unpacks it needs no Rust (glibc 2.34 or newer: Ubuntu 22.04, Debian 12 and later)
+if [ "${ESPSIM_NO_PREBUILT:-0}" != 1 ]; then
+  ( cd engine/esp32sim && cargo build --release -p esp32sim -q ) || { echo "engine build failed"; exit 1; }
+  mkdir -p "$DIST/$NAME/engine/prebuilt"
+  strip -o "$DIST/$NAME/engine/prebuilt/esp32sim" engine/esp32sim/target/release/esp32sim
+  echo "$(git rev-parse "$REF:engine/esp32sim")" > "$DIST/$NAME/engine/prebuilt/SOURCE"
+  echo "prebuilt engine: $(du -h "$DIST/$NAME/engine/prebuilt/esp32sim" | cut -f1) (engine tree $(cut -c1-12 "$DIST/$NAME/engine/prebuilt/SOURCE"))"
+fi
 (cd "$DIST" && tar -cJf "$NAME.tar.xz" "$NAME" && sha256sum "$NAME.tar.xz" > "$NAME.tar.xz.sha256")
 rm -rf "$DIST/$NAME"
 echo "archive: $DIST/$NAME.tar.xz ($(du -h "$DIST/$NAME.tar.xz" | cut -f1))"

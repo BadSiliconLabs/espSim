@@ -110,8 +110,12 @@ export PATH="$CARGO_HOME/bin:$PATH"
 if [ "$SETUP" = 1 ]; then
   say "System packages"
   system_packages
-  say "Rust (stable, in tools/rust)"
-  rust_toolchain
+  if [ -x engine/prebuilt/esp32sim ] && [ "${ESPSIM_BUILD_ENGINE:-0}" != 1 ]; then
+    say "The engine: prebuilt in this release (no Rust needed; ESPSIM_BUILD_ENGINE=1 builds it from source)"
+  else
+    say "Rust (stable, in tools/rust)"
+    rust_toolchain
+  fi
   say "espSim setup (a long first run: the ESP32 toolchain is several GB)"
   bash tools/setup.sh
   touch "$MARK"
@@ -124,7 +128,9 @@ fi
 if [ "$SETUP" != 1 ]; then
   say "Updating the engine and Python packages (quick when nothing changed)"
   log="$(mktemp)"
-  if ! command -v cargo >/dev/null; then
+  if [ -x engine/prebuilt/esp32sim ] && [ "${ESPSIM_BUILD_ENGINE:-0}" != 1 ]; then
+    echo "(the release's prebuilt engine)"
+  elif ! command -v cargo >/dev/null; then
     echo "(no cargo found: the engine is not rebuilt; ./start.sh --setup installs it)"
   elif ! (cd engine/esp32sim && cargo build --release -p esp32sim) >"$log" 2>&1; then
     tail -30 "$log"; rm -f "$log"
