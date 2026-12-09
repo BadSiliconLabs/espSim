@@ -141,6 +141,8 @@ Templates for a new project include board presets with their parts already wired
 - `t-display-s3`: LilyGO T-Display S3, its 170x320 ST7789 on an 8-bit parallel bus (the `st7789_par8` part: a byte
   latched on WR's rising edge, as TFT_eSPI and Arduino_GFX drive it from GPIOs; esp_lcd's LCD_CAM i80 mode is not
   modelled) and its two buttons.
+- `s3-box-3`: Espressif ESP32-S3-BOX-3, its 2.4" 320x240 ILI9342C (as an ILI9341 in landscape: same commands) on
+  SPI 7/6, CS 5, DC 4, RST 48, backlight 47, and the BOOT button. Its GT911 touch and audio codec are not simulated.
 - `xiao-s3`: Seeed XIAO ESP32-S3 (a board of its own: 8 MB octal PSRAM, D0-D10), its user LED (GPIO21, on when low)
   and BOOT button; Serial is on its USB port, as the board's definition says.
 

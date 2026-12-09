@@ -13,6 +13,7 @@ TEMPLATES = {
     "cardputer": "Board preset: M5Stack Cardputer (StampS3) - 1.14\" ST7789 screen and its 56-key keyboard",
     "cardputer-adv": "Board preset: M5Stack Cardputer-Adv (Stamp-S3A) - 1.14\" ST7789 screen, 56-key keyboard on a TCA8418",
     "t-display-s3": "Board preset: LilyGO T-Display S3 - 1.9\" ST7789 170x320 on an 8-bit parallel bus, two buttons",
+    "s3-box-3": "Board preset: Espressif ESP32-S3-BOX-3 - 2.4\" 320x240 display (ILI9342C, as an ILI9341 in landscape), BOOT button",
     "xiao-s3": "Board preset: Seeed XIAO ESP32-S3 - its user LED (GPIO21, active low) and BOOT button",
     "cyd": "Board preset: ESP32-2432S028 \"cheap yellow display\" (classic ESP32) - 2.8\" TFT, touch, RGB LED, light sensor",
     "micropython-blink": "MicroPython: main.py blinks an LED on GPIO5 and reads a button on GPIO0",
@@ -529,6 +530,41 @@ void loop() {
 }
 """
 
+S3_BOX_3 = r"""// Espressif ESP32-S3-BOX-3: a 2.4" 320x240 ILI9342C on SPI (SCLK 7, MOSI 6, CS 5, DC 4, RST 48, backlight 47),
+// the BOOT button on GPIO0. (The ILI9342C takes the ILI9341's commands; its touch, GT911, is not simulated yet.)
+#include <SPI.h>
+#include <Adafruit_ILI9341.h>
+Adafruit_ILI9341 tft(&SPI, 4, 5, 48);
+int presses = 0;
+void setup() {
+  Serial.begin(115200);
+  pinMode(47, OUTPUT); digitalWrite(47, HIGH);
+  pinMode(0, INPUT_PULLUP);
+  SPI.begin(7, -1, 6, 5);
+  tft.begin(40000000);
+  tft.setRotation(1);
+  tft.fillScreen(ILI9341_NAVY);
+  tft.setTextColor(ILI9341_WHITE); tft.setTextSize(3);
+  tft.setCursor(16, 16); tft.print("ESP32-S3-BOX-3");
+  tft.setTextSize(2); tft.setTextColor(ILI9341_YELLOW);
+  tft.setCursor(16, 60); tft.print("press BOOT");
+  Serial.println("box ready");
+}
+void loop() {
+  static bool was = false;
+  bool down = digitalRead(0) == LOW;
+  if (down && !was) {
+    presses++;
+    tft.fillRect(16, 100, 288, 40, ILI9341_NAVY);
+    tft.setCursor(16, 100); tft.setTextColor(ILI9341_GREEN); tft.setTextSize(3);
+    tft.printf("pressed %d", presses);
+    Serial.printf("pressed %d\n", presses);
+  }
+  was = down;
+  delay(10);
+}
+"""
+
 CYD = r"""// ESP32-2432S028 "cheap yellow display": ILI9341 on HSPI (14/13/12, CS 15, DC 2, backlight 21),
 // XPT2046 touch on its own SPI (25/32/39, CS 33, IRQ 36), RGB LED on 4/16/17 (LOW = on), light sensor on 34.
 #include <SPI.h>
@@ -582,7 +618,7 @@ def apply_template(proj, name: str) -> None:
         proj.data["board"] = "m5stamp-s3"
     elif name == "xiao-s3":
         proj.data["board"] = "xiao-esp32s3"
-    elif name == "t-display-s3":
+    elif name in ("t-display-s3", "s3-box-3"):
         proj.data["board"] = "esp32s3-devkitc-1-n16r8"
     b = proj.board
     sda, scl = b.i2c_default
@@ -653,6 +689,10 @@ def apply_template(proj, name: str) -> None:
         proj.add_part("button", {"io": 0}, "btn_left", x=620, y=40)
         proj.add_part("button", {"io": 14}, "btn_right", x=620, y=140)
         code = T_DISPLAY_S3
+    elif name == "s3-box-3":
+        proj.add_part("ili9341", {"sclk": 7, "mosi": 6, "cs": 5, "dc": 4, "rst": 48, "bl": 47}, "lcd", x=420, y=40)
+        proj.add_part("button", {"io": 0}, "boot", x=740, y=40)
+        code = S3_BOX_3
     elif name == "xiao-s3":
         proj.add_part("led", {"a": 21}, "user_led", x=420, y=40)
         proj.part("user_led").update({"active": "low", "color": "#ffcc00"})

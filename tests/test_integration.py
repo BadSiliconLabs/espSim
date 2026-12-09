@@ -3761,3 +3761,16 @@ def test_micropython_project(ws, tmp_path):
     (sk / "bad.py").write_text("x = (1,\n")
     res = ws.build()
     assert not res["ok"] and any(d["file"].endswith("bad.py") and d["line"] >= 1 for d in res["diagnostics"]), res["diagnostics"]
+
+
+def test_s3_box_3_preset(ws, tmp_path):
+    """The ESP32-S3-BOX-3 preset: its 320x240 display draws and the BOOT button is read."""
+    ws.new_project(str(tmp_path / "box"), template="s3-box-3")
+    assert ws.build()["ok"]
+    ws.set_sim_config(hostfwd=[])
+    ws.start_sim()
+    assert ws.wait_serial("box ready", 60, since=0)["found"]
+    ws.press("boot")
+    assert ws.wait_serial("pressed 1", 5, since=0)["found"]
+    img = ws.display_image("lcd")
+    assert img.size == (320, 240) and len(set(img.getdata())) > 2

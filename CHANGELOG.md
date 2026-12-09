@@ -5,6 +5,7 @@ Each release is on the repository's Releases page as `espSim-VERSION.tar.xz` (wi
 
 ## Unreleased
 
+- **ESP32-S3-BOX-3 preset** (`s3-box-3`): its 320x240 display and BOOT button.
 - **MicroPython projects** (`micropython-blink` template): `main.py` and its modules on MicroPython v1.29.0 for the
   ESP32-S3 (downloaded on first use, checked). Build checks the syntax; Run writes the files through the raw REPL and
   soft-resets; the REPL is on the console.
