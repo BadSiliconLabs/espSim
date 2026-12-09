@@ -54,6 +54,16 @@ jobs:
       - name: Doctor
         shell: cmd
         run: espsim.bat doctor
+      - name: The app opens a project and runs it (offscreen)
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: .venv\Scripts\python.exe tools\ci_gui_check.py examples\kitchen_sink windows-app.png
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-app-screenshot
+          path: windows-app.png
+          if-no-files-found: ignore
       - name: Package the Windows zip
         if: ${{ inputs.release != '' }}
         shell: bash
