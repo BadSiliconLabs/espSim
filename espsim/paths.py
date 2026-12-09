@@ -8,14 +8,16 @@ from pathlib import Path
 
 ROOT = Path(os.environ.get("ESPSIM_ROOT", Path(__file__).resolve().parent.parent))
 TOOLS = ROOT / "tools"
+WINDOWS = os.name == "nt"
+EXE = ".exe" if WINDOWS else ""                              # program files on Windows end in .exe
 
 
 def engine_binary() -> Path:
     env = os.environ.get("ESPSIM_ENGINE")
     if env:
         return Path(env)
-    built = ROOT / "engine" / "esp32sim" / "target" / "release" / "esp32sim"
-    prebuilt = ROOT / "engine" / "prebuilt" / "esp32sim"         # a release's engine: no Rust needed
+    built = ROOT / "engine" / "esp32sim" / "target" / "release" / f"esp32sim{EXE}"
+    prebuilt = ROOT / "engine" / "prebuilt" / f"esp32sim{EXE}"   # a release's engine: no Rust needed
     return built if built.exists() or not prebuilt.exists() else prebuilt
 
 
@@ -31,7 +33,7 @@ def arduino_cli() -> Path:
     env = os.environ.get("ESPSIM_ARDUINO_CLI")
     if env:
         return Path(env)
-    local = TOOLS / "bin" / "arduino-cli"
+    local = TOOLS / "bin" / f"arduino-cli{EXE}"
     if local.exists():
         return local
     found = shutil.which("arduino-cli")

@@ -43,10 +43,7 @@ if [ ! -f tools/arduino-cli.yaml ]; then
 fi
 $A core update-index >/dev/null
 $A core install "esp32:esp32@$CORE_VERSION"
-$A lib install "Adafruit GFX Library" "Adafruit ILI9341" "Adafruit SSD1306" "Adafruit ST7735 and ST7789 Library" \
-  "Adafruit NeoPixel" "LiquidCrystal I2C" "Adafruit BME280 Library" "Adafruit BMP280 Library" "Adafruit MPU6050" \
-  "DHT sensor library" "Adafruit Unified Sensor" "OneWire" "DallasTemperature" "XPT2046_Touchscreen" "Adafruit FT6206 Library" "MD_MAX72XX" "TM1637" "AccelStepper" "ESP32Encoder" "Keypad" "Adafruit TCA8418" "Adafruit MAX1704X" \
-  "BH1750" "Adafruit SHT31 Library" "Adafruit AHTX0" "RTClib" "Adafruit INA219" "Adafruit ADS1X15" "Adafruit MCP4725" "Adafruit PCF8574" "IRremote" "HX711" "Adafruit MCP23017 Arduino Library" "Adafruit PWM Servo Driver Library" "Sensirion I2C SCD4x" "Adafruit GC9A01A" "SparkFun MAX3010x Pulse and Proximity Sensor Library" >/dev/null
+grep -v "^#" tools/arduino-libraries.txt | tr "\n" "\0" | xargs -0 $A lib install >/dev/null
 
 step "Optional tools"
 command -v mcopy >/dev/null && echo "mtools: ok (SD card files)" || echo "mtools: missing - install it to edit SD card images (apt install mtools)"

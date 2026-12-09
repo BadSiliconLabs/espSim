@@ -531,6 +531,8 @@ class Project:
             with open(tmp, "wb") as f:                          # leaves a blank, unformatted sd.img behind
                 f.truncate(size)
             mkfs = shutil.which("mkfs.fat") or shutil.which("mkfs.vfat") or "/sbin/mkfs.fat"
+            if os.name == "nt":
+                raise RuntimeError("SD card images are not available on Windows yet (they need mkfs.fat and mtools)")
             try:
                 subprocess.run([mkfs, "-F", "32" if size >= (256 << 20) else "16", "-n", "ESPSIM", str(tmp)],
                                check=True, capture_output=True, stdin=subprocess.DEVNULL, timeout=120)

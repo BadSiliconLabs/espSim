@@ -97,13 +97,13 @@ def addr2line_for(chip: str) -> Path | None:
     name = {"esp32": "xtensa-esp32-elf-addr2line", "s3": "xtensa-esp32s3-elf-addr2line", "s2": "xtensa-esp32s2-elf-addr2line"}.get(
         chip, "riscv32-esp-elf-addr2line")
     for base in (paths.TOOLS / "arduino15" / "packages" / "esp32" / "tools", paths.TOOLS / "espressif" / "tools"):
-        hits = sorted(base.glob(f"*/*/bin/{name}")) + sorted(base.glob(f"*/*/*/bin/{name}"))
+        hits = sorted(base.glob(f"*/*/bin/{name}{paths.EXE}")) + sorted(base.glob(f"*/*/*/bin/{name}{paths.EXE}"))
         if hits:
             return hits[-1]
     generic = "xtensa-esp-elf-addr2line" if chip in ("esp32", "s3", "s2") else None
     if generic:
         for base in (paths.TOOLS / "arduino15" / "packages" / "esp32" / "tools",):
-            hits = sorted(base.glob(f"*/*/bin/{generic}"))
+            hits = sorted(base.glob(f"*/*/bin/{generic}{paths.EXE}"))
             if hits:
                 return hits[-1]
     return None

@@ -86,6 +86,9 @@ class IdfBuilder:
         """The environment export.sh sets up, captured once."""
         if self._env is None:
             import os
+            if os.name == "nt":
+                raise RuntimeError("ESP-IDF projects are not available on Windows yet: use Arduino or MicroPython "
+                                   "projects, or Linux (WSL2 works) for ESP-IDF")
             # a temporary folder of our own: export.sh's activation writes to $TMPDIR/esp_idf_activate_$USER,
             # which another user (root, a CI runner) may already own in a shared /tmp
             tmp = self.tools_path / "tmp"
