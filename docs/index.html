@@ -79,9 +79,10 @@
         <p class="lede">Develop ESP32 projects without the board on your desk. Wire the circuit, write the firmware and press Run: <strong>your real, unmodified firmware</strong> runs on an emulated chip, with displays, LEDs, buttons, sensors and radios that react. Then flash the same build to the real board.</p>
       </header>
 
-      <div class="tabwidget" data-tabs>
+      <div class="tabwidget" id="demo" data-tabs>
         <div class="tabbar" role="tablist" aria-label="espSim tabs">
-          <button role="tab" id="t-circuit" aria-controls="p-shot" aria-selected="true" data-src="images/circuit.png" data-w="1920" data-h="1080" data-alt="The circuit view: an ESP32-S3 board wired to a TFT, an OLED, an LCD, NeoPixels, a potentiometer, a servo, a button and an LED, all live" data-cap="Circuit: the board and its parts, live while the firmware runs. Click buttons, drag the knob, touch the screen."><svg class="ic"><use href="site/icons.svg#i-circuit-resistor"/></svg>Circuit</button>
+          <button role="tab" id="t-demo" aria-controls="p-shot" aria-selected="true" data-video="1" data-cap="Demo, 71 s, recorded from the app as it is: a circuit running its sketch, the analyzer and the code, espOS typed on its handheld, MicroPython."><svg class="ic"><use href="site/icons.svg#i-player-play"/></svg>Demo</button>
+          <button role="tab" id="t-circuit" aria-controls="p-shot" aria-selected="false" data-src="images/circuit.png" data-w="1920" data-h="1080" data-alt="The circuit view: an ESP32-S3 board wired to a TFT, an OLED, an LCD, NeoPixels, a potentiometer, a servo, a button and an LED, all live" data-cap="Circuit: the board and its parts, live while the firmware runs. Click buttons, drag the knob, touch the screen."><svg class="ic"><use href="site/icons.svg#i-circuit-resistor"/></svg>Circuit</button>
           <button role="tab" id="t-code" aria-controls="p-shot" aria-selected="false" data-src="images/code.png" data-w="1600" data-h="1000" data-alt="The Code tab: the sketch in the editor and the console below" data-cap="Code: the sketch with highlighting, build errors in place, and the serial console."><svg class="ic"><use href="site/icons.svg#i-code"/></svg>Code</button>
           <button role="tab" id="t-analyzer" aria-controls="p-shot" aria-selected="false" data-src="images/analyzer.png" data-w="1600" data-h="1000" data-alt="The Analyzer tab: digital lanes, bus lanes, analog plots and decoded I2C transactions" data-cap="Analyzer: every GPIO edge and bus transaction, named after its part and decoded (UART, I2C, SPI, 1-Wire)."><svg class="ic"><use href="site/icons.svg#i-wave-square"/></svg>Analyzer</button>
           <button role="tab" id="t-browser" aria-controls="p-shot" aria-selected="false" data-src="images/browser.png" data-w="1600" data-h="1000" data-alt="The Browser tab showing the firmware's own web page" data-cap="Browser: the firmware's web server, reached through a port forward, with DevTools."><svg class="ic"><use href="site/icons.svg#i-world"/></svg>Browser</button>
@@ -89,10 +90,14 @@
           <button role="tab" id="t-system" aria-controls="p-shot" aria-selected="false" data-src="images/system.png" data-w="2208" data-h="900" data-alt="Two boards side by side: the sensor board's knob value shows on the display board's OLED" data-cap="Systems: two boards wired TX to RX, each in its own window. ESP-NOW, Wi-Fi and LoRa work between boards too."><svg class="ic"><use href="site/icons.svg#i-antenna-bars-5"/></svg>Systems</button>
           <button role="tab" id="t-espos" aria-controls="p-shot" aria-selected="false" data-src="images/espos.png" data-w="1920" data-h="1080" data-alt="espOS running in espSim: a shell on a 320x240 display with three keypads, a battery, an SD card, LoRa and GPS" data-cap="Big projects run too: espOS, a handheld operating system (a separate project), with its keyboard, battery, SD card, LoRa and GPS."><svg class="ic"><use href="site/icons.svg#i-keyboard"/></svg>espOS</button>
         </div>
-        <div class="tabpage" id="p-shot" role="tabpanel" aria-labelledby="t-circuit">
-          <img id="shot" src="images/circuit.png" width="1920" height="1080" alt="The circuit view: an ESP32-S3 board wired to a TFT, an OLED, an LCD, NeoPixels, a potentiometer, a servo, a button and an LED, all live">
+        <div class="tabpage" id="p-shot" role="tabpanel" aria-labelledby="t-demo">
+          <video id="demovid" controls muted playsinline preload="metadata" poster="site/poster.jpg" width="1920" height="1080">
+            <source src="promo/espSim-demo.mp4" type="video/mp4">
+            <a href="promo/espSim-demo.mp4">Download the demo video (MP4)</a>
+          </video>
+          <a id="shotlink" href="images/circuit.png" hidden><img id="shot" src="images/circuit.png" width="1920" height="1080" alt="The circuit view: an ESP32-S3 board wired to a TFT, an OLED, an LCD, NeoPixels, a potentiometer, a servo, a button and an LED, all live" loading="lazy"></a>
         </div>
-        <p class="tabcap" id="shotcap" aria-live="polite">Circuit: the board and its parts, live while the firmware runs. Click buttons, drag the knob, touch the screen.</p>
+        <p class="tabcap" id="shotcap" aria-live="polite">Demo, 71 s, recorded from the app as it is: a circuit running its sketch, the analyzer and the code, espOS typed on its handheld, MicroPython.</p>
       </div>
     </main>
 
@@ -205,30 +210,40 @@ tick 5 pot=1779
   <section id="boards" class="block">
     <h2>Boards that boot ready to use</h2>
     <p class="note">File &gt; New project, pick a preset, press Run. Each one comes wired the way the real board is.</p>
-    <div class="boards">
-      <ul class="partlist" aria-label="Board presets">
-        <li><b>M5Stack Cardputer</b><span>StampS3, ST7789, 56-key matrix</span></li>
-        <li><b>M5Stack Cardputer-Adv</b><span>TCA8418 keyboard controller</span></li>
-        <li><b>LilyGO T-Deck</b><span>ST7789, I2C keyboard, trackball</span></li>
-        <li><b>LilyGO T-Display S3</b><span>ST7789 on an 8-bit parallel bus</span></li>
-        <li><b>Espressif ESP32-S3-BOX-3</b><span>320x240 display, BOOT button</span></li>
-        <li><b>Cheap Yellow Display</b><span>ILI9341, touch, RGB LED, light sensor</span></li>
-        <li><b>Heltec WiFi LoRa 32 V3</b><span>SSD1306, SX1262 LoRa radio</span></li>
-        <li><b>Seeed XIAO ESP32-S3</b><span>8 MB PSRAM, user LED</span></li>
-      </ul>
-      <a class="frame" href="images/presets.png"><img src="images/presets.png" width="1592" height="2270" loading="lazy" alt="The eight board presets, each running its demo sketch"></a>
+    <div class="cards">
+      <figure class="card">
+        <a href="images/presets/cardputer.png"><img src="images/presets/cardputer.png" loading="lazy" alt="The M5Stack Cardputer preset running: its board and parts on the circuit canvas"></a>
+        <figcaption><b>M5Stack Cardputer</b><span>StampS3, 135x240 ST7789, 56-key matrix</span><code>cardputer</code></figcaption>
+      </figure>
+      <figure class="card">
+        <a href="images/presets/cardputer-adv.png"><img src="images/presets/cardputer-adv.png" loading="lazy" alt="The M5Stack Cardputer-Adv preset running: its board and parts on the circuit canvas"></a>
+        <figcaption><b>M5Stack Cardputer-Adv</b><span>TCA8418 keyboard controller</span><code>cardputer-adv</code></figcaption>
+      </figure>
+      <figure class="card">
+        <a href="images/presets/t-deck.png"><img src="images/presets/t-deck.png" loading="lazy" alt="The LilyGO T-Deck preset running: its board and parts on the circuit canvas"></a>
+        <figcaption><b>LilyGO T-Deck</b><span>320x240 ST7789, I2C keyboard, trackball</span><code>t-deck</code></figcaption>
+      </figure>
+      <figure class="card">
+        <a href="images/presets/t-display-s3.png"><img src="images/presets/t-display-s3.png" loading="lazy" alt="The LilyGO T-Display S3 preset running: its board and parts on the circuit canvas"></a>
+        <figcaption><b>LilyGO T-Display S3</b><span>ST7789 on an 8-bit parallel bus</span><code>t-display-s3</code></figcaption>
+      </figure>
+      <figure class="card">
+        <a href="images/presets/s3-box-3.png"><img src="images/presets/s3-box-3.png" loading="lazy" alt="The Espressif ESP32-S3-BOX-3 preset running: its board and parts on the circuit canvas"></a>
+        <figcaption><b>Espressif ESP32-S3-BOX-3</b><span>320x240 ILI9342C, BOOT button</span><code>s3-box-3</code></figcaption>
+      </figure>
+      <figure class="card">
+        <a href="images/presets/cyd.png"><img src="images/presets/cyd.png" loading="lazy" alt="The Cheap Yellow Display preset running: its board and parts on the circuit canvas"></a>
+        <figcaption><b>Cheap Yellow Display</b><span>ILI9341, XPT2046 touch, RGB LED, light sensor</span><code>cyd</code></figcaption>
+      </figure>
+      <figure class="card">
+        <a href="images/presets/heltec-v3.png"><img src="images/presets/heltec-v3.png" loading="lazy" alt="The Heltec WiFi LoRa 32 V3 preset running: its board and parts on the circuit canvas"></a>
+        <figcaption><b>Heltec WiFi LoRa 32 V3</b><span>SSD1306, SX1262 LoRa radio</span><code>heltec-v3</code></figcaption>
+      </figure>
+      <figure class="card">
+        <a href="images/presets/xiao-s3.png"><img src="images/presets/xiao-s3.png" loading="lazy" alt="The Seeed XIAO ESP32-S3 preset running: its board and parts on the circuit canvas"></a>
+        <figcaption><b>Seeed XIAO ESP32-S3</b><span>8 MB PSRAM, user LED, BOOT button</span><code>xiao-s3</code></figcaption>
+      </figure>
     </div>
-  </section>
-
-  <section id="demo" class="block">
-    <h2>71 seconds of espSim</h2>
-    <div class="frame video">
-      <video controls muted playsinline preload="metadata" poster="site/poster.jpg">
-        <source src="promo/espSim-demo.mp4" type="video/mp4">
-        <a href="promo/espSim-demo.mp4">Download the demo video (MP4)</a>
-      </video>
-    </div>
-    <p class="note">Recorded from the app as it is: a circuit running its sketch, the analyzer and the code, espOS typed on its handheld, MicroPython.</p>
   </section>
 
   <section id="get" class="block">
