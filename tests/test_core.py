@@ -605,7 +605,8 @@ def test_start_sh_goes_on_without_espos():
     block = text[text.index("# espOS is optional"):]
     block = block[:block.index("\nfi\n") + 4]
     assert "git submodule update --init examples/espos" in block
-    assert "if ! GIT_TERMINAL_PROMPT=0 timeout 120 git submodule update" in block      # a failure is caught
+    assert "if ! GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=never timeout 120 git submodule update" in block   # caught
+    assert "touch .espsim-no-espos" in block and "[ ! -f .espsim-no-espos ]" in block    # tried once, not at every start
 
 
 def test_espsim_runs_without_sound(monkeypatch):
