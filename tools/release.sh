@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Make an espSim release: the version in espsim/__init__.py, a release commit and tag, the source archive
-# (espSim-VERSION.tar.xz, with espOS in examples/espos when it is checked out) with its SHA-256, and a GitHub release
+# (espSim-VERSION.tar.xz, without espOS: a separate, private project) with its SHA-256, and a GitHub release
 # on this repository with the notes from CHANGELOG.md's section for the version.
 #
 #   tools/release.sh 0.2.0             all of it (needs a clean tree on master, gh logged in)
 #   tools/release.sh 0.2.0 --dry-run   only the archive, in dist/ (nothing committed, tagged, pushed or published)
+#   tools/release.sh 0.2.0 --dry-run --with-espos   the same with espOS in it, for your own use only
 #
 # The archive is what start.sh sets up: the first run installs the toolchains and builds the engine.
 set -euo pipefail
@@ -12,10 +13,17 @@ ROOT="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
 cd "$ROOT"
 # espSim's own Rust (start.sh installs it there), for the prebuilt engine
 [ -x tools/rust/cargo/bin/cargo ] && export RUSTUP_HOME="$ROOT/tools/rust/rustup" CARGO_HOME="$ROOT/tools/rust/cargo" PATH="$ROOT/tools/rust/cargo/bin:$PATH"
-VERSION="${1:-}"; DRY=0
-[ "${2:-}" = "--dry-run" ] && DRY=1
+VERSION="${1:-}"; DRY=0; WITH_ESPOS=0
+for a in "${@:2}"; do
+  case "$a" in
+    --dry-run) DRY=1 ;;
+    --with-espos) WITH_ESPOS=1 ;;     # espOS is a separate, private project: only in an archive you keep yourself
+    *) echo "unknown option: $a"; exit 2 ;;
+  esac
+done
+[ "$WITH_ESPOS" = 1 ] && [ "$DRY" = 0 ] && { echo "--with-espos only with --dry-run: published espSim releases never carry espOS"; exit 2; }
 if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-  echo "usage: tools/release.sh X.Y.Z [--dry-run]"; exit 2
+  echo "usage: tools/release.sh X.Y.Z [--dry-run [--with-espos]]"; exit 2
 fi
 TAG="v$VERSION"
 NAME="espSim-$VERSION"
@@ -45,12 +53,12 @@ fi
 rm -rf "$DIST/$NAME" && mkdir -p "$DIST"
 REF=$([ "$DRY" = 0 ] && echo "$TAG" || echo HEAD)
 git archive --format=tar --prefix="$NAME/" "$REF" | tar -x -C "$DIST"
-if [ -e examples/espos/.git ] && [ -n "$(ls -A examples/espos 2>/dev/null)" ]; then
+if [ "$WITH_ESPOS" = 1 ] && [ -e examples/espos/.git ] && [ -n "$(ls -A examples/espos 2>/dev/null)" ]; then
   sub=$(git ls-tree "$REF" examples/espos | awk '{print $3}')
   (cd examples/espos && git archive --format=tar --prefix="$NAME/examples/espos/" "$sub") | tar -x -C "$DIST"
   echo "espOS included (examples/espos at ${sub:0:12})"
 else
-  echo "espOS not checked out: the archive has espSim's own examples only"
+  echo "espOS left out (a separate, private project): the archive has espSim's own examples"
 fi
 rm -f "$DIST/$NAME/.gitmodules"                   # an archive is no git checkout: start.sh does not fetch anything
 # the engine, prebuilt: whoever unpacks it needs no Rust (glibc 2.34 or newer: Ubuntu 22.04, Debian 12 and later)

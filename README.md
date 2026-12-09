@@ -39,7 +39,7 @@ A 71-second demo: [docs/promo/espSim-demo.mp4](docs/promo/espSim-demo.mp4). Pict
 | --- | --- |
 | ![The code editor](docs/images/code.png) **Code:** the sketch, build errors in place, the console. | ![The logic analyzer](docs/images/analyzer.png) **Analyzer:** every GPIO edge and bus transaction, decoded. |
 | ![The browser tab](docs/images/browser.png) **Browser:** the firmware's own web server, in the app. | ![MicroPython in the dark theme](docs/images/micropython.png) **MicroPython**, and a dark theme. |
-| ![espOS](docs/images/espos.png) **espOS**, a whole handheld operating system, runs in it (an example). | ![Two boards](docs/images/system.png) **Systems:** two boards wired TX to RX, each in its window. |
+| ![espOS](docs/images/espos.png) **espOS**, a whole handheld operating system (a separate project), runs in it. | ![Two boards](docs/images/system.png) **Systems:** two boards wired TX to RX, each in its window. |
 
 ![The board presets](docs/images/presets.png)
 
@@ -59,7 +59,7 @@ Then pick an example on the start page (or File > New project > a template) and 
 Linux (x86_64 or arm64). Needs `python3` (3.11+), `git`, `curl`, a C toolchain and optionally `ffmpeg`.
 
 The quickest way: `./start.sh` installs what is missing (system packages through apt, dnf, pacman or zypper, then everything below) on its first
-run and starts the app on its start page (espOS is among the examples when the repository can fetch it, `./start.sh examples/espos` opens it directly; espSim starts the same without it); later runs rebuild what changed in the engine (a second or two when
+run and starts the app on its start page (with your own projects, the examples and the board presets); later runs rebuild what changed in the engine (a second or two when
 nothing did) and start it. To update, unpack a new package over the folder (or `git pull --recurse-submodules`) and run
 `./start.sh` again: the installed toolchains are kept. `./espsim.sh doctor` checks an installation: Python and its packages, the
 engine (built, and current with its sources), ROMs, arduino-cli and the ESP32 core, GDB, mtools, ffmpeg, a display,
@@ -304,19 +304,11 @@ while it runs; when stopped they set the start values. Each sensor tile shows ho
 Clicking a display that has a touch controller touches it. `examples/sensors` uses all sensors with their usual
 Arduino libraries. `examples/motion` uses the LED drivers, the encoder and both steppers.
 
-`examples/espos` is [espOS](https://github.com/BadSiliconLabs/espOS), included as a git submodule (clone espSim with
-`--recurse-submodules`, or run `git submodule update --init`; `./start.sh` does it for you). It is a small operating environment on an ESP32-S3 N16R8 (8 MB PSRAM): a TFT, an SD card, and a QWERTY
-keyboard made of three 4x4 keypads behind a TCA8418 I2C keypad controller, a rotary encoder as a scroll wheel, a
-power button (deep sleep, woken by the button) and a LiPo cell behind a TP4056 charger, measured by a MAX17048 fuel gauge (status bar, `battery`
-command and app, low-battery warnings, power-off when empty). It has a shell (serial and keyboard, colours, history, TAB
-completion, `cd`, pipes `|` and redirection `>`/`>>` with `grep head tail wc sort uniq tee less`, a 300-line scrollback
-on the wheel), a manual (`man`: guide, shell, apps and developer pages), settings (`settings` app, `config`: brightness, time zone,
-screen timeout, idle power-off), a low-power screen saver (`saver`: a dim clock or stars that puts the screen back exactly as
-it was, read from the display over MISO), screenshots to the SD card (`shot`, FN+ESC in any app), UTF-8 text (accents, Greek, Cyrillic, box drawing; FN+SPACE
-types accented letters), a file server for a PC browser that is also a WebDAV network drive (`/dav`: Windows, macOS, Linux, rclone) (`serve on`; espSim forwards http://localhost:8088/), files on the SD card (`/sd`) and in flash (`/flash`, LittleFS), Wi-Fi with NTP time, and
-**apps**: Lua 5.4 scripts in `/sd/apps` with an API for the screen, keyboard, files and network
-(`examples/espos/APPS.md`). It ships a launcher, file manager, text editor, graphing calculator, Wi-Fi manager, web
-browser, notes, clock, paint, games (tet, snake, breakout, mines, 2048, boxes, sudoku), LoRa mesh messages, GPS, a Lua console, a hex viewer, a system monitor, a nano-style editor and a pager.
+`examples/espos` is the place of **espOS**, a separate project by Bad Silicon Labs that is not public: a small
+operating environment for an ESP32-S3 handheld (a TFT, an SD card, a QWERTY keyboard behind a TCA8418, a rotary
+encoder, a LiPo cell with a charger and a fuel gauge, LoRa and GPS), with a shell, a manual, Lua apps, mail, Wi-Fi and
+games. It was developed in espSim, which is why it appears in the pictures and in some tests (they skip without it).
+espSim's releases and this repository do not include it; espSim works the same without it.
 
 SD card images can be seeded from a project folder (`seed` on the `sd_card` part), browsed and changed in the app
 (Properties of the card: *Files on the card...*) and over MCP (`sd_list`, `sd_read`, `sd_write`, `sd_delete`); writes
@@ -454,7 +446,7 @@ boards' network addresses), `on_board` (any board method: wait_serial, press, se
 ## Headless runs (CI, scripts)
 
 ```sh
-./espsim.sh run examples/espos --expect "espOS ready" --timeout 20             # exit 0 when seen
+./espsim.sh run examples/kitchen_sink --expect "tick 5" --timeout 20          # exit 0 when seen
 ./espsim.sh run myproject --expect "PASS" --fail "FAIL|ERROR" --junit report.xml --screenshot board.png
 ```
 

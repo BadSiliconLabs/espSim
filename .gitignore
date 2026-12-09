@@ -16,6 +16,7 @@ captures/
 tools/esp-idf/
 tools/espressif/
 .espsim-setup-done
+.espsim-no-espos
 tools/rust/
 dist/
 tools/micropython/

@@ -148,11 +148,12 @@ if [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ]; then
 fi
 # espOS is optional: fetch it when it is missing and reachable, never stop over it (no git, no access to the
 # private repository, offline, or a release archive without the submodule)
-if [ -f .gitmodules ] && [ ! -e examples/espos/sketch ] && command -v git >/dev/null 2>&1 \
+if [ -f .gitmodules ] && [ ! -e examples/espos/sketch ] && [ ! -f .espsim-no-espos ] && command -v git >/dev/null 2>&1 \
    && git rev-parse --git-dir >/dev/null 2>&1; then
   say "Fetching espOS (examples/espos, optional)"
-  if ! GIT_TERMINAL_PROMPT=0 timeout 120 git submodule update --init examples/espos >/dev/null 2>&1; then
-    echo "(espOS not fetched: no access or offline. espSim works without it; the other examples are all there.)"
+  if ! GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=never timeout 120 git submodule update --init examples/espos >/dev/null 2>&1; then
+    echo "(espOS is a separate project that is not public: not fetched. espSim works the same without it.)"
+    touch .espsim-no-espos                    # not tried again; delete this file to try once more
   fi
 fi
 if [ -n "$PROJECT" ]; then
