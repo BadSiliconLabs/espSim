@@ -3,8 +3,14 @@
 Each release is on the repository's Releases page as `espSim-VERSION.tar.xz` (with its SHA-256): unpack it and run
 `./start.sh`, which installs what is missing on the first run. `tools/release.sh VERSION` makes one.
 
-## Unreleased
+## 0.6.0 (2026-12-09), open beta
 
+espSim is public, in open beta: the current versions are not finished, features are still changing and there will be
+bugs. Please report them in Issues.
+
+- **A website** (https://badsiliconlabs.github.io/espSim/), drawn like the app, with the promo video.
+- The release archive leaves out espOS (a separate project); `start.sh` tries once to fetch it and goes on without.
+- Fixed: a long start-up step in the status bar was drawn over the project's labels; it is elided now.
 - **MicroPython on a real board:** Flash to board writes MicroPython's firmware, then the project's files over the
   serial port; a file system left by other firmware is formatted first, and an existing one is kept.
 - Fixed: the status bar crashed after an ESP-IDF build (no RAM figure) and named MicroPython projects "Arduino";
