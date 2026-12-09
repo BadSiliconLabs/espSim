@@ -124,7 +124,7 @@
           <dt>Projects</dt><dd>Arduino, ESP-IDF, MicroPython</dd>
           <dt>Parts</dt><dd>76, in 10 groups</dd>
           <dt>Presets</dt><dd>8 boards, ready to run</dd>
-          <dt>Runs on</dt><dd>Linux, x86_64 and arm64</dd>
+          <dt>Runs on</dt><dd>Linux and Windows (beta)</dd>
           <dt>Agents</dt><dd>MCP server, the whole app as tools</dd>
           <dt>Licence</dt><dd>PolyForm Noncommercial 1.0.0</dd>
         </dl>
@@ -263,13 +263,13 @@ tick 5 pot=1779
     <h2>Get espSim</h2>
     <div class="get">
       <ol class="steps">
-        <li><b>Download</b> the latest <a href="https://github.com/BadSiliconLabs/espSim/releases/latest">release</a> (<code>espSim-VERSION.tar.xz</code>) or clone the repository.</li>
-        <li><b>Unpack it and run</b> <code>./start.sh</code>. The first run installs what is missing (Python packages, the ESP32 toolchain, the Arduino core), all inside the folder.</li>
+        <li><b>Download</b> the latest <a href="https://github.com/BadSiliconLabs/espSim/releases/latest">release</a>: <code>espSim-VERSION.tar.xz</code> for Linux, <code>espSim-VERSION-windows.zip</code> for Windows.</li>
+        <li><b>Unpack it and start it:</b> <code>./start.sh</code> on Linux, a double-click on <code>start.bat</code> on Windows (with <a href="https://www.python.org/downloads/">Python 3.11+</a> installed). The first start installs what is missing (Python packages, the ESP32 toolchain, the Arduino core), all inside the folder.</li>
         <li><b>Pick an example</b> on the start page, or File &gt; New project with a template, and press <b>Run</b> (F5).</li>
       </ol>
       <dl class="form req">
-        <dt>System</dt><dd>Linux, x86_64 or arm64</dd>
-        <dt>Needs</dt><dd>python3 3.11+, git, curl, a C toolchain</dd>
+        <dt>System</dt><dd>Linux (x86_64, arm64) or Windows 10/11 (beta)</dd>
+        <dt>Needs</dt><dd>Python 3.11+ (Linux: also git, curl, a C toolchain)</dd>
         <dt>Optional</dt><dd>ffmpeg (video), mtools (SD cards)</dd>
         <dt>Check</dt><dd><code>./espsim.sh doctor</code></dd>
       </dl>

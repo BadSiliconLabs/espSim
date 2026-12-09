@@ -57,6 +57,7 @@ jobs:
       - name: The app opens a project and runs it (offscreen)
         env:
           QT_QPA_PLATFORM: offscreen
+          QT_QPA_FONTDIR: C:\Windows\Fonts
         run: .venv\Scripts\python.exe tools\ci_gui_check.py examples\kitchen_sink windows-app.png
       - uses: actions/upload-artifact@v4
         if: always()
@@ -87,4 +88,21 @@ jobs:
                       z.write(f, f.relative_to("stage").as_posix())
           PY
           sha256sum "$NAME.zip" > "$NAME.zip.sha256"
-          gh release upload "$TAG" "$NAME.zip" "$NAME.zip.sha256" --clobber
+          echo "NAME=$NAME" >> "$GITHUB_ENV"
+      - name: Test the zip as a user gets it (unzipped fresh, its own setup, a sketch run)
+        if: ${{ inputs.release != '' }}
+        shell: cmd
+        run: |
+          mkdir %RUNNER_TEMP%\fresh
+          tar -xf %NAME%.zip -C %RUNNER_TEMP%\fresh
+          cd /d %RUNNER_TEMP%\fresh\%NAME%
+          python tools\setup.py || exit /b 1
+          call espsim.bat doctor
+          call espsim.bat run examples\kitchen_sink --expect "tick 5" --timeout 40 || exit /b 1
+      - name: Attach the zip to the release
+        if: ${{ inputs.release != '' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release }}
+        run: gh release upload "$TAG" "$NAME.zip" "$NAME.zip.sha256" --clobber
