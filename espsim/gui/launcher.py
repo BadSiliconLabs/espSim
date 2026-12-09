@@ -26,8 +26,8 @@ def _describe_project(root: Path) -> tuple[str, str]:
     except ValueError:
         board = data.get("board", "")
     sketch = root / data.get("sketch", "sketch")
-    line = ""
-    for f in sorted(sketch.glob("*.ino")) + sorted(sketch.glob("main/*.c")):
+    line = data.get("description", "")
+    for f in [] if line else sorted(sketch.glob("*.ino")) + sorted(sketch.glob("main/*.c")):
         for raw in f.read_text(errors="replace").splitlines()[:5]:
             m = re.match(r"\s*//\s*(.+)", raw)
             if m:

@@ -645,10 +645,10 @@ def apply_template(proj, name: str) -> None:
         code = NEOPIXEL.replace("DIN_PIN", str(din)).replace("SIG_PIN", str(adc))
     elif name == "heltec-v3":
         proj.add_part("ssd1306", {"sda": 17, "scl": 18}, "oled", x=420, y=40)
-        proj.add_part("button", {"io": 0}, "prg", x=420, y=180)
-        proj.add_part("led", {"a": 35}, "led", x=560, y=180)
+        proj.add_part("button", {"io": 0}, "prg", x=420, y=250)
+        proj.add_part("led", {"a": 35}, "led", x=560, y=250)
         proj.part("led")["color"] = "#ffffff"
-        proj.add_part("sx1262", {"sclk": 9, "mosi": 10, "miso": 11, "cs": 8, "rst": 12, "busy": 13, "dio1": 14}, "lora", x=700, y=40)
+        proj.add_part("sx1262", {"sclk": 9, "mosi": 10, "miso": 11, "cs": 8, "rst": 12, "busy": 13, "dio1": 14}, "lora", x=780, y=40)
         code = HELTEC_V3
     elif name == "t-deck":
         proj.add_part("st7789", {"sclk": 40, "mosi": 41, "miso": 38, "cs": 12, "dc": 11, "bl": 42}, "tft", x=420, y=40)
@@ -691,7 +691,7 @@ def apply_template(proj, name: str) -> None:
         code = T_DISPLAY_S3
     elif name == "s3-box-3":
         proj.add_part("ili9341", {"sclk": 7, "mosi": 6, "cs": 5, "dc": 4, "rst": 48, "bl": 47}, "lcd", x=420, y=40)
-        proj.add_part("button", {"io": 0}, "boot", x=740, y=40)
+        proj.add_part("button", {"io": 0}, "boot", x=800, y=40)
         code = S3_BOX_3
     elif name == "xiao-s3":
         proj.add_part("led", {"a": 21}, "user_led", x=420, y=40)
@@ -700,11 +700,11 @@ def apply_template(proj, name: str) -> None:
         code = XIAO_S3
     elif name == "cyd":
         proj.add_part("ili9341", {"sclk": 14, "mosi": 13, "miso": 12, "cs": 15, "dc": 2, "bl": 21}, "tft", x=420, y=40)
-        proj.add_part("xpt2046", {"sclk": 25, "mosi": 32, "miso": 39, "cs": 33, "irq": 36}, "touch", x=740, y=40)
+        proj.add_part("xpt2046", {"sclk": 25, "mosi": 32, "miso": 39, "cs": 33, "irq": 36}, "touch", x=800, y=40)
         proj.part("touch")["display"] = "tft"
-        proj.add_part("rgb_led", {"r": 4, "g": 16, "b": 17}, "rgb", x=740, y=160)
+        proj.add_part("rgb_led", {"r": 4, "g": 16, "b": 17}, "rgb", x=800, y=160)
         proj.part("rgb")["common"] = "anode"
-        proj.add_part("ldr", {"sig": 34}, "light", x=740, y=260)
+        proj.add_part("ldr", {"sig": 34}, "light", x=800, y=260)
         code = CYD
     elif name == "webserver":
         proj.add_part("led", {"a": 5}, "led1", x=420, y=40)

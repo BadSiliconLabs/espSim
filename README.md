@@ -1,13 +1,55 @@
 # espSim
 
-A local desktop suite for developing ESP32 projects from start to finish against a simulation:
-wire the circuit, write the firmware, build, run it on an emulated chip with live displays and
-signals, inspect its web pages, analyze its pins, then flash the same build to the real board.
-Everything a user can do in the window, an LLM agent can do through MCP, while the user watches.
+**Develop ESP32 projects without the hardware on your desk.** Wire the circuit, write the firmware, build it, and
+run it on an emulated chip: the real, unmodified firmware, with live displays, LEDs, buttons, sensors, Wi-Fi and
+radios. Watch its pins in a logic analyzer, open its web pages, step through it in a debugger, then flash the
+same build to the real board. Everything you can do in the window, an AI agent can do too (MCP), while you watch.
 
-Chips: ESP32-S3, classic ESP32 and ESP32-C3. Frameworks: Arduino and ESP-IDF.
+![espSim running a sketch with a TFT, an OLED, an LCD, NeoPixels, a servo and a potentiometer](docs/images/circuit.png)
 
-![The circuit view with a simulation running](docs/screenshot-circuit.png)
+- **Real firmware, emulated chip:** ESP32-S3, classic ESP32, ESP32-C3 and ESP32-C6. Arduino, ESP-IDF and
+  MicroPython projects.
+- **70+ parts that react:** TFT and OLED displays, LCDs, NeoPixels, servos, motors, keypads and keyboards, sensors (I2C,
+  SPI, 1-Wire, analog), an SD card, GPS, an I2S speaker you hear, an SX1262 LoRa radio.
+- **Board presets** that boot ready to use: M5Stack Cardputer and Cardputer-Adv, LilyGO T-Deck and T-Display S3,
+  ESP32-S3-BOX-3, the Cheap Yellow Display, Heltec WiFi LoRa 32 V3, Seeed XIAO ESP32-S3.
+- **Several boards at once,** talking over UART, ESP-NOW, Wi-Fi or LoRa.
+- **See inside:**
+  - a logic analyzer with UART, I2C, SPI and 1-Wire decoding;
+  - hardware bus transactions;
+  - a debugger (breakpoints, stepping, variables) and a GDB server for VS Code;
+  - a profiler with line coverage;
+  - decoded crash backtraces.
+- **Change time:**
+  - run at x0.1 to x10;
+  - step in milliseconds;
+  - save a state and rewind;
+  - inject faults (brown-out, weak Wi-Fi, a dead I2C chip, a failing SD card).
+- **Check the circuit before you solder:** pin conflicts, strapping pins, 5 V parts on 3.3 V pins, missing pull-ups,
+  pin current.
+- **Test it:** headless runs for CI (`./espsim.sh run --expect REGEX`), recorded tests with screen checks.
+- **Then the real thing:** flash to the board over USB, with its files kept, and use the serial monitor.
+- **For agents:** an MCP server with the whole app as tools (build, wire, run, press buttons, read displays, measure
+  signals).
+
+| | |
+| --- | --- |
+| ![The code editor](docs/images/code.png) **Code:** the sketch, build errors in place, the console. | ![The logic analyzer](docs/images/analyzer.png) **Analyzer:** every GPIO edge and bus transaction, decoded. |
+| ![The browser tab](docs/images/browser.png) **Browser:** the firmware's own web server, in the app. | ![MicroPython in the dark theme](docs/images/micropython.png) **MicroPython**, and a dark theme. |
+| ![espOS](docs/images/espos.png) **espOS**, a whole handheld operating system, runs in it (an example). | ![Two boards](docs/images/system.png) **Systems:** two boards wired TX to RX, each in its window. |
+
+![The board presets](docs/images/presets.png)
+
+### Quick start
+
+```sh
+tar -xJf espSim-VERSION.tar.xz && cd espSim-VERSION   # a release (Releases on the right), or a git clone
+./start.sh                                             # installs what is missing on the first run, then starts
+```
+
+Then pick an example on the start page (or File > New project > a template) and press **Run** (F5).
+
+![The start page](docs/images/start.png)
 
 ## Install
 
@@ -50,7 +92,7 @@ back.
 | **Code** tab | The sketch and its files: highlighting, line numbers, build errors underlined with tooltips, find (Ctrl+F). Files changed on disk (by an agent) reload. The **Project** panel's right-click menu makes a new file (`sensors.h`, `sensors.cpp`), renames or deletes one (not the main sketch, whose name follows its folder) and shows the folder. |
 | **Analyzer** tab | Logic analyzer over every GPIO edge, named after the parts on the pin; hardware I2C/SPI transactions per device, decoded (register reads/writes, TFT commands by name) in lanes and a table; analog channels (pot voltages, servo angle, LED brightness, buzzer tone). Follow live or freeze, cursors (dt, 1/dt), measure frequency / duty / pulse width, decode UART / I2C / SPI, export VCD for GTKWave or PulseView. |
 | **Browser** tab | Chromium (Qt WebEngine) with DevTools. The firmware's web server is reachable through the port forwards (e.g. `8080:80`) and listed in the drop-down. |
-| **Hardware** tab | Serial ports (likely ESP32 boards first), build and flash with esptool (merged image), erase, chip info, serial monitor (Console > Device). |
+| **Hardware** tab | Serial ports (likely ESP32 boards first), build and flash with esptool (bootloader, partition table and app where the table puts them, so the board's files survive; MicroPython's firmware whole, then the project's files), erase, chip info, serial monitor (Console > Device). |
 | **Output** panel | Console (simulated UART0 + USB-Serial/JTAG, input line, line endings, timestamps), Device (real board), Build log, Problems (compiler + circuit), Activity (every action by you, the agent or a file change). |
 
 Keys: F5 run (saves, builds when needed), Shift+F5 stop, Ctrl+F5 restart, Ctrl+Shift+F5 run all boards of a system, F6 pause/resume, Ctrl+R reset (EN),
@@ -439,8 +481,8 @@ ESPSIM_FLASH_DEVICE=/dev/ttyACM0 .venv/bin/python -m pytest tests/test_flash_dev
 - Light sleep (S3) wakes on the timer, ext0/ext1, GPIO and UART; touch wake is not modelled.
 - The debug mode (the debugger, the GDB server) checks every instruction and runs much slower; the profiler costs
   about 25 % at full speed.
-- MicroPython projects are not supported yet.
-  Peripherals the engine lacks are listed by `--log-periph`; see `engine/esp32sim/docs/peripherals.md`.
+- MicroPython projects run on the ESP32-S3 (MicroPython v1.29.0); not yet on the other chips.
+- Peripherals the engine lacks are listed by `--log-periph`; see `engine/esp32sim/docs/peripherals.md`.
 - Arduino-ESP32 core 3.3.8 is the validated version. Some libraries have their own bugs: ESP32Servo 3.2.1 hangs on
   the S3 (it reads `timerCount[-1]` after taking an MCPWM timer); drive servos with `ledcAttach`/`ledcWrite`.
 - LedControl 1.0.6 does not compile for the ESP32 (it includes `avr/pgmspace.h`); use MD_MAX72XX for MAX7219.

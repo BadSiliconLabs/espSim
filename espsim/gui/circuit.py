@@ -9,7 +9,7 @@ from __future__ import annotations
 import math
 
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import (QColor, QLinearGradient, QFont, QImage, QPainter, QPainterPath, QPen,
+from PySide6.QtGui import (QColor, QFontMetricsF, QLinearGradient, QFont, QImage, QPainter, QPainterPath, QPen,
                            QTransform)
 from PySide6.QtWidgets import (QGraphicsItem, QGraphicsObject, QGraphicsPathItem, QGraphicsProxyWidget,
                                QGraphicsScene, QGraphicsView, QMenu, QSlider, QToolTip)
@@ -367,10 +367,14 @@ class PartItem(QGraphicsObject):
         p.setPen(QColor("#202020"))
         p.setFont(QFont(MONO, 8, QFont.Bold))
         title = f"{self.pid}"
+        used = QFontMetricsF(p.font()).horizontalAdvance(title)
         p.drawText(QRectF(6, 2, w - 12, 16), Qt.AlignLeft | Qt.AlignVCenter, title)
         p.setFont(QFont(MONO, 7))
         p.setPen(QColor("#707070"))
-        p.drawText(QRectF(6, 2, w - 12, 16), Qt.AlignRight | Qt.AlignVCenter, self.part.get("type", ""))
+        room = w - 12 - used - 8                          # the type at the right, only where the name leaves room
+        kind = QFontMetricsF(p.font()).elidedText(self.part.get("type", ""), Qt.ElideRight, room) if room > 24 else ""
+        if kind and kind != "\u2026":
+            p.drawText(QRectF(6, 2, w - 12, 16), Qt.AlignRight | Qt.AlignVCenter, kind)
         # terminals
         wired = self.part.get("pins", {})
         p.setFont(QFont(MONO, 7))
