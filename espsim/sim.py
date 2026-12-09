@@ -107,6 +107,8 @@ def _engine_supports(flag: str) -> bool:
 class SimSession:
     def __init__(self, firmware: Firmware, circuit_path: Path, options: SimOptions, pin_names: dict[int, str] | None = None):
         self.replaying = False                 # a saved state being replayed (run_for steps exactly)
+        import collections
+        self.lora_sent = collections.deque(maxlen=200)     # LoRa packets the SX1262 parts sent
         self.fw = firmware
         self.circuit_path = Path(circuit_path)
         self.opt = options
@@ -360,6 +362,9 @@ class SimSession:
                 self._emit("lan", bytes.fromhex(j.get("hex", "")))
             except ValueError:
                 pass
+        elif t == "lora":                                  # a LoRa packet an SX1262 part sent
+            self.lora_sent.append(j)
+            self._emit("lora", j)
         elif t == "air":                                   # an ESP-NOW frame for other boards (a system)
             try:
                 self._emit("air", bytes.fromhex(j.get("hex", "")))

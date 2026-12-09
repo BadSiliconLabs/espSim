@@ -160,7 +160,8 @@ Done so far from this list: `cardkb` (M5Stack CardKB keyboard), `max30102` (puls
       board's cdc_on_boot from boards.txt). T-Display S3 too (2026-12-09: st7789_par8, GPIO-driven; LCD_CAM i80 not modelled). Still to do:
       ESP32-S3-Box.
 - [x] Typing on a `tdeck_keyboard` from the GUI, and making a mesh node speak (a text box in the properties).
-- [ ] The SX1262 LoRa radio as a part (for the Heltec preset running real Meshtastic).
+- [x] The SX1262 LoRa radio as a part (2026-12-09: RadioLib 8 runs on it; packets between boards; on the Heltec
+      preset). Real Meshtastic firmware on it: not tried yet (it builds with PlatformIO).
 - [x] **Board pictures:** the boards as they look, not just the DevKit (2026-12-09: each board's PCB, module, USB,
       buttons and LEDs on the canvas, from its spec's `look`).
 

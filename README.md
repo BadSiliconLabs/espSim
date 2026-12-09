@@ -128,7 +128,7 @@ scan hears, which ports the console shows, and the flash and PSRAM sizes. The Co
 text to a file.
 
 Templates for a new project include board presets with their parts already wired:
-- `heltec-v3`: Heltec WiFi LoRa 32 V3, with the OLED, PRG button and LED.
+- `heltec-v3`: Heltec WiFi LoRa 32 V3, with the OLED, PRG button, LED and its SX1262 LoRa radio.
 - `cyd`: the ESP32-2432S028 "cheap yellow display", with the TFT, touch, RGB LED and light sensor.
 - `t-deck`: LilyGO T-Deck, with the ST7789, the I2C keyboard and the trackball.
 - `cardputer`: M5Stack Cardputer, with the 135x240 ST7789 and its 56-key keyboard.
@@ -213,6 +213,8 @@ puts them, never the whole-flash image: a board keeps its own files (LittleFS, S
 | `max17048` | sda, scl | Fuel gauge on a `lipo` (its `cell`): voltage, charge %, charge rate at I2C 0x36 (Adafruit_MAX1704X). |
 | `battery` | (sda, scl), (chrg), (stdby), (adc) | All-in-one module: a 1-cell LiPo with a MAX17048 fuel gauge on I2C (Adafruit_MAX1704X), TP4056-style CHRG/STDBY outputs, a divider to an ADC pin; it drains with `load_ma` and charges while USB is in (click it while running, or `set_sensor`); `speed` runs battery time faster. |
 | `tca8418` | sda, scl, (int) | I2C keypad controller (8x10): press/release event FIFO and INT (Adafruit_TCA8418). |
+| `sx1262` | sclk, mosi, miso, cs, (rst, busy, dio1) | Semtech SX1262 LoRa radio as RadioLib drives it: commands, buffer, registers, IRQs on DIO1, each packet's time on air, RX timeouts. Its packets reach the other boards' SX1262s in a system (`examples/lora_pair`) and the LoRa log (`lora_log`); `lora_send` makes one arrive. Heard only with the same frequency, SF, bandwidth and sync word. |
+| `st7789_par8` | d0..d7, wr, dc, (cs, rd, rst, bl) | ST7789 on an 8-bit parallel bus driven from GPIOs (T-Display S3). |
 | `sd_card` | sclk, mosi, miso, cs | microSD in SPI mode (SD library), backed by `sd/sd.img` in the project: created and FAT-formatted on first run, kept between runs, mountable on the host (`mount -o loop`). |
 | `max7219` | din, clk, cs | LED matrix or 7-segment chain (`chain`, `shape`), bit-banged or hardware SPI (MD_MAX72XX). |
 | `tm1637` | clk, dio | 4/6-digit 7-segment display (TM1637 library). |
@@ -316,6 +318,7 @@ Tools (83), by what they are for:
   `stop_recording`, `list_signals`, `measure_signal`, `decode_signal`, `bus_log`, `export_vcd`, `export_sigrok`,
   `save_pcap`, `save_audio`, `get_activity_log`.
 - **Test:** `record_test`, `save_recorded_test`, `inject_fault`, `adc_noise`, `wifi_conditions`, `brownout`.
+- **LoRa:** `lora_log`, `lora_send`.
 - **States:** `save_state`, `restore_state`, `rewind`, `list_states`.
 - **Performance and power:** `profile`, `coverage`, `power_estimate`, `energy`.
 - **Debug:** `start_gdb` (with `set_sim_config(gdb=true)`).

@@ -1128,6 +1128,38 @@ class Workspace:
         self.log(origin, "type", f"{part}: {text!r}")
         return {"part": part, "typed": text}
 
+    # ------------------------------------------------------------------ LoRa (sx1262 parts)
+    def lora_log(self, limit: int = 50) -> dict:
+        """The LoRa packets the SX1262 parts sent: time, part, bytes (hex and as text), frequency, SF, bandwidth."""
+        s = self._sess()
+        hz = float(s.hz)
+        out = []
+        for j in list(s.lora_sent)[-int(limit):]:
+            data = bytes.fromhex(j.get("hex", ""))
+            out.append({"t": round(int(j.get("cycle", 0)) / hz, 4), "part": j.get("id"), "hex": data.hex(),
+                        "text": data.decode("utf-8", "replace") if all(32 <= b < 127 or b in (9, 10, 13) for b in data) else "",
+                        "bytes": len(data), "freq_mhz": int(j.get("freq", 0)) / 1e6, "sf": j.get("sf"), "bw_khz": int(j.get("bw", 0)) / 1e3,
+                        "sync": j.get("sync"), "power_dbm": j.get("power")})
+        return {"packets": out}
+
+    def lora_send(self, part: str, text: str | None = None, hex: str | None = None, rssi: float = -70.0, snr: float = 8.0,
+                  freq_mhz: float | None = None, sf: int | None = None, bw_khz: float | None = None, origin: str = "user") -> dict:
+        """A LoRa packet arriving at an SX1262 part (heard if it listens with the same settings: by default its own)."""
+        p = self._need_project()
+        if p.part(part)["type"] != "sx1262":
+            raise WorkspaceError(f"{part} is not an sx1262 radio")
+        data = bytes.fromhex(hex) if hex else (text or "").encode()
+        msg = {"t": "part", "id": part, "lora_rx": data.hex(), "rssi": rssi, "snr": snr}
+        if freq_mhz is not None:
+            msg["freq"] = int(freq_mhz * 1e6)
+        if sf is not None:
+            msg["sf"] = int(sf)
+        if bw_khz is not None:
+            msg["bw"] = int(bw_khz * 1e3)
+        self._sess().send(msg)
+        self.log(origin, "lora", f"{part} <- {len(data)} bytes")
+        return {"part": part, "bytes": len(data)}
+
     def radio_say(self, part: str, text: str, sender: str = "", origin: str = "user") -> dict:
         """A made-up node of a LoRa companion part (meshtastic) sends `text` to the channel now."""
         p = self._need_project()
@@ -1733,5 +1765,5 @@ def _recorded(name):
 
 for _n in ("press", "release", "set_switch", "set_voltage", "serial_send", "touch", "press_key", "type_keys", "type_text",
            "turn_encoder", "set_sensor", "radio_say", "type_on_part", "inject_fault", "adc_noise", "wifi_conditions", "brownout",
-           "reset"):
+           "reset", "lora_send"):
     setattr(Workspace, _n, _recorded(_n))

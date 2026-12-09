@@ -2,6 +2,7 @@
 //! what the SoC model already decoded (GPIO levels, SPI bytes, RMT bit streams). A board owns
 //! them and adds what is module-specific — pin numbers, the visible window of a glass, where
 //! each LED of a chain sits physically.
+pub mod sx1262;
 pub mod battery;
 pub mod bmi270;
 pub mod bmm150;

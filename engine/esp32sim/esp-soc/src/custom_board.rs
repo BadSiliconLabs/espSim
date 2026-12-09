@@ -109,6 +109,8 @@ enum Kind {
     Servo { pin: u8 },
     Buzzer { pin: u8 },
     Ws2812 { pin: u8, chain: Ws2812Chain, w: usize, h: usize },
+    /// espSim: an SX1262 LoRa radio on hardware SPI (devices/sx1262.rs); DIO1 is driven to the MCU, BUSY held low
+    Lora { radio: crate::devices::sx1262::Sx1262, cs: u8, dio1: Option<u8>, busy: Option<u8>, rst: Option<u8>, dio1_level: bool, armed: Option<u64> },
     Tft { panel: DcsPanel, spi: SpiWiring, bb: Option<SpiBitBang>, win: (usize, usize, usize, usize), native_mirror: (bool, bool),
           panel_bgr: bool, native_invert: bool, rotation: Option<u16>, frame_ver: u64, par: Option<Par8> },
     Oled { state: Arc<Mutex<Oled>>, i2c: Option<(u8, Option<(u8, u8)>)>, spi: Option<(SpiWiring, Option<SpiBitBang>)>, color: u16 },
@@ -183,6 +185,8 @@ pub struct CustomBoard {
     od_pins: u64, od_level: u64,
     /// injected faults by part id: true = the part doesn't answer on its bus
     faults: std::collections::HashMap<String, Arc<std::sync::atomic::AtomicBool>>,
+    /// a radio heard a packet from the host: its DIO1 resynced at the next time step
+    lora_due: bool,
 }
 
 /// the Cardputer's keycaps, top row first (M5Cardputer's Keyboard.h order)
@@ -220,7 +224,7 @@ impl CustomBoard {
                                   probe_mask: u64::MAX, gpio_events: 0, spi_bytes: 0, errors: Vec::new(),
                                   cpu: root.get("cpu_hz").and_then(Json::as_f64).unwrap_or(240e6) / 1e6, pending: Vec::new(), now: 0,
                                   bus_log: Default::default(), clock: Default::default(), keypad_applied: Vec::new(),
-                                  od_pins: 0, od_level: u64::MAX, faults: Default::default() };
+                                  od_pins: 0, od_level: u64::MAX, faults: Default::default(), lora_due: false };
         for p in root.get("parts").and_then(Json::as_arr).unwrap_or(&[]) {
             let id = p.str_or("id", "?").to_string();
             let ty = p.str_or("type", "");
@@ -232,6 +236,8 @@ impl CustomBoard {
             }
         }
         for p in &b.parts { if let Kind::Dht { pin, .. } | Kind::OneWire { pin, .. } = &p.kind { if *pin < 64 { b.od_pins |= 1 << pin; } } }
+        let cpu = b.cpu;
+        for p in &mut b.parts { if let Kind::Lora { radio, .. } = &mut p.kind { radio.set_cpu(cpu); } }
         if let Some(m) = root.get("probe_mask").and_then(Json::as_str) { b.probe_mask = u64::from_str_radix(m, 16).unwrap_or(u64::MAX); }
         for e in &b.errors { eprintln!("[custom] {e}"); }
         Ok(b)
@@ -291,6 +297,8 @@ impl CustomBoard {
                 let chain = Ws2812Chain::new(count);
                 Kind::Ws2812 { pin: need("din")?, chain, w, h }
             }
+            "sx1262" => Kind::Lora { radio: crate::devices::sx1262::Sx1262::new(240.0), cs: need("cs")?, dio1: pin_of(p, "dio1"),
+                                      busy: pin_of(p, "busy"), rst: pin_of(p, "rst"), dio1_level: false, armed: None },
             "ili9341" | "st7789" | "st7735" | "ili9488" | "gc9a01" | "st7789_par8" => {
                 let s = spi();
                 if s.dc.is_none() { return Err("missing pin 'dc'".into()); }
@@ -608,6 +616,22 @@ impl CustomBoard {
     }
 
     /// Insert scheduled input edges for `pin`, keeping the queue in cycle order.
+    /// A LoRa radio's DIO1 line brought in line with its state at `now`: later edges dropped (a cancelled receive
+    /// must not raise it), the level now, and the next rise its pending events will cause.
+    fn lora_resync(&mut self, i: usize, now: u64) {
+        let Kind::Lora { radio, dio1: Some(pin), dio1_level, armed, .. } = &mut self.parts[i].kind else { return };
+        let pin = *pin;
+        radio.advance(now);
+        let level = radio.dio1();
+        let rise = if level { None } else { radio.dio1_rise_at() };
+        let changed = level != *dio1_level;
+        *dio1_level = level;
+        *armed = rise;
+        self.pending.retain(|e| !(e.pin == pin && e.cycle > now));
+        if changed { self.schedule(pin, &[(now, level)]); }
+        if let Some(t) = rise { self.schedule(pin, &[(t.max(now + 1), true)]); }
+    }
+
     fn schedule(&mut self, pin: u8, edges: &[(u64, bool)]) {
         for &(cycle, level) in edges {
             let i = self.pending.partition_point(|e| e.cycle <= cycle);
@@ -672,6 +696,8 @@ impl BoardModel for CustomBoard {
 
     fn gpio_output_at(&mut self, cycle: VirtualCycle, changes: &[(u8, bool)], enabled: u64, output: u64) {
         self.oe = enabled;
+        let cpu_mhz = self.cpu;
+        let mut lora_changed = false;
         let now_s = cycle as f64 / (self.cpu * 1e6);
         // a companion's RESET (open drain): pulled low = output enabled and 0. Switching a pin that already holds 0
         // to an output changes only the enable bit, so this looks at the line's state on every update, not at edges.
@@ -689,6 +715,10 @@ impl BoardModel for CustomBoard {
             if pin >= 64 || (self.od_pins >> pin) & 1 == 0 { self.push_edge(cycle, pin, level); }
             for p in &mut self.parts {
                 match &mut p.kind {
+                    Kind::Lora { radio, cs, rst, .. } => {
+                        if pin == *cs { if level { radio.end(cycle) } else { radio.begin() } lora_changed = true; }
+                        if Some(pin) == *rst && !level { *radio = crate::devices::sx1262::Sx1262::new(cpu_mhz); lora_changed = true; }
+                    }
                     Kind::Tft { panel, spi, bb, par, .. } => {
                         if Some(pin) == spi.dc { panel.dc = level; }
                         if Some(pin) == spi.rst && !level { panel.reset(); }
@@ -752,6 +782,7 @@ impl BoardModel for CustomBoard {
             }
         }
         self.out = output;
+        if lora_changed { for i in 0..self.parts.len() { self.lora_resync(i, cycle); } }
         for p in &mut self.parts {                          // parallel panels: the bytes WR latched in this write
             if let Kind::Tft { panel, spi, par: Some(par), .. } = &mut p.kind {
                 if par.latch {
@@ -823,7 +854,10 @@ impl BoardModel for CustomBoard {
     }
 
     fn next_deadline(&self) -> Option<VirtualCycle> { self.pending.first().map(|e| e.cycle) }
-    fn advance_to(&mut self, cycle: VirtualCycle) { self.now = self.now.max(cycle); self.clock.store(self.now, Ordering::Relaxed); }
+    fn advance_to(&mut self, cycle: VirtualCycle) {
+        self.now = self.now.max(cycle); self.clock.store(self.now, Ordering::Relaxed);
+        if self.lora_due { self.lora_due = false; let now = self.now; for i in 0..self.parts.len() { self.lora_resync(i, now); } }
+    }
     fn take_edges(&mut self) -> Vec<BoardEdge> {
         self.tca_irq_sync();
         let n = self.pending.partition_point(|e| e.cycle <= self.now);
@@ -857,6 +891,18 @@ impl BoardModel for CustomBoard {
         for p in &mut self.parts {
             if p.id != id { continue; }
             match &mut p.kind {
+                // {"lora_rx": hex, "freq": Hz, "sf", "bw": Hz, "sync", "rssi", "snr"}: a packet on the air reaches it
+                Kind::Lora { radio, .. } => {
+                    if let Some(h) = msg.get("lora_rx").and_then(Json::as_str) {
+                        let data: Vec<u8> = (0..h.len() / 2).filter_map(|i| u8::from_str_radix(&h[2 * i..2 * i + 2], 16).ok()).collect();
+                        let air = crate::devices::sx1262::Air {
+                            data, freq_hz: f("freq").unwrap_or(radio.freq_hz as f64) as u64, sf: f("sf").unwrap_or(f64::from(radio.sf)) as u8,
+                            bw_hz: f("bw").unwrap_or(f64::from(radio.bw_hz())) as u32, sync: f("sync").unwrap_or(f64::from(radio.sync_word())) as u16,
+                            rssi: f("rssi").unwrap_or(-70.0) as i16, snr: f("snr").unwrap_or(8.0) as f32 };
+                        radio.hear(cycle, air);
+                        self.lora_due = true;
+                    }
+                }
                 // {"fault": "write_fail" | "none"} on a card: its block writes fail
                 Kind::Sd { card, .. } => { if let Some(f) = msg.get("fault").and_then(Json::as_str) { card.write_fail = f == "write_fail"; } }
                 Kind::Bme { state, .. } => state.lock().unwrap().set(f("temperature"), f("humidity"), f("pressure")),
@@ -995,8 +1041,20 @@ impl BoardModel for CustomBoard {
         let mut hit = false;
         let mut rx = None;
         let mut who: Option<(String, i32, char)> = None;
+        let mut lora_touched = false;
         for p in &mut self.parts {
             match &mut p.kind {
+                Kind::Lora { radio, cs, .. } if (pins.cs >> *cs) & 1 != 0 => {
+                    // a GPIO chip select (RadioLib) frames the command with its edges; a hardware one, this transfer
+                    let gpio_cs = (out >> *cs) & 1 == 0;
+                    if !gpio_cs { radio.begin(); }
+                    let now = self.now;
+                    let r: Vec<u8> = (0..tx.len().max(rx_len)).map(|i| radio.byte(now, tx.get(i).copied().unwrap_or(0))).collect();
+                    if !gpio_cs { radio.end(now); }
+                    rx = Some(r);
+                    lora_touched = true;
+                    who = Some((p.id.clone(), *cs as i32, 'x'));
+                }
                 Kind::Sd { card, cs, .. } if (pins.cs >> *cs) & 1 != 0 => {
                     let n = tx.len().max(rx_len);
                     let r: Vec<u8> = (0..n).map(|i| card.xfer(tx.get(i).copied().unwrap_or(0xff))).collect();
@@ -1029,6 +1087,7 @@ impl BoardModel for CustomBoard {
                 _ => {}
             }
         }
+        if lora_touched { let now = self.now; for i in 0..self.parts.len() { self.lora_resync(i, now); } }
         let (dev, cs, dir) = who.unwrap_or_else(|| {
             let cs = if pins.cs == 0 { -1 } else { pins.cs.trailing_zeros() as i32 };
             (String::new(), cs, 'x')
@@ -1052,6 +1111,20 @@ impl BoardModel for CustomBoard {
     }
 
     fn take_analog(&mut self) -> Vec<(u8, f32)> { self.battery_sync() }
+
+    fn take_host_messages(&mut self) -> Vec<String> {
+        let mut out = Vec::new();
+        for p in &mut self.parts {
+            if let Kind::Lora { radio, .. } = &mut p.kind {
+                for (cycle, a) in std::mem::take(&mut radio.sent) {
+                    let hex: String = a.data.iter().map(|b| format!("{b:02x}")).collect();
+                    out.push(format!("{{\"t\":\"lora\",\"id\":\"{}\",\"cycle\":{cycle},\"hex\":\"{hex}\",\"freq\":{},\"sf\":{},\"bw\":{},\"sync\":{},\"power\":{}}}",
+                                     Self::json_str(&p.id), a.freq_hz, a.sf, a.bw_hz, a.sync, radio.power_dbm));
+                }
+            }
+        }
+        out
+    }
 
     fn take_bus_json(&mut self) -> Option<String> {
         let (events, dropped) = { let mut l = self.bus_log.lock().unwrap(); (std::mem::take(&mut l.0), std::mem::take(&mut l.1)) };
@@ -1088,6 +1161,7 @@ impl BoardModel for CustomBoard {
             Kind::Hc138Kbd { ins, .. } => Some(ins.iter().map(|&g| (g, true)).collect()),
             Kind::IrRx { pin, .. } => Some(vec![(*pin, true)]),
             Kind::Hx711 { dout, .. } => Some(vec![(*dout, false)]),          // a reading is ready
+            Kind::Lora { dio1, busy, .. } => Some(dio1.iter().chain(busy.iter()).map(|&g| (g, false)).collect()),   // idle, ready
             Kind::Tca { irq: Some(pin), .. } => Some(vec![(*pin, true)]),
             Kind::Battery { chrg, stdby, .. } | Kind::Charger { chrg, stdby, .. } => Some(chrg.iter().chain(stdby.iter()).map(|&g| (g, true)).collect()),   // released
             Kind::Encoder { clk, dt, sw, pressed, .. } => Some([(*clk, true), (*dt, true)].into_iter().chain(sw.map(|s| (s, !*pressed))).collect()),
@@ -1210,6 +1284,11 @@ impl BoardModel for CustomBoard {
                     let _ = write!(s, "{{\"speed\":{:.3},\"rpm\":{:.1},\"brake\":{brake}}}", dir * speed, dir * speed * rpm_max);
                 }
                 Kind::Hx711 { grams, reads, .. } => { let _ = write!(s, "{{\"grams\":{grams:.1},\"reads\":{reads}}}"); }
+                Kind::Lora { radio, .. } => {
+                    let mode = format!("{:?}", radio.mode).to_lowercase();
+                    let _ = write!(s, "{{\"mode\":\"{mode}\",\"freq\":{},\"sf\":{},\"bw\":{},\"power\":{},\"received\":{}}}",
+                                   radio.freq_hz, radio.sf, radio.bw_hz(), radio.power_dbm, radio.received);
+                }
                 Kind::Hc138Kbd { keys, pressed, .. } => {
                     let down: Vec<String> = keys.iter().zip(pressed).filter(|(_, &d)| d).map(|(k, _)| format!("\"{}\"", Self::json_str(k))).collect();
                     let _ = write!(s, "{{\"pressed\":[{}]}}", down.join(","));

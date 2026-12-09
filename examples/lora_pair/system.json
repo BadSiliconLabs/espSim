@@ -1,0 +1,9 @@
+{
+  "espsim_system": 1,
+  "description": "LoRa between two boards: the sender's SX1262 sends a ping every second, the receiver prints it with its RSSI and SNR (RadioLib).",
+  "boards": {
+    "sender": "sender",
+    "receiver": "receiver"
+  },
+  "links": []
+}

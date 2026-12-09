@@ -179,6 +179,8 @@ pub trait BoardModel {
     fn part_input(&mut self, _cycle: VirtualCycle, _id: &str, _msg: &crate::json::Json) {}
     /// Hardware bus transactions recorded since the last call, as a `{"t":"bus",...}` message.
     fn take_bus_json(&mut self) -> Option<String> { None }
+    /// espSim: messages for the host, each a JSON object (a LoRa packet a radio part sent: {"t":"lora",...}).
+    fn take_host_messages(&mut self) -> Vec<String> { Vec::new() }
     /// espSim: analog inputs the board drives itself (a battery's voltage divider): (GPIO, volts) for
     /// those that changed. Polled with the other board state while the web UI runs.
     fn take_analog(&mut self) -> Vec<(u8, f32)> { Vec::new() }

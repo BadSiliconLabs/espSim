@@ -498,6 +498,20 @@ def export_vcd(path: str | None = None) -> str:
 
 # ---------------------------------------------------------------------- SD card image
 @mcp.tool()
+def lora_log(limit: int = 50) -> str:
+    """LoRa packets the SX1262 radio parts sent (time, bytes, text, frequency, SF, bandwidth)."""
+    return _j(B.call("lora_log", limit=limit))
+
+
+@mcp.tool()
+def lora_send(part: str, text: str | None = None, hex: str | None = None, rssi: float = -70.0, snr: float = 8.0,
+              freq_mhz: float | None = None, sf: int | None = None, bw_khz: float | None = None) -> str:
+    """Make a LoRa packet arrive at an SX1262 part (text or hex bytes); it is received if the radio listens with
+    the same frequency, SF and bandwidth (by default the radio's own)."""
+    return _j(B.call("lora_send", part=part, text=text, hex=hex, rssi=rssi, snr=snr, freq_mhz=freq_mhz, sf=sf, bw_khz=bw_khz))
+
+
+@mcp.tool()
 def save_state(name: str | None = None) -> str:
     """Save the running simulation's state under a name (default: its time). restore_state comes back to it."""
     return _j(B.call("save_state", name=name))

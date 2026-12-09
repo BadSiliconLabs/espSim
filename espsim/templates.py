@@ -8,7 +8,7 @@ TEMPLATES = {
     "tft": "ILI9341 TFT on SPI with graphics",
     "neopixel": "8 NeoPixels and a potentiometer for speed",
     "webserver": "Wi-Fi web server that toggles an LED (open it in the Browser tab)",
-    "heltec-v3": "Board preset: Heltec WiFi LoRa 32 V3 (ESP32-S3) - its 0.96\" OLED, PRG button and LED",
+    "heltec-v3": "Board preset: Heltec WiFi LoRa 32 V3 (ESP32-S3) - its 0.96\" OLED, PRG button, LED and SX1262 LoRa radio",
     "t-deck": "Board preset: LilyGO T-Deck (ESP32-S3) - 2.8\" ST7789 screen, I2C keyboard, trackball",
     "cardputer": "Board preset: M5Stack Cardputer (StampS3) - 1.14\" ST7789 screen and its 56-key keyboard",
     "cardputer-adv": "Board preset: M5Stack Cardputer-Adv (Stamp-S3A) - 1.14\" ST7789 screen, 56-key keyboard on a TCA8418",
@@ -593,6 +593,7 @@ def apply_template(proj, name: str) -> None:
         proj.add_part("button", {"io": 0}, "prg", x=420, y=180)
         proj.add_part("led", {"a": 35}, "led", x=560, y=180)
         proj.part("led")["color"] = "#ffffff"
+        proj.add_part("sx1262", {"sclk": 9, "mosi": 10, "miso": 11, "cs": 8, "rst": 12, "busy": 13, "dio1": 14}, "lora", x=700, y=40)
         code = HELTEC_V3
     elif name == "t-deck":
         proj.add_part("st7789", {"sclk": 40, "mosi": 41, "miso": 38, "cs": 12, "dc": 11, "bl": 42}, "tft", x=420, y=40)

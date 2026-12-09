@@ -3696,3 +3696,34 @@ def test_preset_t_display_s3_parallel_panel(ws, tmp_path):
     ws.release("btn_right")
     y = ws.display_image("tft").getpixel((85, 280))
     assert y[0] > 200 and y[1] > 200 and y[2] < 50, y            # yellow
+
+
+def test_lora_sx1262_between_boards(tmp_path):
+    """examples/lora_pair: the SX1262 model under RadioLib 8 - begin finds the chip, transmit takes its time on air,
+    the receiver's DIO1 interrupt fires and readData gives the text with RSSI and SNR; espSim carries the packet.
+    A packet from the host (lora_send) arrives too, and one on another spreading factor is not heard."""
+    import shutil
+    from espsim.system import System
+    if not (paths.TOOLS / "arduino-user" / "libraries" / "RadioLib").exists():
+        pytest.skip("RadioLib is not installed (Library manager, or lib_install('RadioLib'))")
+    root = tmp_path / "lora_pair"
+    shutil.copytree(paths.ROOT / "examples" / "lora_pair", root, ignore=shutil.ignore_patterns("build", ".espsim"))
+    s = System(root)
+    try:
+        s.start()
+        snd, rcv = s.ws["sender"], s.ws["receiver"]
+        assert snd.wait_serial(r"sender ready \(0\)", 90, since=0)["found"], snd.serial_read(0)["text"][-400:]
+        assert rcv.wait_serial(r"receiver ready \(0\)", 90, since=0)["found"], rcv.serial_read(0)["text"][-400:]
+        assert rcv.wait_serial(r"got 'ping \d+' rssi -60 dBm snr 9\.0 dB", 20, since=0)["found"], rcv.serial_read(0)["text"][-400:]
+        log = snd.lora_log()["packets"]
+        assert log and log[-1]["text"].startswith("ping") and log[-1]["sf"] == 9 and log[-1]["freq_mhz"] == 868.0
+        off = rcv.sim_state()["serial_offset"]
+        rcv.lora_send("radio", text="from the host", rssi=-42, snr=6.25)
+        assert rcv.wait_serial(r"got 'from the host' rssi -42 dBm snr 6\.2", 5, since=off)["found"], rcv.serial_read(off)["text"]
+        off = rcv.sim_state()["serial_offset"]
+        rcv.lora_send("radio", text="wrong sf", sf=10)
+        rcv.run_for(1.0)
+        assert "wrong sf" not in rcv.serial_read(off)["text"]
+        assert s.frames_carried >= 1
+    finally:
+        s.stop()

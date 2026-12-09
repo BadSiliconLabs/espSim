@@ -5,6 +5,9 @@ Each release is on the repository's Releases page as `espSim-VERSION.tar.xz` (wi
 
 ## Unreleased
 
+- **SX1262 LoRa radio** (`sx1262` part, on the Heltec V3 preset): RadioLib 8 initialises it, sends with the real
+  time on air and receives with DIO1 interrupts, RSSI and SNR. Packets travel between the boards of a system
+  (`examples/lora_pair`); `lora_log` and `lora_send` for agents. An engine device model with its own tests.
 - **Board pictures:** each board is drawn as it looks - its PCB colour, module (a WROOM can with its antenna, a mini
   module, a Stamp), USB connectors, buttons and LEDs, its name in a band under the pins.
 - **T-Display S3 preset** and the `st7789_par8` part: an ST7789 on an 8-bit parallel bus driven from GPIOs (TFT_eSPI's

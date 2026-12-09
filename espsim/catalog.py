@@ -445,6 +445,15 @@ _add(PartSpec("gps", "GPS module (NEO-6M, NMEA)", "Sensors",
                         ControlSpec("sats", "Satellites", 0, 12, 9, "", 1),
                         ControlSpec("fix", "Fix", 0, 1, 1, "", 1))))
 
+_add(PartSpec("sx1262", "SX1262 LoRa radio (SPI; Heltec V3, T-Beam...)", "Radio",
+              "Semtech SX1262 on SPI as RadioLib drives it: LoRa packets with their real time on air, DIO1 interrupts, "
+              "receive timeouts. What it sends reaches the SX1262 radios of the other boards in a system (and the LoRa "
+              "log); lora_send makes a packet arrive. BUSY is always ready.",
+              (PinSpec("sclk", "out"), PinSpec("mosi", "out"), PinSpec("miso", "in"), PinSpec("cs", "out", desc="NSS, active low"),
+               PinSpec("rst", "out", required=False, desc="NRESET, active low"),
+               PinSpec("busy", "in", required=False, desc="BUSY (low: ready)"),
+               PinSpec("dio1", "in", required=False, desc="DIO1: the interrupt line")),
+              (), size=(90, 60), arduino_libs=("RadioLib",)))
 _add(PartSpec("meshtastic", "LoRa companion (Meshtastic, Heltec V3)", "Radio",
               "A Heltec WiFi LoRa 32 V3 running Meshtastic with the Serial module in PROTO mode: the Meshtastic client API "
               "(0x94 0xC3 frames with protobufs) at 115200 baud. It stands in for a small mesh: four made-up nodes send "

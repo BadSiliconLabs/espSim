@@ -167,6 +167,7 @@ class System:
         for group in self.espnow:
             if name in group:
                 self._connect_air(name, [g for g in group if g != name])
+        self._connect_lora(name, [o for o in self.ws if o != name])
         net = self.network_of(name)
         if net:
             self._connect_lan(name, net)
@@ -192,6 +193,28 @@ class System:
             target.session.uart_input(dport, data)
             with self._lock:
                 self.bytes_carried += len(data)
+        sess.add_listener(relay)
+
+    def _connect_lora(self, src: str, others: list[str]) -> None:
+        """A LoRa packet from this board's SX1262 to every other board's SX1262 radios (each decides whether it hears
+        it: the same frequency, spreading factor, bandwidth and sync word)."""
+        sess = self.ws[src].session
+        if sess is None:
+            return
+
+        def relay(kind, j):
+            if kind != "lora":
+                return
+            for o in others:
+                w = self.ws[o]
+                if not (w.session and w.project):
+                    continue
+                for part in w.project.parts:
+                    if part.get("type") == "sx1262":
+                        w.session.send({"t": "part", "id": part["id"], "lora_rx": j.get("hex", ""), "freq": j.get("freq"),
+                                        "sf": j.get("sf"), "bw": j.get("bw"), "sync": j.get("sync"), "rssi": -60, "snr": 9})
+            with self._lock:
+                self.frames_carried += 1
         sess.add_listener(relay)
 
     def _connect_air(self, src: str, others: list[str]) -> None:
