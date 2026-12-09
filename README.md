@@ -27,6 +27,10 @@ tools/setup.sh --idf      # same, plus ESP-IDF v5.5.4 for ESP-IDF projects (abou
 ./espsim.sh               # start the app (optionally: ./espsim.sh path/to/project)
 ```
 
+A release package (`espSim-VERSION.tar.xz`) carries the engine already built (`engine/prebuilt`, for glibc 2.34 or
+newer: Ubuntu 22.04, Debian 12 and later): no Rust and no engine build on its first run. `ESPSIM_BUILD_ENGINE=1
+./start.sh --setup` builds it from source instead (a source checkout always does).
+
 Everything installs inside this folder (`.venv`, `tools/`, `engine/esp32sim/target`), except Rust (`~/.cargo`).
 
 ## The app

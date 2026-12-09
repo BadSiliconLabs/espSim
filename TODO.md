@@ -47,7 +47,7 @@ Roughly in order of priority. espOS has its own list in `examples/espos/TODO.md`
 
 ## Quality
 
-- [ ] **CI:** run the tests on GitHub Actions. The full suite takes about 11 minutes, so split it into a fast set for
+- [x] **CI:** run the tests on GitHub Actions (done: a fast job on every push, the full suite by hand). The full suite takes about 11 minutes, so split it into a fast set for
       every push and the slow integration tests for nightly runs.
 - [x] **Flashing:** tested on a real ESP32-S3 (2026-12-08): espOS (ESP-IDF) and an Arduino sketch, files kept; tests/test_flash_device.py.
 - [ ] **Faster tests:** share one engine where the tests allow it (builds are cached since 2026-11-24).
@@ -206,6 +206,7 @@ Done so far from this list: `cardkb` (M5Stack CardKB keyboard), `max30102` (puls
 
 ## Install and release
 
-- [ ] **Prebuilt release:** a download with the engine already built, so there's no Rust or compile step.
+- [x] **Prebuilt release:** a download with the engine already built, so there's no Rust or compile step (2026-12-09:
+      engine/prebuilt in the release archive; start.sh and setup.sh skip Rust).
 - [x] **start.sh:** support other package managers besides apt (dnf, pacman, zypper), 2026-11-24.
 - [ ] **macOS and Windows** (WSL at least).

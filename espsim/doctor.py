@@ -76,6 +76,10 @@ def checks() -> list[tuple[str, str]]:
     eng = paths.engine_binary()
     if not eng.exists():
         res.append(_line("fail", "engine", f"not built ({eng}); ./start.sh builds it"))
+    elif eng.parent.name == "prebuilt":                       # a release's engine: built with it, nothing to compare
+        src = (eng.parent / "SOURCE").read_text().strip()[:12] if (eng.parent / "SOURCE").exists() else "?"
+        res.append(_line("ok", "engine", f"prebuilt in this release (engine sources {src}; ESPSIM_BUILD_ENGINE=1 ./start.sh --setup "
+                         "builds it)"))
     else:
         newer = _engine_sources_newer(eng)
         data = eng.read_bytes()

@@ -5,6 +5,8 @@ Each release is on the repository's Releases page as `espSim-VERSION.tar.xz` (wi
 
 ## Unreleased
 
+- **Release packages carry the engine built** (`engine/prebuilt`, 5 MB): the first run needs no Rust and no engine
+  build. `ESPSIM_BUILD_ENGINE=1` builds it from source instead; `doctor` says which one is used.
 - **SX1262 LoRa radio** (`sx1262` part, on the Heltec V3 preset): RadioLib 8 initialises it, sends with the real
   time on air and receives with DIO1 interrupts, RSSI and SNR. Packets travel between the boards of a system
   (`examples/lora_pair`); `lora_log` and `lora_send` for agents. An engine device model with its own tests.
