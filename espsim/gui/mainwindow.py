@@ -876,7 +876,8 @@ class MainWindow(QMainWindow):
             from PySide6.QtCore import QTimer
             frac = payload["frac"]
             self.st_progress.setValue(int(frac * 100))
-            self.st_progress.setFormat(payload["msg"][:60])
+            fm = self.st_progress.fontMetrics()                 # the bar's width: a long step is elided, not drawn past it
+            self.st_progress.setFormat(fm.elidedText(payload["msg"], Qt.ElideRight, self.st_progress.width() - 16).replace("%", "%%"))
             self.st_progress.setToolTip(payload["msg"])
             self.st_progress.show()
             self.st_sim.setText("starting..." if frac < 1 else self.st_sim.text())
