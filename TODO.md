@@ -156,8 +156,8 @@ Done so far from this list: `cardkb` (M5Stack CardKB keyboard), `max30102` (puls
       buttons; `type_on_part` over MCP).
 - [x] M5Stack Cardputer preset (`cardputer`): the StampS3 board, the 135x240 ST7789 and the 56-key keyboard as the
       `cardputer_keyboard` part (74HC138 matrix, the M5Cardputer library's layout and scan).
-- [x] Presets: Cardputer-Adv (TCA8418 keyboard, typing checked) and XIAO ESP32-S3 (2026-12-08; XIAO: its serial
-      output isn't seen in the simulator yet - check the console setting). Still to do: T-Display S3 (8-bit parallel display),
+- [x] Presets: Cardputer-Adv (TCA8418 keyboard, typing checked) and XIAO ESP32-S3 (2026-12-08; the console follows each
+      board's cdc_on_boot from boards.txt). Still to do: T-Display S3 (8-bit parallel display),
       ESP32-S3-Box.
 - [x] Typing on a `tdeck_keyboard` from the GUI, and making a mesh node speak (a text box in the properties).
 - [ ] The SX1262 LoRa radio as a part (for the Heltec preset running real Meshtastic).

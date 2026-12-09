@@ -3650,3 +3650,26 @@ def test_hardware_i2c_at_bit_level(ws, tmp_path):
     assert "S addr 0x76 W ACK 0xd0 ACK P S addr 0x76 R ACK 0x60 NACK P" in text, text[:600]
     log = ws.bus_log(0, 2, limit=20)["transactions"]
     assert any("read reg 0xD0 -> 60" in t["what"] for t in log), log[:5]
+
+
+def test_presets_cardputer_adv_and_xiao(ws, tmp_path):
+    """Board presets: the Cardputer-Adv's keyboard (a TCA8418, its 7x8 matrix folded onto 4x14 keys) types exactly,
+    shifted characters too; the XIAO ESP32-S3 prints on its USB console (on by default in its board definition) and
+    its BOOT button changes the blink."""
+    ws.new_project(str(tmp_path / "adv"), template="cardputer-adv")
+    assert not [i for i in ws.project.validate() if i.level != "info"]
+    ws.set_sim_config(hostfwd=[])
+    ws.start_sim()
+    assert ws.wait_serial("cardputer-adv ready", 90, since=0)["found"]
+    off = ws.sim_state()["serial_offset"]
+    assert ws.type_text("Hello, World! (x=1)\n")["missing"] == []
+    assert ws.wait_serial(r"line: Hello, World! \(x=1\)", 10, since=off)["found"], ws.serial_read(off)["text"][-300:]
+    ws.stop_sim()
+    ws.new_project(str(tmp_path / "xiao"), template="xiao-s3")
+    ws.start_sim()
+    assert ws.wait_serial("xiao ready", 90, since=0)["found"]
+    ws.run_for(1.2)
+    ws.press("boot", ms=None)
+    ws.run_for(1.2)
+    ws.release("boot")
+    assert ws.wait_serial(r"blink \d+ \(fast\)", 5, since=0)["found"], ws.serial_read(0)["text"][-300:]

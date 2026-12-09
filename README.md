@@ -132,6 +132,10 @@ Templates for a new project include board presets with their parts already wired
 - `cyd`: the ESP32-2432S028 "cheap yellow display", with the TFT, touch, RGB LED and light sensor.
 - `t-deck`: LilyGO T-Deck, with the ST7789, the I2C keyboard and the trackball.
 - `cardputer`: M5Stack Cardputer, with the 135x240 ST7789 and its 56-key keyboard.
+- `cardputer-adv`: M5Stack Cardputer-Adv, the same screen and its keyboard on a TCA8418 (I2C 0x34, INT on GPIO11):
+  the 7x8 matrix folded onto the 4x14 keys as the board does, Shift and the Fn arrows included.
+- `xiao-s3`: Seeed XIAO ESP32-S3 (a board of its own: 8 MB octal PSRAM, D0-D10), its user LED (GPIO21, on when low)
+  and BOOT button; Serial is on its USB port, as the board's definition says.
 
 
 A project is a folder:

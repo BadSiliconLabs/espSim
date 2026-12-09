@@ -465,6 +465,18 @@ def test_i2c_pullups_and_pin_current_are_checked(tmp_path):
     assert any(pr.name == "pullups" for pr in catalog.PARTS["ssd1306"].props)
 
 
+def test_usb_console_follows_the_board_definition():
+    """Which console the firmware prints on comes from the core's boards.txt: the XIAO ESP32-S3 has USB CDC on by
+    default and its CDCOnBoot option names are the other way round from the DevKit's."""
+    from espsim.service import Workspace
+    if Workspace._cdc_on_boot("esp32:esp32:esp32s3") is None:
+        pytest.skip("no Arduino-ESP32 core here")
+    assert Workspace._cdc_on_boot("esp32:esp32:esp32s3") is False
+    assert Workspace._cdc_on_boot("esp32:esp32:esp32s3:CDCOnBoot=cdc") is True
+    assert Workspace._cdc_on_boot("esp32:esp32:XIAO_ESP32S3:PSRAM=opi") is True
+    assert Workspace._cdc_on_boot("esp32:esp32:XIAO_ESP32S3:CDCOnBoot=cdc") is False
+
+
 def test_doctor_reports_every_check():
     from espsim import doctor
     res = doctor.checks()

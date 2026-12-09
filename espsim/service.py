@@ -542,7 +542,8 @@ class Workspace:
         if p.board.chip == "esp32":
             return "uart0"
         if p.framework == "arduino":
-            return "usb" if "CDCOnBoot=cdc" in p.fqbn else "uart0"
+            on = Workspace._cdc_on_boot(p.fqbn)
+            return "usb" if (on if on is not None else "CDCOnBoot=cdc" in p.fqbn) else "uart0"
         for f in (p.build_dir / "sdkconfig", p.sketch_dir / "sdkconfig", p.sketch_dir / "sdkconfig.defaults"):
             try:
                 t = f.read_text()
@@ -551,6 +552,27 @@ class Workspace:
             if "CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y" in t or "CONFIG_ESP_CONSOLE_USB_CDC=y" in t:
                 return "usb"
         return "uart0"                                   # ESP-IDF's default console
+
+    @staticmethod
+    def _cdc_on_boot(fqbn: str) -> bool | None:
+        """Whether this Arduino board and its options print Serial on the USB port (cdc_on_boot), as the core's
+        boards.txt says: the board's default, or what its CDCOnBoot option sets (the option names differ per board:
+        the XIAO ESP32-S3's "default" means enabled). None when the core isn't there."""
+        parts = fqbn.split(":")
+        if len(parts) < 3:
+            return None
+        board, opts = parts[2], dict(o.split("=", 1) for o in (parts[3].split(",") if len(parts) > 3 else []) if "=" in o)
+        cores = sorted((paths.TOOLS / "arduino15" / "packages" / "esp32" / "hardware" / "esp32").glob("*/boards.txt"))
+        if not cores:
+            return None
+        key = f"{board}.menu.CDCOnBoot.{opts['CDCOnBoot']}.build.cdc_on_boot=" if "CDCOnBoot" in opts else f"{board}.build.cdc_on_boot="
+        try:
+            for line in cores[-1].read_text(errors="replace").splitlines():
+                if line.startswith(key):
+                    return line[len(key):].strip() == "1"
+        except OSError:
+            return None
+        return False
 
     def _free_hostfwd(self, rules: list) -> list:
         """The project's port forwards ("8088:80"), with each busy host port moved to the next free one (another

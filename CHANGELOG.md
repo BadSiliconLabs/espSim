@@ -5,6 +5,9 @@ Each release is on the repository's Releases page as `espSim-VERSION.tar.xz` (wi
 
 ## Unreleased
 
+- **The console follows the board definition:** whether Serial is on USB comes from the core's boards.txt (the
+  board's default and what its CDCOnBoot option sets), so boards with USB on by default (the XIAO ESP32-S3) show
+  their output.
 - **Fixed: the TCA8418 model reported presses as releases** (bit 7 of a key event is 1 for a press, per TI's
   datasheet); espOS read it the same wrong way, which would have broken a real TCA8418 keyboard. Both fixed.
 - **Presets:** M5Stack Cardputer-Adv (its keyboard on a TCA8418, typed from the GUI or MCP) and Seeed XIAO ESP32-S3
