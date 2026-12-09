@@ -1,5 +1,10 @@
 # espSim
 
+> [!WARNING]
+> **espSim is in open beta.** The current versions are not finished: features are still changing, some parts and
+> boards are incomplete, and you will meet bugs. Please report what breaks in
+> [Issues](https://github.com/BadSiliconLabs/espSim/issues), and if espSim is useful to you, a star helps others find it.
+
 **Develop ESP32 projects without the hardware on your desk.** Wire the circuit, write the firmware, build it, and
 run it on an emulated chip: the real, unmodified firmware, with live displays, LEDs, buttons, sensors, Wi-Fi and
 radios. Watch its pins in a logic analyzer, open its web pages, step through it in a debugger, then flash the

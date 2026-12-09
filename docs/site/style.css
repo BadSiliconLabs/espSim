@@ -20,6 +20,7 @@
   --dim: #8fa0b4;
   --brand: #2f6b3a;       /* the app icon's green */
   --gold: #c99a2e;        /* GPIO label gold */
+  --beta-bg: #fff6d6; --beta-edge: #e3c25a; --beta-icon: #9a6a00;   /* the beta bar */
   --ui: "DejaVu Sans", "Noto Sans", "Segoe UI", "Helvetica Neue", Arial, sans-serif;
   --mono: "DejaVu Sans Mono", "Noto Sans Mono", ui-monospace, Menlo, Consolas, monospace;
   color-scheme: light;
@@ -29,6 +30,7 @@
     --window: #2b2d30; --base: #1e1f22; --alt: #26282b; --button: #3a3d41; --text: #dcdcdc; --muted: #a3a3a3;
     --frame: #4a4d52; --frame-lite: #3d4045; --highlight: #3d6fb0; --hl-text: #ffffff; --link: #6ea8fe;
     --canvas: #ecebe6; --console: #161719; --console-text: #d4d4d4; --brand: #4f9a5c; --gold: #e3b341;
+    --beta-bg: #3a3320; --beta-edge: #7a6526; --beta-icon: #e3b341;
     color-scheme: dark;
   }
 }
@@ -36,6 +38,7 @@
   --window: #2b2d30; --base: #1e1f22; --alt: #26282b; --button: #3a3d41; --text: #dcdcdc; --muted: #a3a3a3;
   --frame: #4a4d52; --frame-lite: #3d4045; --highlight: #3d6fb0; --hl-text: #ffffff; --link: #6ea8fe;
   --canvas: #ecebe6; --console: #161719; --console-text: #d4d4d4; --brand: #4f9a5c; --gold: #e3b341;
+    --beta-bg: #3a3320; --beta-edge: #7a6526; --beta-icon: #e3b341;
   color-scheme: dark;
 }
 
@@ -75,6 +78,11 @@ code { font: 13px var(--mono); background: var(--alt); border: 1px solid var(--f
 .combo { font-size: 13px; border: 1px solid var(--frame); background: var(--base); padding: 1px 22px 1px 8px; border-radius: 2px; position: relative; }
 .combo::after { content: ""; position: absolute; right: 7px; top: 45%; border: 4px solid transparent; border-top-color: var(--muted); }
 
+.infobar {                                     /* the app's message bar */
+  display: flex; align-items: flex-start; gap: 10px; margin: 4px 4px 0; padding: 8px 12px;
+  background: var(--beta-bg); border: 1px solid var(--beta-edge); border-radius: 3px; font-size: 13.5px; line-height: 1.5;
+}
+.infobar .ic { color: var(--beta-icon); margin-top: 2px; }
 .workspace {
   display: grid; gap: 4px; padding: 4px;
   grid-template-columns: 210px minmax(0, 1fr) 270px;
