@@ -5,4 +5,4 @@ signal analysis, flasher, workspace service) and the GUI in `espsim.gui`. The MC
 (`espsim.mcp_server`) drives the same core, either through a running GUI (so the user sees
 what the agent does) or headless.
 """
-__version__ = "0.5.0"
+__version__ = "0.6.0"
