@@ -3758,6 +3758,12 @@ def test_micropython_project(ws, tmp_path):
     ws.release("btn1")
     assert ws.wait_serial(r"blink \d+ \(fast\)", 5, since=0)["found"]
     ws.stop_sim()
+    # a second run: the board's file system kept the old main.py, which loops at boot - it is interrupted, the new
+    # files go on and the new main.py runs
+    main.write_text(main.read_text().replace("hello(42)", "hello(43)"))
+    ws.start_sim()
+    assert ws.wait_serial("hello 43", 60, since=0)["found"], ws.serial_read(0)["text"][-500:]
+    ws.stop_sim()
     (sk / "bad.py").write_text("x = (1,\n")
     res = ws.build()
     assert not res["ok"] and any(d["file"].endswith("bad.py") and d["line"] >= 1 for d in res["diagnostics"]), res["diagnostics"]

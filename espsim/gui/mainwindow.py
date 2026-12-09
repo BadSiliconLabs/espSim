@@ -744,7 +744,7 @@ class MainWindow(QMainWindow):
         if has:
             p = self.ws.project
             self.setWindowTitle((f"[{self.board_name}] " if self.board_name else "") + f"{p.name} - espSim")
-            self.st_project.setText(f"{p.name}  |  {p.board.label}  |  {'ESP-IDF' if p.framework == 'esp-idf' else 'Arduino'}")
+            self.st_project.setText(f"{p.name}  |  {p.board.label}  |  { {'esp-idf': 'ESP-IDF', 'micropython': 'MicroPython'}.get(p.framework, 'Arduino') }")
         else:
             self.setWindowTitle("espSim")
             self.st_project.setText("no project")
@@ -866,9 +866,10 @@ class MainWindow(QMainWindow):
             ok = payload["ok"]
             self.editors.set_diagnostics(payload["diagnostics"])
             self.problems.set_items(payload["diagnostics"], self.ws.validate() if self.ws.project else [])
-            size = payload.get("size", {})
+            size = payload.get("size") or {}                  # (IDF builds report flash only; MicroPython neither)
+            use = ", ".join(f"{k} {size[f'{k.lower()}_pct']} %" for k in ("flash", "RAM") if f"{k.lower()}_pct" in size)
             self.statusBar().showMessage(("Build succeeded" if ok else "Build FAILED") + f" in {payload['seconds']:.1f} s"
-                                         + (f"  (flash {size['flash_pct']} %, RAM {size['ram_pct']} %)" if size else ""), 8000)
+                                         + (f"  ({use})" if use else ""), 8000)
             if not ok:
                 self.bottom.setCurrentWidget(self.problems)
         elif kind == "start_progress":

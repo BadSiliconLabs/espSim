@@ -62,6 +62,8 @@ def flash(fw: Firmware, port: str, chip: str = "s3", baud: int = 921600, on_line
         args.append("--erase-all")
     args += ["-z"]
     parts = all(f and Path(f).exists() for f in (fw.bootloader, fw.partitions, fw.app))
+    if getattr(fw, "whole", False):
+        parts = False
     if not parts and fw.merged and Path(fw.merged).exists():
         args += ["0x0", str(fw.merged)]
         return _run(args, on_line, cancel)

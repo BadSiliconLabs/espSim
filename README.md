@@ -196,7 +196,8 @@ A **MicroPython project** (`"framework": "micropython"`) is `sketch/main.py` and
 micropython.org, downloaded into `tools/micropython` the first time and checked; the octal-PSRAM build for boards with
 it). Build checks the syntax; Run boots MicroPython, writes the files to its file system through the raw REPL (as
 `mpremote` does) and soft-resets, so `main.py` runs; the REPL is on the serial console (UART0). The board's file
-system stays between runs, like any board's flash. An ESP-IDF project has `"framework": "esp-idf"` and its CMake project in
+system stays between runs, like any board's flash. Flash to board does the same on a real ESP32-S3: MicroPython's
+firmware, then the files over the serial port (a file system another firmware left behind is formatted first). An ESP-IDF project has `"framework": "esp-idf"` and its CMake project in
 `firmware/` (`firmware/main/main.c`, `sdkconfig.defaults`); Build > menuconfig opens IDF's configuration in a terminal.
 Two optional keys help larger IDF projects: `build_inputs` (folders outside the CMake project that it compiles,
 e.g. `["sketch"]` for sources shared with an Arduino build; they count for the build cache) and `prebuild` (a command
@@ -419,7 +420,9 @@ pattern appears, the firmware crashes (the backtrace is printed decoded) or the 
 ## Tests
 
 ```sh
-.venv/bin/python -m pytest tests          # core tests + build-and-simulate integration tests
+.venv/bin/pip install pytest pytest-xdist
+.venv/bin/python -m pytest -n 8 tests     # core + build-and-simulate tests: about 6 minutes on 8 workers (31 on one)
+ESPSIM_FLASH_DEVICE=/dev/ttyACM0 .venv/bin/python -m pytest tests/test_flash_device.py   # a real ESP32-S3 board
 (cd engine/esp32sim && cargo test --release -p esp-soc --lib -- custom_board ssd1306 hd44780)
 ```
 

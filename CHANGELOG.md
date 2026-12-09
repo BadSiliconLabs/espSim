@@ -5,6 +5,11 @@ Each release is on the repository's Releases page as `espSim-VERSION.tar.xz` (wi
 
 ## Unreleased
 
+- **MicroPython on a real board:** Flash to board writes MicroPython's firmware, then the project's files over the
+  serial port; a file system left by other firmware is formatted first, and an existing one is kept.
+- Fixed: the status bar crashed after an ESP-IDF build (no RAM figure) and named MicroPython projects "Arduino";
+  a second MicroPython run waited for a prompt its looping main.py never printed.
+- Tests run in parallel (`pytest -n 8`): the full suite in about 6 minutes instead of 31.
 - **ESP32-S3-BOX-3 preset** (`s3-box-3`): its 320x240 display and BOOT button.
 - **MicroPython projects** (`micropython-blink` template): `main.py` and its modules on MicroPython v1.29.0 for the
   ESP32-S3 (downloaded on first use, checked). Build checks the syntax; Run writes the files through the raw REPL and

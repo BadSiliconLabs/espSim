@@ -70,4 +70,4 @@ jobs:
       - name: All tests
         env:
           QT_QPA_PLATFORM: offscreen
-        run: .venv/bin/python -m pytest -q tests
+        run: .venv/bin/pip install -q pytest-xdist && .venv/bin/python -m pytest -q -n 4 tests

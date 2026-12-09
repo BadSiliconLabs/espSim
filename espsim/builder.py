@@ -43,6 +43,7 @@ class Firmware:
     app: Path
     elf: Path | None
     merged: Path | None = None
+    whole: bool = False                    # merged is the whole image, written at 0 (MicroPython's firmware)
 
     def exists(self) -> bool:
         return self.bootloader.exists() and self.partitions.exists() and self.app.exists()

@@ -1575,6 +1575,15 @@ class Workspace:
             self.monitor.close(); self.monitor = None
         self.log(origin, "flash", f"{port} @ {baud or p.data['flash']['baud']}")
         ok, text = flasher.flash(fw, port, p.board.chip, baud or p.data["flash"]["baud"], on_line=lambda l: self.emit("flash_line", l), erase=erase)
+        if ok and p.framework == "micropython":            # MicroPython's firmware is on; now the project's files
+            from . import mpy
+            try:
+                lines: list[str] = []
+                n = mpy.deploy_to_port(port, p.sketch_dir, on_line=lambda l: (lines.append(l), self.emit("flash_line", l)))
+                text += "\n" + "\n".join(lines) + f"\n{n} file(s) written to the board; main.py runs"
+            except Exception as e:
+                ok = False
+                text += f"\nMicroPython: the files could not be written ({e})"
         self.log(origin, "flash " + ("done" if ok else "FAILED"), port)
         self.emit("flash_done", ok)
         return {"ok": ok, "port": port, "output": text}
@@ -1594,7 +1603,7 @@ class Workspace:
 
     def save_state(self, name: str | None = None, origin: str = "user") -> dict:
         """Save the running simulation's state under a name (default: the time)."""
-        import json, re, time as _t, zlib
+        import json, re, time as _t
         s = self._sess()
         if getattr(self, "_inputs", None) is None:
             raise WorkspaceError("no run to save: start the simulation")

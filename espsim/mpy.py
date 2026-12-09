@@ -86,7 +86,7 @@ class MicroPythonBuilder:
             return BuildResult(False, time.time() - t0, None, diags, str(e))
         n = sum(1 for f in files if f.suffix == ".py")
         say(f"MicroPython {VERSION} ({variant}), {len(files)} file(s), {n} Python file(s): syntax OK")
-        return BuildResult(True, time.time() - t0, Firmware(fw, fw, fw, None, merged=fw), diags,
+        return BuildResult(True, time.time() - t0, Firmware(fw, fw, fw, None, merged=fw, whole=True), diags,
                            f"MicroPython {VERSION}: {len(files)} file(s)", {"app": fw.stat().st_size})
 
     def cancel(self) -> None:
@@ -118,6 +118,45 @@ def compose_flash(fw: Path, flash_path: Path, size: int, stamp: Path) -> Path:
     return flash_path
 
 
+class SerialLink:
+    """A real board's serial port, with the few calls deploy() makes of a simulation session."""
+
+    def __init__(self, port: str, baud: int = 115200):
+        import serial
+        self.ser = serial.Serial(port, baud, timeout=0.05)
+        self.buf = ""
+
+    def _read(self) -> None:
+        data = self.ser.read(65536)
+        if data:
+            self.buf += data.decode("utf-8", "replace")
+
+    @property
+    def serial_total(self) -> int:
+        self._read()
+        return len(self.buf)
+
+    def serial_text(self, since: int, limit: int):
+        self._read()
+        return self.buf[since:since + limit], len(self.buf)
+
+    def uart_input(self, uart: str, data: bytes) -> None:
+        self.ser.write(data)
+        self.ser.flush()
+
+    def close(self) -> None:
+        self.ser.close()
+
+
+def deploy_to_port(port: str, sketch_dir: Path, on_line=None, timeout: float = 30.0) -> int:
+    """After flashing: the project's files onto a real board, then main.py runs."""
+    link = SerialLink(port)
+    try:
+        return deploy(link, sketch_dir, on_line, timeout)
+    finally:
+        link.close()
+
+
 def deploy(session, sketch_dir: Path, on_line=None, timeout: float = 60.0) -> int:
     """Write the project's files to the board through the raw REPL (as mpremote does), then soft-reset to run
     main.py. Returns how many files went."""
@@ -136,11 +175,15 @@ def deploy(session, sketch_dir: Path, on_line=None, timeout: float = 60.0) -> in
     def send(b: bytes) -> None:
         session.uart_input("uart0", b)
 
-    start = session.serial_total
-    if not wait(r">>> $|>>> \r?$|>>> ", start if start else 0, timeout):
-        raise MicroPythonError("MicroPython did not reach its prompt (see the serial output)")
-    off = session.serial_total
-    send(b"\r\x03\x03")
+    # interrupt whatever runs (a main.py from an earlier run loops forever) until the friendly prompt answers
+    end = time.time() + timeout
+    while True:
+        off = session.serial_total
+        send(b"\r\x03\x03")
+        if wait(r">>> ", off, 1.0):
+            break
+        if time.time() > end:
+            raise MicroPythonError("MicroPython did not reach its prompt (see the serial output)")
     time.sleep(0.2)
     off = session.serial_total
     send(b"\x01")                                                    # raw REPL
@@ -159,6 +202,13 @@ def deploy(session, sketch_dir: Path, on_line=None, timeout: float = 60.0) -> in
             raise MicroPythonError(err.strip().splitlines()[-1])
         return out
 
+    # no usable file system (a first boot interrupted by the Ctrl-C above, or flash left over from other firmware,
+    # which MicroPython calls corrupted and will not touch): make a fresh LittleFS on its vfs partition and mount it
+    if "FS-OK" not in run("try:\n open('/.espsim', 'w').close()\n import os\n os.remove('/.espsim')\n print('FS-OK')\n"
+                          "except OSError:\n pass\n"):
+        say("  no usable file system on the board: making one (LittleFS)")
+        run("import vfs, flashbdev\ntry:\n vfs.umount('/')\nexcept OSError:\n pass\nvfs.VfsLfs2.mkfs(flashbdev.bdev)\n"
+            "vfs.mount(flashbdev.bdev, '/')\n")
     files = project_files(sketch_dir)
     dirs = sorted({str(f.relative_to(sketch_dir).parent) for f in files} - {"."})
     for d in dirs:
