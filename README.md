@@ -7,7 +7,7 @@ same build to the real board. Everything you can do in the window, an AI agent c
 
 ![espSim running a sketch with a TFT, an OLED, an LCD, NeoPixels, a servo and a potentiometer](docs/images/circuit.png)
 
-A 71-second demo: [docs/promo/espSim-demo.mp4](docs/promo/espSim-demo.mp4). Pictures for posts and link previews are in
+Website: **https://badsiliconlabs.github.io/espSim/**. A 71-second demo: [docs/promo/espSim-demo.mp4](docs/promo/espSim-demo.mp4). Pictures for posts and link previews are in
 [docs/promo](docs/promo).
 
 - **Real firmware, emulated chip:** ESP32-S3, classic ESP32, ESP32-C3 and ESP32-C6. Arduino, ESP-IDF and

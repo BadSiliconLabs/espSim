@@ -1,0 +1,277 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>espSim</title>
+<meta name="description" content="espSim: develop ESP32 projects against a simulation. Real firmware on an emulated ESP32-S3, ESP32, C3 or C6, with live parts, a logic analyzer, a debugger and MCP for AI agents.">
+<meta property="og:title" content="espSim">
+<meta property="og:description" content="ESP32 projects, simulated: real firmware, live parts, on your desktop.">
+<meta property="og:image" content="https://badsiliconlabs.github.io/espSim/promo/espSim-card-1280x640.png">
+<meta property="og:url" content="https://badsiliconlabs.github.io/espSim/">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="site/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="site/style.css">
+</head>
+<body>
+
+<div class="window">
+  <!-- the window's title bar -->
+  <div class="titlebar">
+    <svg class="ic app"><use href="site/icons.svg#i-cpu"/></svg>
+    <span>espSim - kitchen_sink</span>
+  </div>
+
+  <!-- menu bar: the page's sections -->
+  <nav class="menubar" aria-label="Sections">
+    <a href="#overview"><u>O</u>verview</a>
+    <a href="#features"><u>F</u>eatures</a>
+    <a href="#boards"><u>B</u>oards</a>
+    <a href="#demo"><u>D</u>emo</a>
+    <a href="#get"><u>G</u>et espSim</a>
+    <a href="#licence"><u>L</u>icence</a>
+    <a href="https://github.com/BadSiliconLabs/espSim"><u>H</u>elp</a>
+  </nav>
+
+  <!-- tool bar -->
+  <div class="toolbar">
+    <a class="tool" href="https://github.com/BadSiliconLabs/espSim/releases/latest"><svg class="ic"><use href="site/icons.svg#i-download"/></svg>Download</a>
+    <a class="tool" href="#demo"><svg class="ic"><use href="site/icons.svg#i-player-play"/></svg>Watch the demo</a>
+    <span class="sep" aria-hidden="true"></span>
+    <a class="tool" href="https://github.com/BadSiliconLabs/espSim#readme"><svg class="ic"><use href="site/icons.svg#i-books"/></svg>Documentation</a>
+    <a class="tool" href="https://github.com/BadSiliconLabs/espSim"><svg class="ic"><use href="site/icons.svg#i-code"/></svg>Source</a>
+    <a class="tool" href="https://github.com/BadSiliconLabs/espSim/blob/master/CHANGELOG.md"><svg class="ic"><use href="site/icons.svg#i-file-text"/></svg>Changes</a>
+    <span class="grow"></span>
+    <span class="combo" aria-hidden="true">x1.00</span>
+  </div>
+
+  <div class="workspace" id="overview">
+    <!-- left dock: the project tree, as the page's contents -->
+    <aside class="dock project">
+      <div class="dock-title"><span>Project</span><span class="dock-btns" aria-hidden="true">&#9635; &#215;</span></div>
+      <ul class="tree">
+        <li><svg class="ic"><use href="site/icons.svg#i-folder-open"/></svg><a href="#overview">espSim</a>
+          <ul>
+            <li><svg class="ic"><use href="site/icons.svg#i-file-text"/></svg><a href="#overview">overview.md</a></li>
+            <li><svg class="ic"><use href="site/icons.svg#i-folder-open"/></svg><a href="#features">features</a>
+              <ul>
+                <li><svg class="ic"><use href="site/icons.svg#i-cpu"/></svg><a href="#f-firmware">firmware</a></li>
+                <li><svg class="ic"><use href="site/icons.svg#i-circuit-resistor"/></svg><a href="#f-parts">parts</a></li>
+                <li><svg class="ic"><use href="site/icons.svg#i-wave-square"/></svg><a href="#f-inside">analyzer</a></li>
+                <li><svg class="ic"><use href="site/icons.svg#i-clock"/></svg><a href="#f-time">time</a></li>
+                <li><svg class="ic"><use href="site/icons.svg#i-robot"/></svg><a href="#f-agents">agents</a></li>
+              </ul>
+            </li>
+            <li><svg class="ic"><use href="site/icons.svg#i-layout-grid"/></svg><a href="#boards">boards.json</a></li>
+            <li><svg class="ic"><use href="site/icons.svg#i-video"/></svg><a href="#demo">demo.mp4</a></li>
+            <li><svg class="ic"><use href="site/icons.svg#i-terminal-2"/></svg><a href="#get">start.sh</a></li>
+            <li><svg class="ic"><use href="site/icons.svg#i-file-text"/></svg><a href="#licence">LICENSE.md</a></li>
+          </ul>
+        </li>
+      </ul>
+    </aside>
+
+    <!-- centre: the headline, then the tab widget with the app's real tabs -->
+    <main class="centre">
+      <header class="intro">
+        <h1>espSim</h1>
+        <p class="lede">Develop ESP32 projects without the board on your desk. Wire the circuit, write the firmware and press Run: <strong>your real, unmodified firmware</strong> runs on an emulated chip, with displays, LEDs, buttons, sensors and radios that react. Then flash the same build to the real board.</p>
+      </header>
+
+      <div class="tabwidget" data-tabs>
+        <div class="tabbar" role="tablist" aria-label="espSim tabs">
+          <button role="tab" id="t-circuit" aria-controls="p-shot" aria-selected="true" data-src="images/circuit.png" data-w="1920" data-h="1080" data-alt="The circuit view: an ESP32-S3 board wired to a TFT, an OLED, an LCD, NeoPixels, a potentiometer, a servo, a button and an LED, all live" data-cap="Circuit: the board and its parts, live while the firmware runs. Click buttons, drag the knob, touch the screen."><svg class="ic"><use href="site/icons.svg#i-circuit-resistor"/></svg>Circuit</button>
+          <button role="tab" id="t-code" aria-controls="p-shot" aria-selected="false" data-src="images/code.png" data-w="1600" data-h="1000" data-alt="The Code tab: the sketch in the editor and the console below" data-cap="Code: the sketch with highlighting, build errors in place, and the serial console."><svg class="ic"><use href="site/icons.svg#i-code"/></svg>Code</button>
+          <button role="tab" id="t-analyzer" aria-controls="p-shot" aria-selected="false" data-src="images/analyzer.png" data-w="1600" data-h="1000" data-alt="The Analyzer tab: digital lanes, bus lanes, analog plots and decoded I2C transactions" data-cap="Analyzer: every GPIO edge and bus transaction, named after its part and decoded (UART, I2C, SPI, 1-Wire)."><svg class="ic"><use href="site/icons.svg#i-wave-square"/></svg>Analyzer</button>
+          <button role="tab" id="t-browser" aria-controls="p-shot" aria-selected="false" data-src="images/browser.png" data-w="1600" data-h="1000" data-alt="The Browser tab showing the firmware's own web page" data-cap="Browser: the firmware's web server, reached through a port forward, with DevTools."><svg class="ic"><use href="site/icons.svg#i-world"/></svg>Browser</button>
+          <button role="tab" id="t-mpy" aria-controls="p-shot" aria-selected="false" data-src="images/micropython.png" data-w="1600" data-h="1000" data-alt="A MicroPython project in the dark theme: main.py and its output" data-cap="MicroPython: main.py on MicroPython's own firmware, here in the dark theme."><svg class="ic"><use href="site/icons.svg#i-file-code"/></svg>MicroPython</button>
+          <button role="tab" id="t-system" aria-controls="p-shot" aria-selected="false" data-src="images/system.png" data-w="2208" data-h="900" data-alt="Two boards side by side: the sensor board's knob value shows on the display board's OLED" data-cap="Systems: two boards wired TX to RX, each in its own window. ESP-NOW, Wi-Fi and LoRa work between boards too."><svg class="ic"><use href="site/icons.svg#i-antenna-bars-5"/></svg>Systems</button>
+          <button role="tab" id="t-espos" aria-controls="p-shot" aria-selected="false" data-src="images/espos.png" data-w="1920" data-h="1080" data-alt="espOS running in espSim: a shell on a 320x240 display with three keypads, a battery, an SD card, LoRa and GPS" data-cap="Big projects run too: espOS, a handheld operating system (a separate project), with its keyboard, battery, SD card, LoRa and GPS."><svg class="ic"><use href="site/icons.svg#i-keyboard"/></svg>espOS</button>
+        </div>
+        <div class="tabpage" id="p-shot" role="tabpanel" aria-labelledby="t-circuit">
+          <img id="shot" src="images/circuit.png" width="1920" height="1080" alt="The circuit view: an ESP32-S3 board wired to a TFT, an OLED, an LCD, NeoPixels, a potentiometer, a servo, a button and an LED, all live">
+        </div>
+        <p class="tabcap" id="shotcap" aria-live="polite">Circuit: the board and its parts, live while the firmware runs. Click buttons, drag the knob, touch the screen.</p>
+      </div>
+    </main>
+
+    <!-- right dock: properties of the "board", as the facts -->
+    <aside class="dock props">
+      <div class="dock-title"><span>Properties</span><span class="dock-btns" aria-hidden="true">&#9635; &#215;</span></div>
+      <div class="group">
+        <div class="group-title">Board details</div>
+        <dl class="form">
+          <dt>Chips</dt><dd>ESP32-S3, ESP32, ESP32-C3, ESP32-C6</dd>
+          <dt>Projects</dt><dd>Arduino, ESP-IDF, MicroPython</dd>
+          <dt>Parts</dt><dd>76, in 10 groups</dd>
+          <dt>Presets</dt><dd>8 boards, ready to run</dd>
+          <dt>Runs on</dt><dd>Linux, x86_64 and arm64</dd>
+          <dt>Agents</dt><dd>MCP server, the whole app as tools</dd>
+          <dt>Licence</dt><dd>PolyForm Noncommercial 1.0.0</dd>
+        </dl>
+      </div>
+      <div class="group">
+        <div class="group-title">Take care</div>
+        <p class="small">GPIO0: strapping pin (BOOT button). GPIO19/20: native USB. The circuit check says this for your own wiring, before you solder.</p>
+      </div>
+    </aside>
+
+    <!-- bottom dock: the output panel, with the install -->
+    <section class="dock output" aria-label="Output">
+      <div class="dock-title"><span>Output</span><span class="dock-btns" aria-hidden="true">&#9635; &#215;</span></div>
+      <div class="outtabs" role="tablist" aria-label="Output tabs" data-outtabs>
+        <button role="tab" aria-selected="true" aria-controls="o-console" id="ot-console"><svg class="ic"><use href="site/icons.svg#i-terminal-2"/></svg>Console</button>
+        <button role="tab" aria-selected="false" aria-controls="o-agent" id="ot-agent"><svg class="ic"><use href="site/icons.svg#i-robot"/></svg>Agent</button>
+        <button role="tab" aria-selected="false" aria-controls="o-ci" id="ot-ci"><svg class="ic"><use href="site/icons.svg#i-check"/></svg>Headless</button>
+      </div>
+      <pre class="console" id="o-console" role="tabpanel" aria-labelledby="ot-console"><span class="p">$</span> tar -xJf espSim-VERSION.tar.xz &amp;&amp; cd espSim-VERSION
+<span class="p">$</span> ./start.sh
+<span class="d">== System packages</span>
+all there
+<span class="d">== The engine: prebuilt in this release (no Rust needed)</span>
+<span class="d">== arduino-cli and the ESP32 core 3.3.8</span>
+<span class="d">== Starting espSim (the start page: recent projects, the examples, a new project)</span>
+tick 21 pot=1779</pre>
+      <pre class="console" id="o-agent" role="tabpanel" aria-labelledby="ot-agent" hidden><span class="d"># register the MCP server (stdio) with your agent; an example session:</span>
+<span class="p">$</span> /path/to/espSim/espsim-mcp.sh
+<span class="d">agent  new_project("~/weather", template="oled")</span>
+<span class="d">agent  add_part("bme280", pins={"sda": 8, "scl": 9})</span>
+<span class="d">agent  build()                </span><span class="ok">succeeded in 14.2 s</span>
+<span class="d">agent  start_simulation()</span>
+<span class="d">agent  wait_for_serial("T=\d+")   </span><span class="ok">found</span>
+<span class="d">agent  screenshot("oled")</span></pre>
+      <pre class="console" id="o-ci" role="tabpanel" aria-labelledby="ot-ci" hidden><span class="p">$</span> ./espsim.sh run examples/kitchen_sink --expect "tick 5" --timeout 20
+tick 3 pot=1779
+tick 4 pot=1779
+tick 5 pot=1779
+<span class="ok">PASS: all 1 expectation(s) met at 2.94 s</span>   <span class="d"># exit code 0, or --junit report.xml</span></pre>
+    </section>
+  </div>
+
+  <div class="statusbar" aria-hidden="true">
+    <span>Ready</span>
+    <span class="grow"></span>
+    <span>espSim</span><span class="vsep">|</span><span>ESP32-S3-DevKitC-1 (N8)</span><span class="vsep">|</span><span>Arduino</span>
+    <span class="vsep"></span><span>running t = <b id="simt">0.00</b> s x1.00</span>
+  </div>
+</div>
+
+<!-- below the window: the rest of the page in the app's group boxes -->
+<div class="sheet">
+
+  <section id="features" class="block">
+    <h2>What it does</h2>
+    <div class="groups">
+      <fieldset class="gbox" id="f-firmware">
+        <legend><svg class="ic"><use href="site/icons.svg#i-cpu"/></svg>Real firmware, emulated chip</legend>
+        <p>The build you would flash runs unmodified on an emulated ESP32-S3, classic ESP32, C3 or C6: Arduino sketches, ESP-IDF projects and MicroPython's own firmware. Crashes come back as decoded backtraces with file and line.</p>
+      </fieldset>
+      <fieldset class="gbox" id="f-parts">
+        <legend><svg class="ic"><use href="site/icons.svg#i-circuit-resistor"/></svg>Parts that react</legend>
+        <p>TFT and OLED displays, LCDs, NeoPixels, servos, motors, keyboards, sensors on I2C, SPI, 1-Wire and analog pins, an SD card, GPS, an I2S speaker you hear, an SX1262 LoRa radio. 76 parts in all.</p>
+      </fieldset>
+      <fieldset class="gbox" id="f-inside">
+        <legend><svg class="ic"><use href="site/icons.svg#i-wave-square"/></svg>See inside</legend>
+        <p>A logic analyzer over every pin, with UART, I2C, SPI and 1-Wire decoding and VCD or PulseView export. A debugger with breakpoints and variables, a GDB server for VS Code, a profiler with line coverage.</p>
+      </fieldset>
+      <fieldset class="gbox" id="f-time">
+        <legend><svg class="ic"><use href="site/icons.svg#i-clock"/></svg>Change time</legend>
+        <p>Run at x0.1 to x10 or step a millisecond at a time. Save a state and rewind the last seconds, replayed exactly. Inject faults: a brown-out, a weak Wi-Fi signal, an I2C chip that stops answering, an SD card whose writes fail.</p>
+      </fieldset>
+      <fieldset class="gbox">
+        <legend><svg class="ic"><use href="site/icons.svg#i-check"/></svg>Check before you solder</legend>
+        <p>The circuit check finds pin conflicts, strapping and USB pins, 5 V parts on 3.3 V pins, missing I2C pull-ups and too much current on a pin, and says how to fix each. Export the wiring list as a bill of materials.</p>
+      </fieldset>
+      <fieldset class="gbox">
+        <legend><svg class="ic"><use href="site/icons.svg#i-antenna-bars-5"/></svg>Several boards</legend>
+        <p>Systems of boards run side by side, wired TX to RX or talking over ESP-NOW, Wi-Fi or LoRa. The firmware's own web pages open in the built-in browser, and its Wi-Fi traffic saves as a pcap.</p>
+      </fieldset>
+      <fieldset class="gbox">
+        <legend><svg class="ic"><use href="site/icons.svg#i-terminal-2"/></svg>Test it</legend>
+        <p>Headless runs for CI with exit codes and JUnit reports. Record a test from the app (your inputs and their times, the screens at the end) and replay it with pytest.</p>
+      </fieldset>
+      <fieldset class="gbox">
+        <legend><svg class="ic"><use href="site/icons.svg#i-usb"/></svg>Then the real board</legend>
+        <p>Flash the same build over USB. The bootloader, partition table and app go where the table puts them, so the board's own files survive. MicroPython projects get the firmware, then their files.</p>
+      </fieldset>
+      <fieldset class="gbox" id="f-agents">
+        <legend><svg class="ic"><use href="site/icons.svg#i-robot"/></svg>For AI agents</legend>
+        <p>An MCP server exposes the whole app as tools: wire parts, write and build code, run, press buttons, read displays and measure signals. You watch every step in the window, in the Activity panel.</p>
+      </fieldset>
+    </div>
+  </section>
+
+  <section id="boards" class="block">
+    <h2>Boards that boot ready to use</h2>
+    <p class="note">File &gt; New project, pick a preset, press Run. Each one comes wired the way the real board is.</p>
+    <div class="boards">
+      <ul class="partlist" aria-label="Board presets">
+        <li><b>M5Stack Cardputer</b><span>StampS3, ST7789, 56-key matrix</span></li>
+        <li><b>M5Stack Cardputer-Adv</b><span>TCA8418 keyboard controller</span></li>
+        <li><b>LilyGO T-Deck</b><span>ST7789, I2C keyboard, trackball</span></li>
+        <li><b>LilyGO T-Display S3</b><span>ST7789 on an 8-bit parallel bus</span></li>
+        <li><b>Espressif ESP32-S3-BOX-3</b><span>320x240 display, BOOT button</span></li>
+        <li><b>Cheap Yellow Display</b><span>ILI9341, touch, RGB LED, light sensor</span></li>
+        <li><b>Heltec WiFi LoRa 32 V3</b><span>SSD1306, SX1262 LoRa radio</span></li>
+        <li><b>Seeed XIAO ESP32-S3</b><span>8 MB PSRAM, user LED</span></li>
+      </ul>
+      <a class="frame" href="images/presets.png"><img src="images/presets.png" width="1592" height="2270" loading="lazy" alt="The eight board presets, each running its demo sketch"></a>
+    </div>
+  </section>
+
+  <section id="demo" class="block">
+    <h2>71 seconds of espSim</h2>
+    <div class="frame video">
+      <video controls muted playsinline preload="metadata" poster="site/poster.jpg">
+        <source src="promo/espSim-demo.mp4" type="video/mp4">
+        <a href="promo/espSim-demo.mp4">Download the demo video (MP4)</a>
+      </video>
+    </div>
+    <p class="note">Recorded from the app as it is: a circuit running its sketch, the analyzer and the code, espOS typed on its handheld, MicroPython.</p>
+  </section>
+
+  <section id="get" class="block">
+    <h2>Get espSim</h2>
+    <div class="get">
+      <ol class="steps">
+        <li><b>Download</b> the latest <a href="https://github.com/BadSiliconLabs/espSim/releases/latest">release</a> (<code>espSim-VERSION.tar.xz</code>) or clone the repository.</li>
+        <li><b>Unpack it and run</b> <code>./start.sh</code>. The first run installs what is missing (Python packages, the ESP32 toolchain, the Arduino core), all inside the folder.</li>
+        <li><b>Pick an example</b> on the start page, or File &gt; New project with a template, and press <b>Run</b> (F5).</li>
+      </ol>
+      <dl class="form req">
+        <dt>System</dt><dd>Linux, x86_64 or arm64</dd>
+        <dt>Needs</dt><dd>python3 3.11+, git, curl, a C toolchain</dd>
+        <dt>Optional</dt><dd>ffmpeg (video), mtools (SD cards)</dd>
+        <dt>Check</dt><dd><code>./espsim.sh doctor</code></dd>
+      </dl>
+    </div>
+  </section>
+
+  <section id="licence" class="block">
+    <div class="msgbox" role="note" aria-labelledby="lic-title">
+      <div class="msgbox-title">espSim</div>
+      <div class="msgbox-body">
+        <svg class="ic big"><use href="site/icons.svg#i-info-circle"/></svg>
+        <div>
+          <h2 id="lic-title">Free for noncommercial use</h2>
+          <p>espSim is licensed under the PolyForm Noncommercial License 1.0.0. Use it, change it and share it for personal projects, study, research, teaching and hobbies, keeping the credit to Bad Silicon Labs. <b>Commercial use</b> (by a company, for a product, for paid work) needs a separate agreement with Bad Silicon Labs.</p>
+          <p class="small">The esp32sim engine inside espSim is MIT, like the other parts listed in CREDITS.md.</p>
+        </div>
+      </div>
+      <div class="msgbox-btns">
+        <a class="btn" href="https://github.com/BadSiliconLabs/espSim/blob/master/LICENSE.md">Read the licence</a>
+        <a class="btn default" href="https://github.com/BadSiliconLabs">Contact Bad Silicon Labs</a>
+      </div>
+    </div>
+  </section>
+
+  <footer class="foot">
+    <span>espSim, by Bad Silicon Labs</span>
+    <span>Built on the esp32sim engine, Qt for Python, esptool, the Arduino-ESP32 core, ESP-IDF and MicroPython. Icons: Tabler Icons (MIT).</span>
+  </footer>
+</div>
+
+<script src="site/site.js"></script>
+</body>
+</html>
