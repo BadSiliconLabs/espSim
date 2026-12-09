@@ -105,6 +105,21 @@ _add(PartSpec("st7789", "ST7789 TFT (240x240, 135x240, 170x320...)", "Displays",
                PropSpec("x_offset", "int", 0), PropSpec("y_offset", "int", 0),
                PropSpec("bgr", "bool", False), PropSpec("ips", "bool", True)),
               size=(160, 160), display=True, arduino_libs=("Adafruit ST7735 and ST7789 Library", "Adafruit GFX Library")))
+_add(PartSpec("st7789_par8", "ST7789 TFT on an 8-bit parallel bus (T-Display S3)", "Displays",
+              "ST7789 on an 8080 parallel bus driven from GPIOs (TFT_eSPI's and Arduino_GFX's parallel drivers): a byte "
+              "is latched from D0..D7 on WR's rising edge while CS is low. (esp_lcd's LCD_CAM i80 mode is not modelled.)",
+              tuple(PinSpec(f"d{i}", "out", desc=f"data bit {i}") for i in range(8)) + (
+                  PinSpec("wr", "out", desc="write strobe: data latched on its rising edge"),
+                  PinSpec("dc", "out", desc="data/command"),
+                  PinSpec("cs", "out", required=False, desc="chip select, active low"),
+                  PinSpec("rd", "out", required=False, desc="read strobe (held high)"),
+                  PinSpec("rst", "out", required=False, desc="reset, active low"),
+                  PinSpec("bl", "out", required=False, desc="backlight")),
+              (PropSpec("rotation", "choice", "auto", "", ("auto", "0", "90", "180", "270")),
+               PropSpec("width", "int", 170), PropSpec("height", "int", 320),
+               PropSpec("x_offset", "int", 35), PropSpec("y_offset", "int", 0),
+               PropSpec("bgr", "bool", False), PropSpec("ips", "bool", True)),
+              size=(130, 200), display=True))
 _add(PartSpec("gc9a01", "GC9A01 round TFT 1.28\" 240x240", "Displays",
               "A round 240x240 SPI display (Adafruit GC9A01A); the corners outside the circle are not on the glass.",
               SPI_DISPLAY_PINS, (PropSpec("rotation", "choice", "auto", "", ("auto", "0", "90", "180", "270")),

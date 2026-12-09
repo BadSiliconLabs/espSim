@@ -134,6 +134,9 @@ Templates for a new project include board presets with their parts already wired
 - `cardputer`: M5Stack Cardputer, with the 135x240 ST7789 and its 56-key keyboard.
 - `cardputer-adv`: M5Stack Cardputer-Adv, the same screen and its keyboard on a TCA8418 (I2C 0x34, INT on GPIO11):
   the 7x8 matrix folded onto the 4x14 keys as the board does, Shift and the Fn arrows included.
+- `t-display-s3`: LilyGO T-Display S3, its 170x320 ST7789 on an 8-bit parallel bus (the `st7789_par8` part: a byte
+  latched on WR's rising edge, as TFT_eSPI and Arduino_GFX drive it from GPIOs; esp_lcd's LCD_CAM i80 mode is not
+  modelled) and its two buttons.
 - `xiao-s3`: Seeed XIAO ESP32-S3 (a board of its own: 8 MB octal PSRAM, D0-D10), its user LED (GPIO21, on when low)
   and BOOT button; Serial is on its USB port, as the board's definition says.
 

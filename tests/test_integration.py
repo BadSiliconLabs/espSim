@@ -3673,3 +3673,26 @@ def test_presets_cardputer_adv_and_xiao(ws, tmp_path):
     ws.run_for(1.2)
     ws.release("boot")
     assert ws.wait_serial(r"blink \d+ \(fast\)", 5, since=0)["found"], ws.serial_read(0)["text"][-300:]
+
+
+def test_preset_t_display_s3_parallel_panel(ws, tmp_path):
+    """The T-Display S3's ST7789 on an 8-bit parallel bus driven through the GPIO set/clear registers: the panel
+    latches each byte on WR's rising edge (data and WR change in the same register write), its window offset applies,
+    and a button repaints part of it."""
+    ws.new_project(str(tmp_path / "tds3"), template="t-display-s3")
+    ws.set_sim_config(hostfwd=[])
+    ws.start_sim()
+    assert ws.wait_serial("t-display ready", 90, since=0)["found"]
+    ws.run_for(0.5)
+    img = ws.display_image("tft")
+    assert img.size == (170, 320)
+    px = lambda x, y: img.getpixel((x, y))
+    assert px(85, 40)[0] > 200 and px(85, 40)[1] < 50            # red
+    assert px(85, 120)[1] > 200 and px(85, 120)[0] < 50          # green
+    assert px(85, 200)[2] > 200 and px(85, 200)[0] < 50          # blue
+    assert px(5, 40) == (0, 0, 0) and px(85, 280) == (0, 0, 0)   # the margin; nothing at the bottom yet
+    ws.press("btn_right", ms=None)
+    ws.run_for(0.6)
+    ws.release("btn_right")
+    y = ws.display_image("tft").getpixel((85, 280))
+    assert y[0] > 200 and y[1] > 200 and y[2] < 50, y            # yellow

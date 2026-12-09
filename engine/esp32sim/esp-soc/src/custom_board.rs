@@ -95,6 +95,10 @@ enum Active { High, Low }
 
 /// Pins of a display on a 4-wire SPI bus.
 #[derive(Clone, Copy, Default)]
+/// espSim: an 8-bit parallel (8080) panel bus driven from GPIOs (TFT_eSPI's and Arduino_GFX's parallel drivers):
+/// a byte is latched from D0..D7 on WR's rising edge while CS is low, D/C telling command from data.
+struct Par8 { data: [u8; 8], wr: u8, cs: Option<u8>, last_wr: bool, latch: bool }
+
 struct SpiWiring { sclk: Option<u8>, mosi: Option<u8>, cs: Option<u8>, dc: Option<u8>, rst: Option<u8>, bl: Option<u8> }
 
 enum Kind {
@@ -106,7 +110,7 @@ enum Kind {
     Buzzer { pin: u8 },
     Ws2812 { pin: u8, chain: Ws2812Chain, w: usize, h: usize },
     Tft { panel: DcsPanel, spi: SpiWiring, bb: Option<SpiBitBang>, win: (usize, usize, usize, usize), native_mirror: (bool, bool),
-          panel_bgr: bool, native_invert: bool, rotation: Option<u16>, frame_ver: u64 },
+          panel_bgr: bool, native_invert: bool, rotation: Option<u16>, frame_ver: u64, par: Option<Par8> },
     Oled { state: Arc<Mutex<Oled>>, i2c: Option<(u8, Option<(u8, u8)>)>, spi: Option<(SpiWiring, Option<SpiBitBang>)>, color: u16 },
     Lcd { state: Arc<Mutex<Hd44780>>, addr: u8, pins: Option<(u8, u8)> },
     Bme { state: Arc<Mutex<Bme280>>, addr: u8, pins: Option<(u8, u8)> },
@@ -287,7 +291,7 @@ impl CustomBoard {
                 let chain = Ws2812Chain::new(count);
                 Kind::Ws2812 { pin: need("din")?, chain, w, h }
             }
-            "ili9341" | "st7789" | "st7735" | "ili9488" | "gc9a01" => {
+            "ili9341" | "st7789" | "st7735" | "ili9488" | "gc9a01" | "st7789_par8" => {
                 let s = spi();
                 if s.dc.is_none() { return Err("missing pin 'dc'".into()); }
                 let (panel, dw, dh, mirror, bgr, inv) = match ty {
@@ -295,14 +299,20 @@ impl CustomBoard {
                     "ili9488" => (DcsPanel::new(320, 480), 320, 480, (true, false), true, false),
                     "gc9a01" => (DcsPanel::new(240, 240), 240, 240, (false, true), true, true),
                     "st7735" => (DcsPanel::st7735(), 128, 160, (false, false), false, false),
+                    "st7789_par8" => (DcsPanel::st7789(), 170, 320, (false, false), false, true),
                     _ => (DcsPanel::st7789(), 240, 320, (false, false), false, true),
                 };
                 let (w, h) = (num("width", dw), num("height", dh));
                 let win = (num("x_offset", 0), num("y_offset", 0), w.min(panel.cols), h.min(panel.rows));
                 let bb = match (s.sclk, s.mosi, s.cs) { (Some(c), Some(m), Some(cs)) => Some(SpiBitBang::new(c, m, cs)), _ => None };
                 let rotation = match p.get("rotation") { Some(Json::Int(r)) => Some((*r as u16 / 90 % 4) * 90), _ => None };
+                let par = if ty == "st7789_par8" {
+                    let mut data = [0u8; 8];
+                    for (i, d) in data.iter_mut().enumerate() { *d = need(&format!("d{i}"))?; }
+                    Some(Par8 { data, wr: need("wr")?, cs: pin_of(p, "cs"), last_wr: true, latch: false })
+                } else { None };
                 Kind::Tft { panel, spi: s, bb, win, native_mirror: (bool_or("mirror_x", mirror.0), bool_or("mirror_y", mirror.1)),
-                            panel_bgr: bool_or("bgr", bgr), native_invert: bool_or("ips", inv), rotation, frame_ver: 0 }
+                            panel_bgr: bool_or("bgr", bgr), native_invert: bool_or("ips", inv), rotation, frame_ver: 0, par }
             }
             "ssd1306" | "sh1106" => {
                 let kind = if ty == "sh1106" { OledKind::Sh1106 } else { OledKind::Ssd1306 };
@@ -679,10 +689,17 @@ impl BoardModel for CustomBoard {
             if pin >= 64 || (self.od_pins >> pin) & 1 == 0 { self.push_edge(cycle, pin, level); }
             for p in &mut self.parts {
                 match &mut p.kind {
-                    Kind::Tft { panel, spi, bb, .. } => {
+                    Kind::Tft { panel, spi, bb, par, .. } => {
                         if Some(pin) == spi.dc { panel.dc = level; }
                         if Some(pin) == spi.rst && !level { panel.reset(); }
                         if let Some(bb) = bb { if let Some(byte) = bb.pin(pin, level) { panel.byte(byte); } }
+                        if let Some(par) = par {
+                            if pin == par.wr {
+                                // (the byte is read once this write's changes are all in: data and WR may change together)
+                                if level && !par.last_wr { par.latch = true; }
+                                par.last_wr = level;
+                            }
+                        }
                     }
                     // the companion's RESET pulled low (open drain): it restarts, into its bootloader if BOOT is low too
                     Kind::Sd { card, cs, last_cs } if pin == *cs => {
@@ -735,6 +752,18 @@ impl BoardModel for CustomBoard {
             }
         }
         self.out = output;
+        for p in &mut self.parts {                          // parallel panels: the bytes WR latched in this write
+            if let Kind::Tft { panel, spi, par: Some(par), .. } = &mut p.kind {
+                if par.latch {
+                    par.latch = false;
+                    if par.cs.is_none_or(|c| (output >> c) & 1 == 0) {
+                        panel.dc = spi.dc.is_some_and(|d| (output >> d) & 1 != 0);
+                        let b = par.data.iter().enumerate().fold(0u8, |b, (i, &g)| b | (((output >> g) & 1) as u8) << i);
+                        panel.byte(b);
+                    }
+                }
+            }
+        }
         let mut od = self.od_pins;
         while od != 0 {
             let pin = od.trailing_zeros() as u8;

@@ -11,7 +11,7 @@ CHIP = {"s3": {"active": 45.0, "wifi": 110.0, "ble": 70.0, "light_sleep": 2.0, "
 # part type -> (mA when idle, mA when busy, what "busy" means)
 PARTS = {
     "led": (0.0, 10.0, "lit"), "rgb_led": (0.0, 20.0, "lit"), "ws2812": (0.6, 20.0, "per lit pixel at full white /3"),
-    "ili9341": (5.0, 75.0, "backlight on"), "st7789": (4.0, 40.0, "backlight on"), "st7735": (3.0, 30.0, "backlight on"),
+    "ili9341": (5.0, 75.0, "backlight on"), "st7789": (4.0, 40.0, "backlight on"), "st7789_par8": (4.0, 40.0, "backlight on"), "st7735": (3.0, 30.0, "backlight on"),
     "ssd1306": (0.01, 15.0, "display on"), "sh1106": (0.01, 15.0, "display on"),
     "lcd1602": (1.5, 25.0, "backlight"), "lcd2004": (1.5, 30.0, "backlight"),
     "sd_card": (0.2, 50.0, "reading/writing"), "max98357a": (2.4, 120.0, "playing"),
@@ -41,7 +41,7 @@ def _busy(ty: str, st: dict) -> float:
     if ty == "ws2812":
         leds = st.get("leds") or []
         return sum(sum(c) for c in leds) / (765 * max(1, len(leds)))
-    if ty in ("ili9341", "st7789", "st7735"):
+    if ty in ("ili9341", "st7789", "st7735", "st7789_par8"):
         if st.get("backlight") is False or st.get("on") is False:
             return 0.0
         return float(st.get("brightness", 1.0) or 1.0)

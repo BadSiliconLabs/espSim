@@ -68,7 +68,7 @@ def render_part(part: dict, state: dict | None, session, scale_displays: bool = 
     ty, pid = part.get("type"), part.get("id")
     st = state or {}
     body: Image.Image
-    if ty in ("ili9341", "st7789", "st7735", "ssd1306", "sh1106", "ili9488"):
+    if ty in ("ili9341", "st7789", "st7789_par8", "st7735", "ssd1306", "sh1106", "ili9488"):
         idx = session.display_index(pid) if session else None
         img = session.display_image(idx) if (session and idx is not None) else None
         if img is None:

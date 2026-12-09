@@ -12,6 +12,7 @@ TEMPLATES = {
     "t-deck": "Board preset: LilyGO T-Deck (ESP32-S3) - 2.8\" ST7789 screen, I2C keyboard, trackball",
     "cardputer": "Board preset: M5Stack Cardputer (StampS3) - 1.14\" ST7789 screen and its 56-key keyboard",
     "cardputer-adv": "Board preset: M5Stack Cardputer-Adv (Stamp-S3A) - 1.14\" ST7789 screen, 56-key keyboard on a TCA8418",
+    "t-display-s3": "Board preset: LilyGO T-Display S3 - 1.9\" ST7789 170x320 on an 8-bit parallel bus, two buttons",
     "xiao-s3": "Board preset: Seeed XIAO ESP32-S3 - its user LED (GPIO21, active low) and BOOT button",
     "cyd": "Board preset: ESP32-2432S028 \"cheap yellow display\" (classic ESP32) - 2.8\" TFT, touch, RGB LED, light sensor",
     "idf-hello": "ESP-IDF: chip information and a counter (CMake project, main/main.c)",
@@ -384,6 +385,61 @@ void loop() {
 }
 """
 
+T_DISPLAY_S3 = r"""// LilyGO T-Display S3: ST7789 170x320 on an 8-bit parallel bus - D0..D7 on GPIO 39 40 41 42 45 46 47 48, WR 8,
+// RD 9, DC 7, CS 6, RST 5, backlight 38, panel power 15; buttons on GPIO 0 and 14. The bus is driven through the GPIO
+// set/clear registers, as TFT_eSPI's parallel driver does; the panel latches a byte on WR's rising edge.
+#include "soc/gpio_struct.h"
+const uint8_t D[8] = {39, 40, 41, 42, 45, 46, 47, 48};
+const int WR = 8, RD = 9, DC = 7, CS = 6, RST = 5, BL = 38, PWR = 15;
+const int W = 170, H = 320, XOFF = 35;
+uint32_t dataMask = 0;                                    // GPIO 32..48 are in the high bank (out1)
+void wr(uint8_t b) {
+  uint32_t set = 0;
+  for (int i = 0; i < 8; i++) if (b >> i & 1) set |= 1u << (D[i] - 32);
+  GPIO.out_w1tc = 1u << WR;                               // WR low
+  GPIO.out1_w1tc.val = dataMask;                          // the byte on D0..D7
+  GPIO.out1_w1ts.val = set;
+  GPIO.out_w1ts = 1u << WR;                               // WR high: latched
+}
+void cmd(uint8_t c) { digitalWrite(DC, LOW); wr(c); digitalWrite(DC, HIGH); }
+void window(int x0, int y0, int x1, int y1) {
+  cmd(0x2A); wr((x0 + XOFF) >> 8); wr(x0 + XOFF); wr((x1 + XOFF) >> 8); wr(x1 + XOFF);
+  cmd(0x2B); wr(y0 >> 8); wr(y0); wr(y1 >> 8); wr(y1);
+  cmd(0x2C);
+}
+void fill(int x, int y, int w, int h, uint16_t c) {
+  window(x, y, x + w - 1, y + h - 1);
+  for (long n = (long)w * h; n > 0; n--) { wr(c >> 8); wr(c); }
+}
+void setup() {
+  Serial.begin(115200);
+  pinMode(PWR, OUTPUT); digitalWrite(PWR, HIGH);
+  for (int p : D) { pinMode(p, OUTPUT); dataMask |= 1u << (p - 32); }
+  for (int p : {WR, RD, DC, CS, RST, BL}) { pinMode(p, OUTPUT); digitalWrite(p, HIGH); }
+  pinMode(0, INPUT_PULLUP); pinMode(14, INPUT_PULLUP);
+  digitalWrite(RST, LOW); delay(10); digitalWrite(RST, HIGH); delay(120);
+  digitalWrite(CS, LOW);
+  cmd(0x11); delay(120);                                  // out of sleep
+  cmd(0x3A); wr(0x55);                                    // 16-bit colour
+  cmd(0x36); wr(0x00);
+  cmd(0x21);                                              // IPS: inverted
+  cmd(0x29);                                              // on
+  fill(0, 0, W, H, 0x0000);
+  fill(10, 10, W - 20, 60, 0xF800);                        // red
+  fill(10, 90, W - 20, 60, 0x07E0);                        // green
+  fill(10, 170, W - 20, 60, 0x001F);                       // blue
+  Serial.println("t-display ready");
+}
+void loop() {
+  static bool was = false;
+  bool now = digitalRead(14) == LOW;
+  if (now && !was) { fill(10, 250, W - 20, 60, 0xFFE0); Serial.println("right button"); }
+  if (!now && was) fill(10, 250, W - 20, 60, 0x0000);
+  was = now;
+  delay(20);
+}
+"""
+
 XIAO_S3 = r"""// Seeed XIAO ESP32-S3: the user LED on GPIO21 (LED_BUILTIN, on when LOW) blinks; the BOOT button (GPIO0) makes it
 // fast. Pins D0..D10 are GPIO 1-6, 43, 44, 7, 8, 9; I2C on D4/D5 (5/6), SPI on D8-D10 (7/8/9).
 const int LED = LED_BUILTIN, BOOT = 0;
@@ -507,6 +563,8 @@ def apply_template(proj, name: str) -> None:
         proj.data["board"] = "m5stamp-s3"
     elif name == "xiao-s3":
         proj.data["board"] = "xiao-esp32s3"
+    elif name == "t-display-s3":
+        proj.data["board"] = "esp32s3-devkitc-1-n16r8"
     b = proj.board
     sda, scl = b.i2c_default
     spi = b.spi_default
@@ -568,6 +626,13 @@ def apply_template(proj, name: str) -> None:
             q = proj.part(half)
             q.update({"keys": " ".join(base), "shift": shift, "fn": fn, "ctrl": "kbd", "row0": 0, "col0": col0})
         code = CARDPUTER_ADV
+    elif name == "t-display-s3":
+        pins = {f"d{i}": g for i, g in enumerate((39, 40, 41, 42, 45, 46, 47, 48))}
+        pins.update({"wr": 8, "rd": 9, "dc": 7, "cs": 6, "rst": 5, "bl": 38})
+        proj.add_part("st7789_par8", pins, "tft", x=420, y=40)
+        proj.add_part("button", {"io": 0}, "btn_left", x=620, y=40)
+        proj.add_part("button", {"io": 14}, "btn_right", x=620, y=140)
+        code = T_DISPLAY_S3
     elif name == "xiao-s3":
         proj.add_part("led", {"a": 21}, "user_led", x=420, y=40)
         proj.part("user_led").update({"active": "low", "color": "#ffcc00"})

@@ -5,6 +5,8 @@ Each release is on the repository's Releases page as `espSim-VERSION.tar.xz` (wi
 
 ## Unreleased
 
+- **T-Display S3 preset** and the `st7789_par8` part: an ST7789 on an 8-bit parallel bus driven from GPIOs (TFT_eSPI's
+  and Arduino_GFX's parallel drivers), each byte latched on WR's rising edge.
 - **The console follows the board definition:** whether Serial is on USB comes from the core's boards.txt (the
   board's default and what its CDCOnBoot option sets), so boards with USB on by default (the XIAO ESP32-S3) show
   their output.

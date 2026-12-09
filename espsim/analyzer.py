@@ -272,7 +272,7 @@ def describe_bus(e: dict, part_type: str | None = None) -> str:
             return f"write reg 0x{data[0]:02X} = {hx(data[1:])}{more}"
         return "probe (address only)"
     if e["dir"] == "c" and data:
-        names = [DCS_COMMANDS.get(b, f"cmd {b:02X}") if part_type in ("ili9341", "st7789", "st7735", "ili9488") else f"{b:02X}" for b in data]
+        names = [DCS_COMMANDS.get(b, f"cmd {b:02X}") if part_type in ("ili9341", "st7789", "st7789_par8", "st7735", "ili9488") else f"{b:02X}" for b in data]
         return " ".join(names) + more
     if e["dir"] == "x" and e.get("rx"):
         return f"tx {hx(data)} / rx {hx(bytes.fromhex(e['rx']))}{more}"
