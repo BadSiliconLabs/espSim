@@ -117,7 +117,9 @@ h1::before { content: ""; display: inline-block; width: 30px; height: 30px; marg
 .tabpage img, .tabpage video { width: 100%; border: 1px solid var(--frame-lite); }
 .tabpage video { background: #000; aspect-ratio: 16 / 9; }
 #shotlink { display: block; cursor: zoom-in; }
-.tabcap { margin: 4px 2px 0; font-size: 13px; color: var(--muted); min-height: 2.6em; }
+.tabcap { margin: 4px 2px 0; font-size: 13px; color: var(--muted); min-height: 1.5em; }
+.tabcap.credit { font-size: 12px; min-height: 0; margin-top: 0; }
+.tabwidget > span[id] { display: block; scroll-margin-top: 12px; }
 
 .group { margin: 8px; border: 1px solid var(--frame-lite); padding: 14px 10px 8px; position: relative; border-radius: 3px; }
 .group-title { position: absolute; top: -9px; left: 8px; background: var(--window); padding: 0 4px; font-size: 13px; }

@@ -9,9 +9,10 @@ in the paths given below.
 | What | Where | Authors | Licence |
 |---|---|---|---|
 | **esp32sim**, the ESP32 emulator engine | `engine/esp32sim` | Joakim Eriksson, RISE ([@joakimeriksson](https://github.com/joakimeriksson)), Alice ([@aliceisjustplaying](https://github.com/aliceisjustplaying)), Mattia Fiumara, Schematik ([@mfiumara](https://github.com/mfiumara)) and [other contributors](https://github.com/mikroverk/esp32sim/graphs/contributors) | MIT, `engine/esp32sim/LICENSE` |
-| **Lua 5.4.7**, the language espOS apps are written in | `examples/espos/sketch/src/lua` | Roberto Ierusalimschy, Luiz Henrique de Figueiredo, Waldemar Celes; Lua.org, PUC-Rio ([lua.org](https://www.lua.org)) | MIT, the notice at the end of `lua.h` |
+| **Lua 5.4.7**, the language espOS apps are written in | in espOS (`examples/espos`, a separate project, not in this repository) | Roberto Ierusalimschy, Luiz Henrique de Figueiredo, Waldemar Celes; Lua.org, PUC-Rio ([lua.org](https://www.lua.org)) | MIT, the notice at the end of `lua.h` |
 | **Tabler Icons**, the app's toolbar and part icons | `espsim/gui/icons` | Paweł Kuna ([tabler/tabler-icons](https://github.com/tabler/tabler-icons)) | MIT, `espsim/gui/icons/LICENSE.txt` (the three `debug-step-*.svg` are espSim's own, in the same style) |
-| **X11 misc-fixed 6x9 font**, the glyphs for characters beyond ASCII on espOS | `examples/espos/sketch/utf8font.h`, made by `examples/espos/tools/mkfont.py` | The X.Org / XFree86 misc-fixed font authors (Markus Kuhn's Unicode extension) | Public domain |
+| **"Raving Energy"**, the music of the promo video | `docs/promo/espSim-launch.mp4` | Kevin MacLeod ([incompetech.com](https://incompetech.com)) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| **X11 misc-fixed 6x9 font**, the glyphs for characters beyond ASCII on espOS | in espOS (`examples/espos`, a separate project, not in this repository) | The X.Org / XFree86 misc-fixed font authors (Markus Kuhn's Unicode extension) | Public domain |
 
 **About the esp32sim engine:**
 - `engine/esp32sim` is [mikroverk/esp32sim](https://github.com/mikroverk/esp32sim) at commit

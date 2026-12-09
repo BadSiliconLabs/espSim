@@ -22,22 +22,32 @@
 
   // the centre tab widget: the demo video, or one picture, swapped (a picture opens full size when tapped)
   var bar = document.querySelector("[data-tabs] .tabbar");
-  var img = document.getElementById("shot"), link = document.getElementById("shotlink"), vid = document.getElementById("demovid");
+  var img = document.getElementById("shot"), link = document.getElementById("shotlink");
+  var vids = ["promovid", "demovid"].map(function (id) { return document.getElementById(id); });
+  var credit = document.getElementById("musiccredit");
   var cap = document.getElementById("shotcap"), page = document.getElementById("p-shot");
   if (bar && img) {
     tabs(bar, function (b) {
-      var video = !!b.dataset.video;
-      vid.hidden = !video; link.hidden = video;
+      var video = b.dataset.video || "";
+      vids.forEach(function (v) {
+        var on = v.id === video;
+        if (!on) { try { v.pause(); } catch (e) {} }
+        v.hidden = !on;
+      });
+      link.hidden = !!video;
+      credit.hidden = video !== "promovid";
       if (!video) {
-        try { vid.pause(); } catch (e) {}
         img.src = b.dataset.src; img.width = +b.dataset.w; img.height = +b.dataset.h; img.alt = b.dataset.alt;
         link.href = b.dataset.src;
       }
       cap.textContent = b.dataset.cap; page.setAttribute("aria-labelledby", b.id);
     });
-    // "Watch the demo", Demo in the menu and demo.mp4 in the tree: the Demo tab
-    var showDemo = function () { if (location.hash === "#demo") document.getElementById("t-demo").click(); };
-    window.addEventListener("hashchange", showDemo); showDemo();
+    // "Watch the video", Video in the menu, promo.mp4 and demo.mp4 in the tree: those tabs
+    var follow = function () {
+      var t = { "#promo": "t-promo", "#demo": "t-demo" }[location.hash];
+      if (t) document.getElementById(t).click();
+    };
+    window.addEventListener("hashchange", follow); follow();
   }
 
   // the Output dock's tabs: show one console
