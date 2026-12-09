@@ -73,6 +73,7 @@ jobs:
           TAG: ${{ inputs.release }}
         run: |
           set -euo pipefail
+          git fetch --depth=1 origin "refs/tags/$TAG:refs/tags/$TAG"     # the checkout fetches no tags
           VERSION="${TAG#v}"
           NAME="espSim-$VERSION-windows"
           git archive --format=zip --prefix="$NAME/" -o "$NAME.zip" "$TAG"
