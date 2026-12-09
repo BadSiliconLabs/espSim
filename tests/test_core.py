@@ -488,7 +488,8 @@ def test_doctor_reports_every_check():
     res = doctor.checks()
     assert res and all(level in ("ok", "warn", "fail") for level, _ in res)
     text = "\n".join(t for _, t in res)
-    for what in ("Python", "engine", "arduino-cli", "mtools", "port 8088"):
+    sd = "SD card images" if os.name == "nt" else "mtools"           # Windows: noted as not there yet
+    for what in ("Python", "engine", "arduino-cli", sd, "port 8088"):
         assert what in text, text
 
 
