@@ -51,10 +51,16 @@ Website: **https://badsiliconlabs.github.io/espSim/**. The promo video (88 s, wi
 
 ### Quick start
 
+**Linux:**
+
 ```sh
 tar -xJf espSim-VERSION.tar.xz && cd espSim-VERSION   # a release (Releases on the right), or a git clone
 ./start.sh                                             # installs what is missing on the first run, then starts
 ```
+
+**Windows (beta):** install [Python 3.11 or newer](https://www.python.org/downloads/) (tick "Add python.exe to
+PATH"), unzip `espSim-VERSION-windows.zip` from the release, and double-click `start.bat`. The first start downloads
+the ESP32 toolchain (a few GB) into the folder.
 
 Then pick an example on the start page (or File > New project > a template) and press **Run** (F5).
 
@@ -62,7 +68,14 @@ Then pick an example on the start page (or File > New project > a template) and 
 
 ## Install
 
-Linux (x86_64 or arm64). Needs `python3` (3.11+), `git`, `curl`, a C toolchain and optionally `ffmpeg`.
+**Windows (beta, x86_64):** `start.bat` runs `tools\setup.py` on the first start (a Python environment in `.venv`,
+the mask ROMs, arduino-cli and the ESP32 core with its libraries, all inside the folder; the release carries the
+engine built for Windows), then opens the app. `espsim.bat` is the command line (`espsim.bat run PROJECT`,
+`espsim.bat doctor`) and `espsim-mcp.bat` the MCP server. Not on Windows yet: SD card images and ESP-IDF projects
+(Linux, or WSL2, has them). Arduino and MicroPython projects, the analyzer, the debugger, systems and the MCP server
+work.
+
+**Linux** (x86_64 or arm64). Needs `python3` (3.11+), `git`, `curl`, a C toolchain and optionally `ffmpeg`.
 
 The quickest way: `./start.sh` installs what is missing (system packages through apt, dnf, pacman or zypper, then everything below) on its first
 run and starts the app on its start page (with your own projects, the examples and the board presets); later runs rebuild what changed in the engine (a second or two when

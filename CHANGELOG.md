@@ -3,6 +3,15 @@
 Each release is on the repository's Releases page as `espSim-VERSION.tar.xz` (with its SHA-256): unpack it and run
 `./start.sh`, which installs what is missing on the first run. `tools/release.sh VERSION` makes one.
 
+## 0.6.1 (2026-12-10), open beta
+
+- **Windows (beta):** a native Windows build. `start.bat` sets everything up on the first start (`tools/setup.py`,
+  the Python version of `tools/setup.sh`) and opens the app; `espsim.bat` and `espsim-mcp.bat` match the Linux
+  launchers. The engine is built for Windows and dies with espSim (a job object, where Linux uses
+  `--exit-with-parent`). Not on Windows yet: SD card images and ESP-IDF projects. Tested on GitHub's Windows
+  machines: the core tests, the setup, a sketch run headless and in the app.
+- The Arduino libraries espSim installs are listed once, in `tools/arduino-libraries.txt`.
+
 ## 0.6.0 (2026-12-09), open beta
 
 espSim is public, in open beta: the current versions are not finished, features are still changing and there will be
