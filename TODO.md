@@ -161,7 +161,8 @@ Done so far from this list: `cardkb` (M5Stack CardKB keyboard), `max30102` (puls
       ESP32-S3-Box.
 - [x] Typing on a `tdeck_keyboard` from the GUI, and making a mesh node speak (a text box in the properties).
 - [ ] The SX1262 LoRa radio as a part (for the Heltec preset running real Meshtastic).
-- [ ] **Board pictures:** the boards as they look, not just the DevKit.
+- [x] **Board pictures:** the boards as they look, not just the DevKit (2026-12-09: each board's PCB, module, USB,
+      buttons and LEDs on the canvas, from its spec's `look`).
 
 ## The app, more
 

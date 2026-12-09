@@ -499,6 +499,9 @@ class BoardSpec:
     header: tuple[tuple[str, ...], tuple[str, ...]] = ((), ())   # left / right header labels
     status: str = "stable"             # engine maturity for this chip
     cpu_hz: int = 240_000_000
+    # how the board looks on the canvas: pcb colour, module ("wroom": a metal can with its PCB antenna, "mini": a
+    # small shielded module, "stamp"), usb ("bottom" / "top", how many), buttons, an RGB LED, the maker's mark
+    look: dict = field(default_factory=dict)
 
     @property
     def idf_target(self) -> str:
@@ -508,6 +511,11 @@ class BoardSpec:
 
 
 BOARDS: dict[str, BoardSpec] = {}
+
+
+def replace_look(spec: BoardSpec, **look) -> BoardSpec:
+    import dataclasses
+    return dataclasses.replace(spec, look=look)
 
 BOARDS["esp32s3-devkitc-1"] = BoardSpec(
     "esp32s3-devkitc-1", "ESP32-S3-DevKitC-1 (N8)", "s3", "esp32:esp32:esp32s3", 8, 0,
@@ -527,6 +535,10 @@ BOARDS["esp32s3-devkitc-1-n16r8"] = BoardSpec(
     reserved={0: "strapping pin (BOOT button)", 3: "strapping pin", 45: "strapping pin", 46: "strapping pin",
               19: "native USB D-", 20: "native USB D+", 43: "UART0 TX", 44: "UART0 RX", 48: "on-board RGB LED"},
     header=BOARDS["esp32s3-devkitc-1"].header, i2c_default=(8, 9), spi_default={"sclk": 12, "mosi": 11, "miso": 13, "cs": 10})
+BOARDS["esp32s3-devkitc-1"] = replace_look(BOARDS["esp32s3-devkitc-1"], pcb="#1b1b1d", module="wroom", usb=("bottom", 2),
+                                            buttons=("BOOT", "RST"), rgb=True, mark="ESP32-S3-DevKitC-1")
+BOARDS["esp32s3-devkitc-1-n16r8"] = replace_look(BOARDS["esp32s3-devkitc-1-n16r8"], pcb="#1b1b1d", module="wroom", usb=("bottom", 2),
+                                                 buttons=("BOOT", "RST"), rgb=True, mark="ESP32-S3-DevKitC-1")
 BOARDS["m5stamp-s3"] = BoardSpec(
     "m5stamp-s3", "M5Stack StampS3 (Cardputer; 8 MB flash, no PSRAM)", "s3", "esp32:esp32:esp32s3", 8, 0,
     gpios=tuple(list(range(0, 22)) + list(range(33, 49))), adc=tuple(range(1, 21)),
@@ -540,6 +552,10 @@ BOARDS["xiao-esp32s3"] = BoardSpec(
               41: "pad on the back (D12)", 42: "pad on the back (D11)"},
     header=(("1", "2", "3", "4", "5", "6", "43"), ("5V", "GND", "3V3", "9", "8", "7", "44")),
     i2c_default=(5, 6), spi_default={"sclk": 7, "mosi": 9, "miso": 8, "cs": 4})
+BOARDS["m5stamp-s3"] = replace_look(BOARDS["m5stamp-s3"], pcb="#2a2a2e", module="stamp", usb=("top", 1), buttons=("G0",),
+                                     accent="#ff7a1a", mark="M5Stack StampS3")
+BOARDS["xiao-esp32s3"] = replace_look(BOARDS["xiao-esp32s3"], pcb="#202024", module="mini", usb=("top", 1), buttons=("B", "R"),
+                                      led="#ffcc00", mark="XIAO ESP32S3")
 # groundwork for the other chips: the engine runs them, but they are less mature
 BOARDS["esp32-devkitc"] = BoardSpec(
     "esp32-devkitc", "ESP32-DevKitC (classic ESP32) [beta]", "esp32", "esp32:esp32:esp32", 4, 0,
@@ -669,3 +685,11 @@ def describe_catalog() -> dict:
                           "status": b.status, "i2c_default": list(b.i2c_default), "spi_default": b.spi_default}
                    for b in BOARDS.values()},
     }
+
+# the other DevKits' looks (Espressif's: black boards, white silkscreen)
+BOARDS["esp32-devkitc"] = replace_look(BOARDS["esp32-devkitc"], pcb="#1b1b1d", module="wroom", usb=("bottom", 1), usb_kind="micro",
+                                       buttons=("EN", "BOOT"), mark="ESP32-DevKitC")
+BOARDS["esp32c3-devkitm-1"] = replace_look(BOARDS["esp32c3-devkitm-1"], pcb="#1b1b1d", module="mini", usb=("bottom", 1), usb_kind="micro",
+                                           buttons=("BOOT", "RST"), rgb=True, mark="ESP32-C3-DevKitM-1")
+BOARDS["esp32c6-devkitc-1"] = replace_look(BOARDS["esp32c6-devkitc-1"], pcb="#1b1b1d", module="wroom", usb=("bottom", 2),
+                                           buttons=("BOOT", "RST"), rgb=True, mark="ESP32-C6-DevKitC-1")

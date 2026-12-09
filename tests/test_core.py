@@ -659,6 +659,29 @@ def test_examples_open_as_a_copy_and_systems_in_recent(tmp_path, monkeypatch):
         w.close()
 
 
+def test_every_board_picture_paints():
+    """Each board's look (PCB, module, connectors, buttons, LEDs, its name in a band under the pins) paints offscreen."""
+    import os
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtCore import QRectF
+    from PySide6.QtGui import QColor, QImage, QPainter
+    from PySide6.QtWidgets import QApplication, QGraphicsScene
+    app = QApplication.instance() or QApplication([])
+    from espsim.gui.circuit import PIN_PITCH, BoardItem
+    for spec in catalog.BOARDS.values():
+        sc = QGraphicsScene()
+        it = BoardItem(spec)
+        sc.addItem(it)
+        assert it.h == it.rows * PIN_PITCH + 70 + (40 if spec.look else 0) and spec.look, spec.id
+        img = QImage(260, it.h + 40, QImage.Format_ARGB32)
+        img.fill(QColor("#ffffff"))
+        p = QPainter(img)
+        sc.render(p, QRectF(0, 0, 260, it.h + 40), it.boundingRect())
+        p.end()
+        assert img.pixelColor(130, it.h // 2) != QColor("#ffffff"), spec.id      # the board drew
+    assert app
+
+
 def test_closing_a_board_window_takes_it_out_of_the_system(tmp_path, monkeypatch):
     """A system's board window closed: Run all and Stop all no longer reach it (no hidden board left running)."""
     app = _gui_env(tmp_path, monkeypatch)

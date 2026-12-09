@@ -9,7 +9,7 @@ from __future__ import annotations
 import math
 
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import (QColor, QFont, QImage, QPainter, QPainterPath, QPen,
+from PySide6.QtGui import (QColor, QLinearGradient, QFont, QImage, QPainter, QPainterPath, QPen,
                            QTransform)
 from PySide6.QtWidgets import (QGraphicsItem, QGraphicsObject, QGraphicsPathItem, QGraphicsProxyWidget,
                                QGraphicsScene, QGraphicsView, QMenu, QSlider, QToolTip)
@@ -77,7 +77,7 @@ class BoardItem(QGraphicsObject):
             left, right = tuple(["3V3"] + g[:half] + ["GND"]), tuple(["GND"] + g[half:] + ["5V"])
         self.left, self.right = left, right
         self.rows = max(len(left), len(right))
-        self.w, self.h = 190, self.rows * PIN_PITCH + 70
+        self.w, self.h = 190, self.rows * PIN_PITCH + 70 + (40 if spec.look else 0)     # (a band for its name and buttons)
         self.used: dict[int, QColor] = {}
         self.hover_gpio: int | None = None
         self.setZValue(-1)
@@ -123,20 +123,7 @@ class BoardItem(QGraphicsObject):
             p.setPen(QPen(QColor("#2f7de1"), 3, Qt.DashLine))
             p.setBrush(Qt.NoBrush)
             p.drawRoundedRect(QRectF(-5, -5, self.w + 10, self.h + 10), 9, 9)
-        p.setPen(QPen(QColor("#1d3d24"), 1.5))
-        p.setBrush(QColor("#2f6b3a"))
-        p.drawRoundedRect(QRectF(0, 0, self.w, self.h), 6, 6)
-        # the module can
-        p.setBrush(QColor("#c9c9c9"))
-        p.setPen(QPen(QColor("#7a7a7a"), 1))
-        p.drawRect(QRectF(self.w / 2 - 45, 12, 90, 70))
-        p.setPen(QColor("#303030"))
-        f = QFont(MONO, 7)
-        p.setFont(f)
-        p.drawText(QRectF(self.w / 2 - 45, 12, 90, 70), Qt.AlignCenter, f"ESP32-{self.spec.chip.upper()}\n{self.spec.flash_mb} MB flash")
-        p.setPen(QColor("#f0f0f0"))
-        p.setFont(QFont(MONO, 8, QFont.Bold))
-        p.drawText(QRectF(0, self.h - 22, self.w, 18), Qt.AlignCenter, self.spec.label.split(" [")[0][:28])
+        self._paint_body(p)
         f = QFont(MONO, 8)
         p.setFont(f)
         for side, x, align in ((self.left, 0, Qt.AlignLeft), (self.right, self.w, Qt.AlignRight)):
@@ -153,6 +140,74 @@ class BoardItem(QGraphicsObject):
                 text = (f"GPIO{lab}" if is_gpio else lab)
                 rect = QRectF(x + 8, y - 8, 70, 16) if align == Qt.AlignLeft else QRectF(x - 78, y - 8, 70, 16)
                 p.drawText(rect, align | Qt.AlignVCenter, text)
+
+    def _paint_body(self, p: QPainter) -> None:
+        """The board as it looks (its spec's `look`): the PCB, the module, the USB connectors, buttons, LEDs, its name."""
+        look = self.spec.look or {}
+        w, h = self.w, self.h
+        pcb = QColor(look.get("pcb", "#2f6b3a"))
+        p.setPen(QPen(pcb.darker(160), 1.5))
+        p.setBrush(pcb)
+        p.drawRoundedRect(QRectF(0, 0, w, h), 6, 6)
+        p.setPen(QPen(QColor(255, 255, 255, 60), 1))            # the silkscreen outline inside the edge
+        p.setBrush(Qt.NoBrush)
+        p.drawRoundedRect(QRectF(16, 6, w - 32, h - 12), 4, 4)
+        usb_side, usb_n = look.get("usb", ("bottom", 1))
+        top_usb = usb_side == "top"
+        module = look.get("module", "wroom")
+        my = 34 if top_usb else 12                              # below a top connector
+        if module == "wroom":                                   # a metal can with its PCB antenna above it
+            p.setPen(QPen(QColor("#3a3a3a"), 1)); p.setBrush(QColor("#151515"))
+            p.drawRect(QRectF(w / 2 - 46, my, 92, 18))
+            p.setPen(QPen(QColor("#d4af37"), 1.2))
+            for i in range(5):
+                x = w / 2 - 38 + i * 16
+                p.drawLine(QPointF(x, my + 4), QPointF(x, my + 14)); p.drawLine(QPointF(x, my + 14), QPointF(x + 8, my + 14))
+            box = QRectF(w / 2 - 46, my + 18, 92, 62)
+        elif module == "stamp":
+            box = QRectF(w / 2 - 42, my, 84, 70)
+        else:                                                   # a small shielded module
+            box = QRectF(w / 2 - 34, my + 4, 68, 54)
+        grad = QLinearGradient(box.topLeft(), box.bottomRight())
+        grad.setColorAt(0, QColor("#e2e2e2")); grad.setColorAt(1, QColor("#a9a9a9"))
+        p.setPen(QPen(QColor("#6d6d6d"), 1)); p.setBrush(grad)
+        p.drawRoundedRect(box, 2, 2)
+        if look.get("accent"):                                  # a maker's coloured label (M5's orange)
+            p.setPen(Qt.NoPen); p.setBrush(QColor(look["accent"]))
+            p.drawRect(QRectF(box.left(), box.bottom() - 12, box.width(), 12))
+        p.setPen(QColor("#303030"))
+        p.setFont(QFont(MONO, 7))
+        p.drawText(box.adjusted(2, 2, -2, -12), Qt.AlignCenter, ("ESP32" if self.spec.chip == "esp32" else f"ESP32-{self.spec.chip.upper()}") + f"\n{self.spec.flash_mb} MB flash"
+                   + (f"\n{self.spec.psram_mb} MB PSRAM" if self.spec.psram_mb else ""))
+        # USB connectors on their edge
+        kind = look.get("usb_kind", "c")
+        cw, chh = (30, 12) if kind == "c" else (24, 10)
+        xs = [w / 2] if usb_n == 1 else [w / 2 - 34, w / 2 + 34]
+        for cx in xs:
+            r = QRectF(cx - cw / 2, -4 if top_usb else h - chh + 4, cw, chh)
+            p.setPen(QPen(QColor("#5c5c5c"), 1)); p.setBrush(QColor("#c8c8c8"))
+            p.drawRoundedRect(r, 4 if kind == "c" else 2, 4 if kind == "c" else 2)
+            p.setBrush(QColor("#3a3a3a")); p.setPen(Qt.NoPen)
+            p.drawRoundedRect(r.adjusted(5, 4, -5, -4), 2, 2)
+        # the name, then buttons and LEDs, in the band under the last pins
+        by = h - 30 if top_usb else h - 38
+        btns = look.get("buttons", ())
+        for i, name in enumerate(btns):
+            bx = w / 2 - (len(btns) - 1) * 22 + i * 44
+            p.setPen(QPen(QColor("#777"), 1)); p.setBrush(QColor("#d9d9d9"))
+            p.drawRect(QRectF(bx - 7, by - 7, 14, 14))
+            p.setBrush(QColor("#555")); p.drawEllipse(QPointF(bx, by), 3.5, 3.5)
+            p.setPen(QColor("#e8e8e8")); p.setFont(QFont(MONO, 6))
+            p.drawText(QRectF(bx - 20, by + 7, 40, 10), Qt.AlignCenter, name)
+        leds = ([("#ffffff", "RGB")] if look.get("rgb") else []) + ([(look["led"], "LED")] if look.get("led") else [])
+        for i, (col, name) in enumerate(leds):
+            lx, ly = w - 36 - i * 14, by - 3
+            p.setPen(QPen(QColor("#888"), 1)); p.setBrush(QColor(col))
+            p.drawRect(QRectF(lx, ly, 8, 6))
+        p.setPen(QColor("#f0f0f0"))
+        p.setFont(QFont(MONO, 8, QFont.Bold))
+        mark = look.get("mark") or self.spec.label.split(" [")[0][:28]
+        p.drawText(QRectF(0, by - 32, w, 18), Qt.AlignCenter, mark[:28])
 
     def hoverMoveEvent(self, e) -> None:
         g = self.gpio_at(e.scenePos())

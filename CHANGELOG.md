@@ -5,6 +5,8 @@ Each release is on the repository's Releases page as `espSim-VERSION.tar.xz` (wi
 
 ## Unreleased
 
+- **Board pictures:** each board is drawn as it looks - its PCB colour, module (a WROOM can with its antenna, a mini
+  module, a Stamp), USB connectors, buttons and LEDs, its name in a band under the pins.
 - **T-Display S3 preset** and the `st7789_par8` part: an ST7789 on an 8-bit parallel bus driven from GPIOs (TFT_eSPI's
   and Arduino_GFX's parallel drivers), each byte latched on WR's rising edge.
 - **The console follows the board definition:** whether Serial is on USB comes from the core's boards.txt (the
