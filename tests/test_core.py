@@ -1,5 +1,6 @@
 """Fast tests of the core: no engine, no compiler."""
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -146,6 +147,7 @@ def test_motion_parts_validate(proj):
     assert {p["id"] for p in proj.parts} >= {"matrix1", "segs1", "knob1", "stepper1", "stepper2"}
 
 
+@pytest.mark.skipif(os.name == "nt", reason="SD card images are not on Windows yet (mtools, mkfs.fat)")
 def test_sd_image_is_created_and_formatted(proj):
     proj.add_part("sd_card")
     img = proj.ensure_sd_image(proj.part("sd1"))
@@ -251,6 +253,7 @@ def test_undo_redo_and_paste():
         ws.watcher.stop()
 
 
+@pytest.mark.skipif(os.name == "nt", reason="SD card images are not on Windows yet (mtools, mkfs.fat)")
 def test_sd_seed_sync_updates_the_card_and_keeps_edits(proj):
     from espsim import sdimage
     seed = proj.root / "seed"
@@ -395,20 +398,23 @@ def test_engine_stops_when_espsim_dies(tmp_path):
     from espsim import sim
     if not paths.engine_binary().exists() or not sim._engine_supports("--exit-with-parent"):
         pytest.skip("engine not built with --exit-with-parent")
-    code = ("import subprocess, sys, os; p = subprocess.Popen([sys.argv[1], '--exit-with-parent', '--chip', 's3', "
+    # on Windows the promise is kept by a job object (espsim.winjob), as the app starts the engine
+    code = ("import subprocess, sys, os; sys.path.insert(0, sys.argv[3]); from espsim import winjob; "
+            "p = subprocess.Popen([sys.argv[1], '--exit-with-parent', '--chip', 's3', "
             "'--boot', 'rom', '--max-seconds', '600', '--rom', sys.argv[2]], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, "
-            "stdin=subprocess.DEVNULL); print(p.pid, flush=True); os._exit(1)")
+            "stdin=subprocess.DEVNULL); winjob.adopt(p); print(p.pid, flush=True); os._exit(1)")
     roms = paths.rom_dir() / "esp32s3_rev0_rom.elf"
-    out = subprocess.run([sys.executable, "-c", code, str(paths.engine_binary()), str(roms)], capture_output=True, text=True)
+    out = subprocess.run([sys.executable, "-c", code, str(paths.engine_binary()), str(roms), str(paths.ROOT)],
+                         capture_output=True, text=True)
     pid = int(out.stdout.split()[0])
+    from espsim import winjob
     deadline = time.time() + 5
     while time.time() < deadline:
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
+        if not winjob.alive(pid):
             return
         time.sleep(0.2)
-    os.kill(pid, 9)
+    if os.name != "nt":
+        os.kill(pid, 9)
     raise AssertionError("the engine kept running after its parent died")
 
 

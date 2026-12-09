@@ -217,6 +217,8 @@ class SimSession:
         self.engine_log.append("$ " + " ".join(cmd))
         say(0.05, "engine command: " + " ".join(cmd))
         self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, bufsize=0)
+        from . import winjob
+        winjob.adopt(self.proc)                          # Windows: the engine dies with espSim (Linux: --exit-with-parent)
         self.started_at = time.time()
         say(0.1, f"engine started (pid {self.proc.pid}); connecting to it on port {self.port}")
         threading.Thread(target=self._read_stdout, name="espsim-engine-out", daemon=True).start()
