@@ -8,7 +8,7 @@
 - [x] Simulation: saved states and rewind; bit-level hardware I2C in the analyzer (SPI: see Engine); more circuit checks
 - [ ] App: breadboard view; board pictures; presets (Cardputer ADV, T-Display S3, XIAO S3); SX1262 LoRa part
 - [ ] Speed and infrastructure: faster tests (a shared engine), CI on GitHub Actions, a prebuilt release
-- [ ] MicroPython projects (the user said go on with everything: downloading MicroPython's firmware is OK)
+- [x] MicroPython projects (2026-12-09)
 - [ ] The GitHub page: README, description, topics (the repositories stay private)
 - [ ] Promotional material: screenshots, a short video, a one-page overview
 
@@ -28,7 +28,7 @@ Roughly in order of priority. espOS has its own list in `examples/espos/TODO.md`
 - [x] **ESP32-C6 and ESP32-P4 boards** in the board list: the C6 is in (tested with I2C parts and crash decoding).
       The P4 is not: an Arduino build loads its bootloader (offset 0x2000, fixed) and then prints nothing; the engine's
       P4 model runs ESP-IDF's hello_world only.
-- [ ] **MicroPython projects** (needs the user's OK to download MicroPython's firmware): a project type with `main.py` and friends, run on MicroPython's firmware.
+- [x] **MicroPython projects** (2026-12-09: v1.29.0 on the ESP32-S3; files through the raw REPL, main.py runs).
 - [x] **Console "both":** the ROM and the panic handler print the same text on UART0 and USB, so it shows twice;
       show one copy. Done as console "auto" (the default): the port the build's Serial uses, as on a real board.
 - [x] **start.sh** for dnf, pacman and zypper (dry-run tested; not on the real distributions).

@@ -18,3 +18,4 @@ tools/espressif/
 .espsim-setup-done
 tools/rust/
 dist/
+tools/micropython/

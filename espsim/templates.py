@@ -15,10 +15,29 @@ TEMPLATES = {
     "t-display-s3": "Board preset: LilyGO T-Display S3 - 1.9\" ST7789 170x320 on an 8-bit parallel bus, two buttons",
     "xiao-s3": "Board preset: Seeed XIAO ESP32-S3 - its user LED (GPIO21, active low) and BOOT button",
     "cyd": "Board preset: ESP32-2432S028 \"cheap yellow display\" (classic ESP32) - 2.8\" TFT, touch, RGB LED, light sensor",
+    "micropython-blink": "MicroPython: main.py blinks an LED on GPIO5 and reads a button on GPIO0",
     "idf-hello": "ESP-IDF: chip information and a counter (CMake project, main/main.c)",
     "idf-blink": "ESP-IDF: LED on GPIO5 and a button on GPIO0 with the GPIO driver",
 }
 IDF_TEMPLATES = {"idf-hello", "idf-blink"}
+MPY_TEMPLATES = {"micropython-blink"}
+MPY_BLINK = """# MicroPython: an LED on GPIO5 blinks; while the button on GPIO0 is held it blinks fast.
+from machine import Pin
+import time
+
+led = Pin(5, Pin.OUT)
+button = Pin(0, Pin.IN, Pin.PULL_UP)
+print("micropython ready")
+n = 0
+while True:
+    fast = button.value() == 0
+    led.value(1)
+    time.sleep_ms(100 if fast else 500)
+    led.value(0)
+    time.sleep_ms(100 if fast else 500)
+    n += 1
+    print("blink", n, "(fast)" if fast else "")
+"""
 
 IDF_ROOT_CMAKE = """cmake_minimum_required(VERSION 3.16)
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
@@ -652,6 +671,12 @@ def apply_template(proj, name: str) -> None:
         proj.data["sim"]["wifi"] = [{"ssid": "espsim", "psk": "espsim-pass"}]
         proj.data["sim"]["hostfwd"] = ["8080:80"]
         code = WEBSERVER
+    if name in MPY_TEMPLATES:
+        proj.add_part("led", {"a": 5}, "led1", x=420, y=40)
+        proj.add_part("button", {"io": 0}, "btn1", x=420, y=140)
+        proj.sketch_dir.mkdir(parents=True, exist_ok=True)
+        (proj.sketch_dir / "main.py").write_text(MPY_BLINK)
+        return
     if name in IDF_TEMPLATES:
         d = proj.sketch_dir
         (d / "main").mkdir(parents=True, exist_ok=True)

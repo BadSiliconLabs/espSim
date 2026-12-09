@@ -5,6 +5,9 @@ Each release is on the repository's Releases page as `espSim-VERSION.tar.xz` (wi
 
 ## Unreleased
 
+- **MicroPython projects** (`micropython-blink` template): `main.py` and its modules on MicroPython v1.29.0 for the
+  ESP32-S3 (downloaded on first use, checked). Build checks the syntax; Run writes the files through the raw REPL and
+  soft-resets; the REPL is on the console.
 - **Release packages carry the engine built** (`engine/prebuilt`, 5 MB): the first run needs no Rust and no engine
   build. `ESPSIM_BUILD_ENGINE=1` builds it from source instead; `doctor` says which one is used.
 - **SX1262 LoRa radio** (`sx1262` part, on the Heltec V3 preset): RadioLib 8 initialises it, sends with the real

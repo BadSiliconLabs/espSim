@@ -82,8 +82,8 @@ class Project:
         catalog.board_spec(board)
         root.mkdir(parents=True, exist_ok=True)
         name = name or root.name
-        from .templates import IDF_TEMPLATES
-        framework = framework or ("esp-idf" if template in IDF_TEMPLATES else "arduino")
+        from .templates import IDF_TEMPLATES, MPY_TEMPLATES
+        framework = framework or ("esp-idf" if template in IDF_TEMPLATES else "micropython" if template in MPY_TEMPLATES else "arduino")
         data = {"espsim": SCHEMA_VERSION, "name": name, "board": board, "framework": framework,
                 "sketch": "firmware" if framework == "esp-idf" else "sketch",
                 "fqbn": None, "parts": [], "sim": copy.deepcopy(DEFAULT_SIM), "analyzer": {"channels": []},
@@ -149,6 +149,8 @@ class Project:
 
     def sketch_main(self) -> Path:
         """The main source: the .ino Arduino compiles (<sketch>/<sketch>.ino), or IDF's main/main.c(pp)."""
+        if self.framework == "micropython":
+            return self.sketch_dir / "main.py"
         if self.framework == "esp-idf":
             for name in ("main.c", "main.cpp"):
                 if (self.sketch_dir / "main" / name).exists():

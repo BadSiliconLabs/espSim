@@ -187,7 +187,14 @@ chips such as the MCP23017 or AT24C32; each I2C part's `pullups` property says w
 taking too much current from their pin (the `resistor` property, 220 ohm by default: over 20 mA a warning, over the
 pin's 40 mA maximum or no resistor an error).
 Templates (File > New project): Arduino `empty`, `blink`, `oled`, `tft`, `neopixel`, `webserver`;
-ESP-IDF `idf-hello`, `idf-blink`. An ESP-IDF project has `"framework": "esp-idf"` and its CMake project in
+ESP-IDF `idf-hello`, `idf-blink`; MicroPython `micropython-blink`.
+
+A **MicroPython project** (`"framework": "micropython"`) is `sketch/main.py` and whatever else is in `sketch/`
+(modules, a `lib/` folder, data files). It runs on MicroPython's own firmware for the ESP32-S3 (v1.29.0 from
+micropython.org, downloaded into `tools/micropython` the first time and checked; the octal-PSRAM build for boards with
+it). Build checks the syntax; Run boots MicroPython, writes the files to its file system through the raw REPL (as
+`mpremote` does) and soft-resets, so `main.py` runs; the REPL is on the serial console (UART0). The board's file
+system stays between runs, like any board's flash. An ESP-IDF project has `"framework": "esp-idf"` and its CMake project in
 `firmware/` (`firmware/main/main.c`, `sdkconfig.defaults`); Build > menuconfig opens IDF's configuration in a terminal.
 Two optional keys help larger IDF projects: `build_inputs` (folders outside the CMake project that it compiles,
 e.g. `["sketch"]` for sources shared with an Arduino build; they count for the build cache) and `prebuild` (a command

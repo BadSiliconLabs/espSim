@@ -44,7 +44,8 @@ class Workspace:
     def __init__(self, headless: bool = False):
         self.headless = headless
         self.project: Project | None = None
-        self.builders = {"arduino": ArduinoBuilder(), "esp-idf": IdfBuilder()}
+        from .mpy import MicroPythonBuilder
+        self.builders = {"arduino": ArduinoBuilder(), "esp-idf": IdfBuilder(), "micropython": MicroPythonBuilder()}
         self.session: SimSession | None = None
         self.last_build: BuildResult | None = None
         self.listeners: list[Event] = []
@@ -79,7 +80,7 @@ class Workspace:
     def builder(self):
         fw = self.project.framework if self.project else "arduino"
         if fw not in self.builders:
-            raise WorkspaceError(f"framework '{fw}' is not supported yet (arduino, esp-idf)")
+            raise WorkspaceError(f"framework '{fw}' is not supported yet (arduino, esp-idf, micropython)")
         return self.builders[fw]
 
     def _need_project(self) -> Project:
@@ -539,7 +540,7 @@ class Workspace:
         both; the ROM and a panic print on both, so those lines come twice.)"""
         if value != "auto":
             return value
-        if p.board.chip == "esp32":
+        if p.board.chip == "esp32" or p.framework == "micropython":     # (MicroPython's REPL: UART0)
             return "uart0"
         if p.framework == "arduino":
             on = Workspace._cdc_on_boot(p.fqbn)
@@ -715,6 +716,15 @@ class Workspace:
         self._progress(1.0, f"running (engine web UI on port {sess.port}, started in {_t.time() - t0:.1f} s)")
         self.session = sess
         self.log(origin, "simulation started", f"{p.board.label}, web UI port {sess.port}")
+        if p.framework == "micropython":                  # the project's files onto the board, then main.py runs
+            from . import mpy
+            self._progress(0.99, "MicroPython: writing the project's files to the board")
+            try:
+                n = mpy.deploy(sess, p.sketch_dir, on_line=lambda l: self.emit("build_line", l))
+                self.log(origin, "micropython", f"{n} file(s) written; main.py runs")
+            except mpy.MicroPythonError as e:
+                self.log(origin, "micropython FAILED", str(e))
+                raise WorkspaceError(f"MicroPython: {e}")
         self.emit("sim_started", {"port": sess.port})
         return self.sim_state()
 
@@ -727,6 +737,9 @@ class Workspace:
         import struct
         path = self.flash_path()
         size = int(flash_mb) << 20
+        if self._need_project().framework == "micropython":
+            from . import mpy
+            return mpy.compose_flash(Path(fw.merged), path, size, self._need_project().root / ".espsim" / "mpy-firmware.sha")
         try:
             data = bytearray(path.read_bytes()) if path.exists() else bytearray()
             if len(data) != size:

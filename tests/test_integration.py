@@ -3727,3 +3727,37 @@ def test_lora_sx1262_between_boards(tmp_path):
         assert s.frames_carried >= 1
     finally:
         s.stop()
+
+
+def test_micropython_project(ws, tmp_path):
+    """A MicroPython project: MicroPython's firmware boots, the project's files (main.py and a module in lib/) are
+    written through the raw REPL and main.py runs - the LED blinks, the button is read; a syntax error stops the build
+    with its file and line."""
+    from espsim import mpy
+    try:
+        mpy.firmware_path("standard")
+    except Exception as e:
+        pytest.skip(f"MicroPython's firmware is not available: {e}")
+    ws.new_project(str(tmp_path / "mp"), template="micropython-blink")
+    sk = ws.project.sketch_dir
+    (sk / "lib").mkdir()
+    (sk / "lib" / "greet.py").write_text("def hello(n):\n    return 'hello %d' % n\n")
+    main = sk / "main.py"
+    main.write_text("import sys\nsys.path.append('/lib')\nimport greet\nprint(greet.hello(42))\n" + main.read_text())
+    ws.set_sim_config(hostfwd=[])
+    ws.start_sim()
+    assert ws.wait_serial("hello 42", 30, since=0)["found"], ws.serial_read(0)["text"][-500:]
+    assert ws.wait_serial("micropython ready", 10, since=0)["found"]
+    seen = set()
+    for _ in range(10):
+        ws.run_for(0.12)
+        seen.add(ws.sim_state()["parts"]["led1"]["on"])
+    assert seen == {True, False}
+    ws.press("btn1", ms=None)
+    ws.run_for(1.0)
+    ws.release("btn1")
+    assert ws.wait_serial(r"blink \d+ \(fast\)", 5, since=0)["found"]
+    ws.stop_sim()
+    (sk / "bad.py").write_text("x = (1,\n")
+    res = ws.build()
+    assert not res["ok"] and any(d["file"].endswith("bad.py") and d["line"] >= 1 for d in res["diagnostics"]), res["diagnostics"]
