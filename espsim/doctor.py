@@ -105,12 +105,15 @@ def checks() -> list[tuple[str, str]]:
     from .gdbserver import gdb_for
     g = gdb_for("s3")
     res.append(_line("ok" if g else "warn", "GDB (the debugger, Debug menu)", str(g) if g else "not in the toolchain"))
-    mk = shutil.which("mkfs.fat") or next((p for p in ("/sbin/mkfs.fat", "/usr/sbin/mkfs.fat") if os.path.exists(p)), None)
-    res.append(_line("ok" if shutil.which("mcopy") else "fail", "mtools (SD card images)",
-                     shutil.which("mcopy") or "missing: install mtools"))
-    res.append(_line("ok" if mk else "fail", "mkfs.fat (new SD card images)", mk or "missing: install dosfstools"))
+    if paths.WINDOWS:                                       # not on Windows yet: say so, without failing the check
+        res.append(_line("warn", "SD card images and ESP-IDF projects", "not on Windows yet (Linux or WSL2 has them)"))
+    else:
+        mk = shutil.which("mkfs.fat") or next((p for p in ("/sbin/mkfs.fat", "/usr/sbin/mkfs.fat") if os.path.exists(p)), None)
+        res.append(_line("ok" if shutil.which("mcopy") else "fail", "mtools (SD card images)",
+                         shutil.which("mcopy") or "missing: install mtools"))
+        res.append(_line("ok" if mk else "fail", "mkfs.fat (new SD card images)", mk or "missing: install dosfstools"))
     res.append(_line("ok" if paths.ffmpeg() else "warn", "ffmpeg (video recording)", paths.ffmpeg() or "missing: no MP4 recording"))
-    disp = os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")
+    disp = "the Windows desktop" if paths.WINDOWS else (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
     res.append(_line("ok" if disp else "warn", "display for the app", disp or "none here: the app needs a desktop session "
                      "(headless runs and the MCP server work without)"))
     for port, what in ((8088, "espOS's web port"), (3333, "the GDB server")):
