@@ -33,7 +33,9 @@ Updated 2026-12-09. espOS has its own list in `examples/espos/TODO.md`. What cha
 - [ ] **Import a Fritzing file or a KiCad netlist** (Wokwi import exists).
 - [ ] **VS Code extension:** open a project in espSim and show the board in a panel (File > Set up VS Code already
       writes launch.json, IntelliSense and a run task).
-- [ ] **macOS and Windows** (WSL at least).
+- [x] **Windows (beta)** (2026-12-10, release 0.6.1: start.bat, tools/setup.py, the engine built for Windows, tested
+      in CI on Windows). Still to do there: SD card images (mtools), ESP-IDF projects.
+- [ ] **macOS**.
 
 ## Waiting on a decision from you
 
