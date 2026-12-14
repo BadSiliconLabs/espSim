@@ -50,6 +50,38 @@
     window.addEventListener("hashchange", follow); follow();
   }
 
+  // the promo in the page's theme: the dark video in the dark theme, the light one otherwise (a theme change mid-play
+  // swaps it and goes on from the same moment)
+  var promo = document.getElementById("promovid");
+  if (promo && promo.dataset.light && promo.dataset.dark) {
+    var mq = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+    var isDark = function () {
+      var forced = document.documentElement.getAttribute("data-theme");
+      if (forced === "dark") return true;
+      if (forced === "light") return false;
+      return !!(mq && mq.matches);
+    };
+    var pick = function () {
+      var dark = isDark();
+      var src = dark ? promo.dataset.dark : promo.dataset.light;
+      if (promo.getAttribute("src") === src) return;
+      var at = promo.currentTime || 0, playing = !promo.paused && !promo.ended;
+      promo.poster = dark ? promo.dataset.posterDark : promo.dataset.posterLight;
+      promo.setAttribute("src", src);
+      if (at > 0 || playing) {
+        promo.addEventListener("loadedmetadata", function once() {
+          promo.removeEventListener("loadedmetadata", once);
+          try { promo.currentTime = at; } catch (e) {}
+          if (playing) { var p = promo.play(); if (p && p.catch) p.catch(function () {}); }
+        });
+      }
+      promo.load();
+    };
+    pick();
+    if (mq) { if (mq.addEventListener) mq.addEventListener("change", pick); else if (mq.addListener) mq.addListener(pick); }
+    new MutationObserver(pick).observe(document.documentElement, {attributes: true, attributeFilter: ["data-theme"]});
+  }
+
   // the Output dock's tabs: show one console
   var out = document.querySelector("[data-outtabs]");
   if (out) {

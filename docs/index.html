@@ -88,7 +88,7 @@
 
       <div class="tabwidget" id="videos" data-tabs><span id="promo"></span><span id="demo"></span>
         <div class="tabbar" role="tablist" aria-label="espSim tabs">
-          <button role="tab" id="t-promo" aria-controls="p-shot" aria-selected="true" data-video="promovid" data-cap="Promo, 88 s, with sound: espSim from the board up. Simulate, debug, ship."><svg class="ic"><use href="site/icons.svg#i-video"/></svg>Promo</button>
+          <button role="tab" id="t-promo" aria-controls="p-shot" aria-selected="true" data-video="promovid" data-cap="Promo, 1:55, with sound: espSim from the first sketch to the real board. Simulate, debug, ship."><svg class="ic"><use href="site/icons.svg#i-video"/></svg>Promo</button>
           <button role="tab" id="t-demo" aria-controls="p-shot" aria-selected="false" data-video="demovid" data-cap="Demo, 71 s, recorded from the app as it is: a circuit running its sketch, the analyzer and the code, espOS typed on its handheld, MicroPython."><svg class="ic"><use href="site/icons.svg#i-player-play"/></svg>Demo</button>
           <button role="tab" id="t-circuit" aria-controls="p-shot" aria-selected="false" data-src="images/circuit.png" data-w="1920" data-h="1080" data-alt="The circuit view: an ESP32-S3 board wired to a TFT, an OLED, an LCD, NeoPixels, a potentiometer, a servo, a button and an LED, all live" data-cap="Circuit: the board and its parts, live while the firmware runs. Click buttons, drag the knob, touch the screen."><svg class="ic"><use href="site/icons.svg#i-circuit-resistor"/></svg>Circuit</button>
           <button role="tab" id="t-code" aria-controls="p-shot" aria-selected="false" data-src="images/code.png" data-w="1600" data-h="1000" data-alt="The Code tab: the sketch in the editor and the console below" data-cap="Code: the sketch with highlighting, build errors in place, and the serial console."><svg class="ic"><use href="site/icons.svg#i-code"/></svg>Code</button>
@@ -99,9 +99,11 @@
           <button role="tab" id="t-espos" aria-controls="p-shot" aria-selected="false" data-src="images/espos.png" data-w="1920" data-h="1080" data-alt="espOS running in espSim: a shell on a 320x240 display with three keypads, a battery, an SD card, LoRa and GPS" data-cap="Big projects run too: espOS, a handheld operating system (a separate project), with its keyboard, battery, SD card, LoRa and GPS."><svg class="ic"><use href="site/icons.svg#i-keyboard"/></svg>espOS</button>
         </div>
         <div class="tabpage" id="p-shot" role="tabpanel" aria-labelledby="t-promo">
-          <video id="promovid" controls playsinline preload="metadata" poster="site/poster-launch.jpg" width="1920" height="1080">
-            <source src="promo/espSim-launch.mp4" type="video/mp4">
-            <a href="promo/espSim-launch.mp4">Download the promo video (MP4)</a>
+          <video id="promovid" controls playsinline preload="metadata" poster="site/poster-promo-light.jpg" width="1920" height="1080"
+                 data-light="promo/espsim-promo-light.mp4" data-dark="promo/espsim-promo-dark.mp4"
+                 data-poster-light="site/poster-promo-light.jpg" data-poster-dark="site/poster-promo-dark.jpg">
+            <source src="promo/espsim-promo-light.mp4" type="video/mp4">
+            <a href="promo/espsim-promo-light.mp4">Download the promo video (MP4)</a>
           </video>
           <video id="demovid" hidden controls muted playsinline preload="none" poster="site/poster.jpg" width="1920" height="1080">
             <source src="promo/espSim-demo.mp4" type="video/mp4">
@@ -109,7 +111,7 @@
           </video>
           <a id="shotlink" href="images/circuit.png" hidden><img id="shot" src="images/circuit.png" width="1920" height="1080" alt="The circuit view: an ESP32-S3 board wired to a TFT, an OLED, an LCD, NeoPixels, a potentiometer, a servo, a button and an LED, all live" loading="lazy"></a>
         </div>
-        <p class="tabcap" id="shotcap" aria-live="polite">Promo, 88 s, with sound: espSim from the board up. Simulate, debug, ship.</p>
+        <p class="tabcap" id="shotcap" aria-live="polite">Promo, 1:55, with sound: espSim from the first sketch to the real board. Simulate, debug, ship.</p>
         <p class="tabcap credit" id="musiccredit">Music: &ldquo;Raving Energy&rdquo; Kevin MacLeod (incompetech.com), licensed under <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>.</p>
       </div>
     </main>

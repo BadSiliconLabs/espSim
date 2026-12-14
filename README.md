@@ -12,7 +12,7 @@ same build to the real board. Everything you can do in the window, an AI agent c
 
 ![espSim running a sketch with a TFT, an OLED, an LCD, NeoPixels, a servo and a potentiometer](docs/images/circuit.png)
 
-Website: **https://badsiliconlabs.github.io/espSim/**. The promo video (88 s, with sound): [docs/promo/espSim-launch.mp4](docs/promo/espSim-launch.mp4)
+Website: **https://badsiliconlabs.github.io/espSim/**. The promo video (1:55, with sound): [light](docs/promo/espsim-promo-light.mp4) or [dark](docs/promo/espsim-promo-dark.mp4)
 (music: "Raving Energy" Kevin MacLeod, incompetech.com, CC BY 4.0). A 71-second tour: [docs/promo/espSim-demo.mp4](docs/promo/espSim-demo.mp4). Pictures for posts and link previews are in
 [docs/promo](docs/promo).
 
