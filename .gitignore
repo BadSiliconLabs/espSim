@@ -20,3 +20,7 @@ tools/espressif/
 tools/rust/
 dist/
 tools/micropython/
+
+# working notes between the developer and the assistant: kept locally, never published
+/TODO.md
+/docs/QA.md
