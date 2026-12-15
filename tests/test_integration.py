@@ -3779,4 +3779,4 @@ def test_s3_box_3_preset(ws, tmp_path):
     ws.press("boot")
     assert ws.wait_serial("pressed 1", 5, since=0)["found"]
     img = ws.display_image("lcd")
-    assert img.size == (320, 240) and len(set(img.getdata())) > 2
+    assert img.size == (320, 240) and len(img.getcolors(1 << 20) or []) > 2

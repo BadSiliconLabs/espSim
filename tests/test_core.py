@@ -849,3 +849,142 @@ def test_debug_builds_are_their_own():
         def __init__(self, gdb, fw):
             self.data, self.framework = {"sim": {"gdb": gdb}}, fw
     assert debug_build(P(True, "arduino")) and not debug_build(P(False, "arduino")) and not debug_build(P(True, "esp-idf"))
+
+
+def test_compiler_errors_with_windows_paths_are_parsed():
+    from espsim.builder import DIAG_RE
+    m = DIAG_RE.match(r"C:\Users\me\proj\sketch\sketch.ino:12:3: error: 'foo' was not declared in this scope")
+    assert m and m["file"] == r"C:\Users\me\proj\sketch\sketch.ino" and m["line"] == "12" and m["level"] == "error"
+    m = DIAG_RE.match("/home/me/proj/sketch/sketch.ino:4:1: warning: unused variable 'x'")
+    assert m and m["file"] == "/home/me/proj/sketch/sketch.ino" and m["level"] == "warning"
+
+
+def test_writing_espsim_json_checks_it_and_is_an_undo_step(tmp_path):
+    from espsim.service import Workspace, WorkspaceError
+    ws = Workspace(headless=True)
+    try:
+        ws.new_project(str(tmp_path / "w"), template="empty")
+        good = ws.read_file("espsim.json")
+        with pytest.raises(WorkspaceError):
+            ws.write_file("espsim.json", "{ not json", origin="agent")
+        assert ws.read_file("espsim.json") == good                  # the broken text was not written
+        data = json.loads(good)
+        data["parts"].append({"id": "led9", "type": "led", "pins": {"a": 5}})
+        ws.write_file("espsim.json", json.dumps(data), origin="agent")
+        assert any(p["id"] == "led9" for p in ws.project.parts)
+        ws.undo()                                                     # the agent's edit can be taken back
+        assert not any(p["id"] == "led9" for p in ws.project.parts)
+    finally:
+        ws.watcher.stop()
+
+
+def test_new_source_files_are_noticed(tmp_path):
+    import time
+    from espsim.project import FileWatcher
+    from espsim.service import is_source
+    seen = []
+    (tmp_path / "build").mkdir()
+    w = FileWatcher(seen.append, interval=0.05)
+    try:
+        w.watch_tree(tmp_path, is_source)
+        (tmp_path / "extra.h").write_text("#define X 1\n")          # created after the watch began
+        (tmp_path / "notes.txt").write_text("not a source")
+        (tmp_path / "build" / "gen.h").write_text("// build output")
+        deadline = time.time() + 5
+        while not seen and time.time() < deadline:
+            time.sleep(0.05)
+        time.sleep(0.4)
+        assert seen == [tmp_path / "extra.h"]
+        w.unwatch_all()
+        (tmp_path / "late.h").write_text("")
+        time.sleep(0.5)
+        assert seen == [tmp_path / "extra.h"]                         # nothing after unwatch_all
+    finally:
+        w.stop()
+
+
+def test_state_names_cannot_leave_the_states_folder(tmp_path):
+    from espsim.service import Workspace, WorkspaceError
+    ws = Workspace(headless=True)
+    try:
+        ws.new_project(str(tmp_path / "s"), template="empty")
+        for bad in ("../../espsim", "../x", "a/b", "..", ""):
+            with pytest.raises(WorkspaceError):
+                ws.delete_state(bad)
+            with pytest.raises(WorkspaceError):
+                ws.restore_state(bad)
+        assert (tmp_path / "s" / "espsim.json").exists()
+        with pytest.raises(WorkspaceError):
+            ws.delete_state("never-saved")
+    finally:
+        ws.watcher.stop()
+
+
+def test_decode_says_which_pins_a_protocol_takes(tmp_path):
+    from types import SimpleNamespace
+    from espsim.analyzer import SignalStore
+    from espsim.service import Workspace, WorkspaceError
+    ws = Workspace(headless=True)
+    try:
+        ws.new_project(str(tmp_path / "d"), template="empty")
+        ws.session = SimpleNamespace(signals=SignalStore())                # a finished run's capture
+        with pytest.raises(WorkspaceError, match="sda, scl"):
+            ws.decode("i2c", {"data": 8, "clock": 9})
+        with pytest.raises(WorkspaceError, match="GPIO numbers"):
+            ws.decode("uart", {"pin": "rx"}, options={"baud": 9600})
+        assert ws.decode("uart", {"pin": 44}, options={"baud": 9600}) == {"frames": [], "count": 0}
+    finally:
+        ws.session = None
+        ws.watcher.stop()
+
+
+def test_a_build_for_another_board_or_older_sources_is_not_reused(tmp_path):
+    import time
+    from espsim.builder import BuildResult, Firmware
+    from espsim.service import Workspace
+    ws = Workspace(headless=True)
+    try:
+        ws.new_project(str(tmp_path / "b"), template="blink")
+        out = tmp_path / "out"; out.mkdir()
+        time.sleep(0.05)
+        for n in ("boot.bin", "pt.bin", "app.bin"):
+            (out / n).write_bytes(b"\0")
+        ws.last_build = BuildResult(True, 1.0, Firmware(out / "boot.bin", out / "pt.bin", out / "app.bin", None))
+        ws.last_build_for = ws._build_target(ws.project)
+        assert ws.current_firmware() is not None
+        ws.set_board("esp32c3-devkitm-1")                          # an S3 build must not run on a C3
+        assert ws.current_firmware() is None
+        ws.undo()
+        assert ws.current_firmware() is not None
+        time.sleep(0.05)
+        main = ws.project.sketch_main()
+        main.write_text(main.read_text() + "\n// edited\n")         # sources newer than the build
+        assert ws.current_firmware() is None
+    finally:
+        ws.watcher.stop()
+
+
+def test_edits_from_before_a_run_do_not_restart_it(tmp_path):
+    import time
+    from espsim.project import FileWatcher
+    from espsim.service import is_source
+    seen = []
+    w = FileWatcher(seen.append, interval=0.05)
+    try:
+        (tmp_path / "a.h").write_text("1")
+        cfg = tmp_path.parent / f"{tmp_path.name}-espsim.json"
+        cfg.write_text("{}")
+        w.watch(cfg)
+        w.watch_tree(tmp_path, is_source)
+        w._stop.set(); w._thread.join()                  # (no polling while the files change: a run starting)
+        time.sleep(0.05)                                 # (a later modification time than the first write)
+        (tmp_path / "a.h").write_text("2")
+        (tmp_path / "b.h").write_text("new")
+        cfg.write_text('{"x": 1}')
+        w.adopt_new()                                    # the run takes them in
+        w._stop.clear(); w._thread = __import__("threading").Thread(target=w._run, daemon=True); w._thread.start()
+        time.sleep(0.6)
+        assert seen == [cfg]                             # only espsim.json, which the app must reload
+    finally:
+        w.stop()
+        cfg.unlink(missing_ok=True)

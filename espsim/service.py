@@ -176,9 +176,8 @@ class Workspace:
             return
         self.watcher.watch(p.file)
         if p.sketch_dir.exists():
-            for f in p.sketch_dir.rglob("*"):
-                if f.is_file() and is_source(f) and "build" not in f.relative_to(p.sketch_dir).parts[:1]:
-                    self.watcher.watch(f)
+            mpy = p.framework == "micropython"           # its sources are the .py files (and data) on the board
+            self.watcher.watch_tree(p.sketch_dir, (lambda f: f.suffix == ".py" or is_source(f)) if mpy else is_source)
 
     def _remember(self, root: Path) -> None:
         Workspace.remember(root)
@@ -299,25 +298,31 @@ class Workspace:
         if not p:
             return
         if path == p.file:
-            try:
-                old_parts = json.dumps(p.parts, sort_keys=True)
-                old_sim = json.dumps(p.data["sim"], sort_keys=True)
-                p.reload()
-            except Exception as e:
-                self.log("file", "espsim.json not reloaded", str(e))
-                self.emit("error", f"espsim.json has an error and was not reloaded: {e}")
-                return
-            self.log("file", "project reloaded", "espsim.json changed on disk")
-            self._record()                            # an outside edit is an undo step too
-            self.emit("project", {"reason": "external"})
-            circuit_changed = (old_parts != json.dumps(p.parts, sort_keys=True) or old_sim != json.dumps(p.data["sim"], sort_keys=True))
-            if circuit_changed and self.auto_restart and self.session and self.session.running:
-                self._schedule(lambda: self.restart_sim(origin="file"))
+            self._project_file_changed("file")
         else:
             self.log("file", "source changed", str(path.relative_to(p.root)) if path.is_relative_to(p.root) else str(path))
             self.emit("source_changed", str(path))
             if self.auto_rebuild and self.session and self.session.running:
                 self._schedule(lambda: self.rebuild_and_restart(origin="file"))
+
+    def _project_file_changed(self, origin: str) -> None:
+        """espsim.json was written outside the app's own saves (another editor, or write_file): reload it, make it an
+        undo step and restart a running simulation when the circuit or its settings changed."""
+        p = self.project
+        try:
+            old_parts = json.dumps(p.parts, sort_keys=True)
+            old_sim = json.dumps(p.data["sim"], sort_keys=True)
+            p.reload()
+        except Exception as e:
+            self.log(origin, "espsim.json not reloaded", str(e))
+            self.emit("error", f"espsim.json has an error and was not reloaded: {e}")
+            return
+        self.log(origin, "project reloaded", "espsim.json changed" + (" on disk" if origin == "file" else ""))
+        self._record()                                # an outside edit is an undo step too
+        self.emit("project", {"reason": "external", "origin": origin})
+        circuit_changed = (old_parts != json.dumps(p.parts, sort_keys=True) or old_sim != json.dumps(p.data["sim"], sort_keys=True))
+        if circuit_changed and self.auto_restart and self.session and self.session.running:
+            self._schedule(lambda: self.restart_sim(origin=origin))
 
     def _schedule(self, fn: Callable[[], Any], delay: float = 0.4) -> None:
         """Coalesce bursts of file events (an editor's save writes several times)."""
@@ -469,6 +474,12 @@ class Workspace:
 
     def write_file(self, path: str, content: str, origin: str = "user") -> dict:
         f = self._resolve(path)
+        if f == self._need_project().file:          # a broken espsim.json is refused, not written over the good one
+            try:
+                if not isinstance(json.loads(content), dict):
+                    raise ValueError("it must be a JSON object")
+            except ValueError as e:
+                raise WorkspaceError(f"espsim.json not written: {e}")
         f.parent.mkdir(parents=True, exist_ok=True)
         paths.atomic_write(f, content)
         self.watcher.expect(f, _hash(content.encode()))
@@ -476,8 +487,7 @@ class Workspace:
         self.log(origin, "write file", path)
         self.emit("file_written", {"path": str(f), "origin": origin})
         if f == self._need_project().file:
-            self.project.reload()
-            self.emit("project", {"reason": "external", "origin": origin})
+            self._project_file_changed(origin)
         return {"path": str(f), "bytes": len(content.encode())}
 
     # ------------------------------------------------------------------ build
@@ -488,16 +498,31 @@ class Workspace:
         try:
             self.log(origin, "build", p.fqbn)
             self.emit("build_start", {"fqbn": p.fqbn})
+            built_for = self._build_target(p)
             res = self.builder.compile(p, on_line=lambda l: self.emit("build_line", l), clean=clean)
             self.last_build = res
-            from .builder import debug_build
-            self.last_build_debug = debug_build(p)
+            self.last_build_for = built_for
             self.emit("build_done", res.as_dict(0))
             self.log(origin, "build " + ("succeeded" if res.ok else "FAILED"),
                      f"{res.seconds:.1f}s" + (f", {len([d for d in res.diagnostics if d.level == 'error'])} errors" if not res.ok else ""))
             return res.as_dict()
         finally:
             self.building.release()
+
+    @staticmethod
+    def _build_target(p) -> tuple:
+        """What a build is for: another board, framework or debug mode needs another build."""
+        from .builder import debug_build
+        return (p.fqbn, p.framework, p.board.chip, debug_build(p))
+
+    def current_firmware(self):
+        """The last build's firmware when it still fits the project: built without errors, for this board, framework
+        and debug mode, and no source newer than it. None otherwise (build first)."""
+        p = self._need_project()
+        lb = self.last_build
+        if not (lb and lb.ok and lb.firmware) or getattr(self, "last_build_for", None) != self._build_target(p):
+            return None
+        return None if self._sources_newer(lb.firmware) else lb.firmware
 
     def menuconfig_command(self) -> list[str]:
         p = self._need_project()
@@ -628,20 +653,20 @@ class Workspace:
         import time as _t
         t0 = _t.time()
         self._progress(0.01, f"starting {p.root.name} on {p.board.label}")
+        self.watcher.adopt_new()                       # files there now are in this run: not "new" once it runs
         self._progress(0.02, "checking the circuit")
         errors = [i for i in p.validate() if i.level == "error" and "sketch file" not in i.message]
         if errors:
             raise WorkspaceError("fix the circuit first: " + "; ".join(str(i) for i in errors))
         fw = self.last_build.firmware if self.last_build and self.last_build.ok else None
-        from .builder import debug_build
-        if fw is not None and getattr(self, "last_build_debug", False) != debug_build(p):
-            fw = None                                              # built for the other mode (debugger / normal)
+        if fw is not None and getattr(self, "last_build_for", None) != self._build_target(p):
+            fw = None                                              # built for another board, framework or debug mode
         if fw is None or build_first and self._sources_newer(fw):
             self._progress(0.05, "building the firmware (the first build takes a few minutes; its output is in the Output panel)")
             res = self.build(origin=origin)
             if not res["ok"]:
-                raise WorkspaceError("build failed:\n" + "\n".join(f"{d['file']}:{d['line']}: {d['message']}" for d in res["diagnostics"] if d["level"] == "error")[:3000]
-                                     or res["log_tail"][-2000:])
+                errs = "\n".join(f"{d['file']}:{d['line']}: {d['message']}" for d in res["diagnostics"] if d["level"] == "error")
+                raise WorkspaceError("build failed:\n" + (errs[:3000] or (res.get("log_tail") or "")[-2000:]))
             fw = self.last_build.firmware
             self._progress(0.6, f"built in {_t.time() - t0:.0f} s")
         else:
@@ -892,6 +917,7 @@ class Workspace:
     def set_voltage(self, part_or_pin, volts: float, origin: str = "user") -> dict:
         s = self._sess()
         pin, _ = self._part_pin(part_or_pin)
+        volts = max(0.0, min(3.3, float(volts)))                   # the ADC's range (the session clamps the same)
         s.set_voltage(pin, volts)
         self.log(origin, "set voltage", f"{part_or_pin} = {volts:.2f} V")
         return {"pin": pin, "volts": volts}
@@ -906,6 +932,8 @@ class Workspace:
         if part is None:
             part = next((q.get("display") or q["id"] for q in self._need_project().parts
                          if catalog.PARTS.get(q.get("type")) and catalog.PARTS[q["type"]].touch), None)
+            if part is None:
+                raise WorkspaceError("the circuit has no touch display (name the part to touch)")
         self._sess().touch(x, y, down, part)
         if origin == "agent":
             self.log(origin, "touch", f"{part} ({x}, {y}) {'down' if down else 'up'}")
@@ -1268,7 +1296,15 @@ class Workspace:
         fn = DECODERS.get(protocol)
         if not fn:
             raise WorkspaceError(f"unknown protocol '{protocol}' ({', '.join(DECODERS)})")
-        args = {k: int(v) for k, v in pins.items()}
+        import inspect
+        params = [n for n in list(inspect.signature(fn).parameters)[1:] if n not in ("t0", "t1")]
+        unknown = [k for k in list(pins) + list(options or {}) if k not in params]
+        if unknown:                                   # (a TypeError from deep inside would not say what to pass)
+            raise WorkspaceError(f"{protocol} takes {', '.join(params)}; not {', '.join(unknown)}")
+        try:
+            args = {k: int(v) for k, v in pins.items()}
+        except (TypeError, ValueError):
+            raise WorkspaceError("pins are GPIO numbers, e.g. {\"rx\": 44}")
         frames = fn(self.session.signals, **args, t0=t0, t1=t1, **(options or {}))
         return {"frames": [f.as_dict() for f in frames[:limit]], "count": len(frames)}
 
@@ -1565,11 +1601,12 @@ class Workspace:
             if not ports:
                 raise WorkspaceError("no serial port found: connect the board over USB")
             port = ports[0]["device"]
-        fw = self.last_build.firmware if self.last_build and self.last_build.ok else None
+        fw = self.current_firmware()                  # (never an old build, nor one for another board)
         if fw is None:
             res = self.build(origin=origin)
             if not res["ok"]:
-                raise WorkspaceError("build failed")
+                errs = "\n".join(f"{d['file']}:{d['line']}: {d['message']}" for d in res["diagnostics"] if d["level"] == "error")
+                raise WorkspaceError("build failed, nothing was flashed:\n" + (errs[:3000] or (res.get("log_tail") or "")[-2000:]))
             fw = self.last_build.firmware
         if self.monitor:
             self.monitor.close(); self.monitor = None
@@ -1603,14 +1640,12 @@ class Workspace:
 
     def save_state(self, name: str | None = None, origin: str = "user") -> dict:
         """Save the running simulation's state under a name (default: the time)."""
-        import json, re, time as _t
+        import json, time as _t
         s = self._sess()
         if getattr(self, "_inputs", None) is None:
             raise WorkspaceError("no run to save: start the simulation")
         t = s.sim_time
-        name = name or f"t{t:.1f}s"
-        if not re.fullmatch(r"[\w.\-]{1,40}", name):
-            raise WorkspaceError("a state name: letters, digits, . _ - (40 at most)")
+        name = self._state_name(name or f"t{t:.1f}s")
         d = self._states_dir(); d.mkdir(parents=True, exist_ok=True)
         meta = {"name": name, "sim_time": t, "saved": _t.time(), "firmware": self._fw_hash(),
                 "levels": {"inputs": {str(k): v for k, v in self._run_levels["inputs"].items()},
@@ -1635,8 +1670,19 @@ class Workspace:
                 pass
         return out
 
+    @staticmethod
+    def _state_name(name: str) -> str:
+        """A saved state's name, checked: it becomes a file name in .espsim/states (no "..", no slashes)."""
+        import re
+        if not re.fullmatch(r"[\w\-][\w.\-]{0,39}", str(name)) or ".." in str(name):
+            raise WorkspaceError("a state name: letters, digits, . _ - (40 at most)")
+        return str(name)
+
     def delete_state(self, name: str) -> dict:
         d = self._states_dir()
+        name = self._state_name(name)
+        if not (d / f"{name}.json").exists():
+            raise WorkspaceError(f"no saved state '{name}' (list_states lists them)")
         for f in (d / f"{name}.json", d / f"{name}.flash.z"):
             f.unlink(missing_ok=True)
         return {"deleted": name}
@@ -1678,6 +1724,7 @@ class Workspace:
         """Back to a saved state: the firmware restarted and its inputs replayed up to the saved time."""
         import json, zlib
         d = self._states_dir()
+        name = self._state_name(name)
         f = d / f"{name}.json"
         if not f.exists():
             raise WorkspaceError(f"no saved state '{name}' (list_states lists them)")

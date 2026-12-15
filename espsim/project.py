@@ -634,13 +634,16 @@ class Project:
 class FileWatcher:
     """Polls a set of files and calls back on external changes (content, not mtime, decides).
 
-    `expect(path, hash)` marks a write of our own so it does not echo back as a change."""
+    `expect(path, hash)` marks a write of our own so it does not echo back as a change. `watch_tree(dir, wanted)`
+    also picks up files created later in that folder (a new header saved from another editor)."""
 
     def __init__(self, callback: Callable[[Path], None], interval: float = 0.4):
         self.callback = callback
         self.interval = interval
         self._files: dict[Path, tuple[float, str]] = {}
         self._expected: dict[Path, str] = {}
+        self._trees: list[tuple[Path, Callable[[Path], bool]]] = []
+        self._ticks = 0
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, name="espsim-watch", daemon=True)
@@ -651,9 +654,53 @@ class FileWatcher:
         with self._lock:
             self._files[path] = self._stat(path)
 
+    def watch_tree(self, root: Path, wanted: Callable[[Path], bool]) -> None:
+        """Watch the files under `root` that `wanted` accepts, those there now and those created later (looked
+        for every few polls; folders named build, .git or .espsim are not entered)."""
+        root = Path(root)
+        with self._lock:
+            self._trees.append((root, wanted))
+        for f in self._scan(root, wanted):
+            self.watch(f)
+
+    def adopt_new(self) -> None:
+        """Take the files as they are now, without calling back: changes to watched files and files new in the watched
+        folders since the last look (a build or run about to start takes them in anyway, and must not be restarted
+        for them once it runs)."""
+        with self._lock:
+            trees = list(self._trees)
+            known = [f for f in self._files if any(f.is_relative_to(r) for r, _ in trees)]   # (not espsim.json:
+        for f in known:                                                                   # that one is reloaded)
+            st = self._stat(f)
+            with self._lock:
+                if f in self._files:
+                    self._files[f] = st
+                    if self._expected.get(f) == st[1]:
+                        self._expected.pop(f)
+        for root, wanted in trees:
+            try:
+                found = self._scan(root, wanted)
+            except OSError:
+                continue
+            for f in found:
+                if f not in self._files:
+                    st = self._stat(f)
+                    with self._lock:
+                        self._files.setdefault(f, st)
+
+    @staticmethod
+    def _scan(root: Path, wanted: Callable[[Path], bool]) -> list[Path]:
+        out = []
+        for d, dirs, files in os.walk(root):
+            dirs[:] = [x for x in dirs if x not in ("build", ".git", ".espsim", "__pycache__", "managed_components")]
+            out += [Path(d) / f for f in files if wanted(Path(d) / f)]
+        return out
+
     def unwatch_all(self) -> None:
         with self._lock:
             self._files.clear()
+            self._trees.clear()
+            self._expected.clear()
 
     def expect(self, path: Path, content_hash: str) -> None:
         with self._lock:
@@ -669,6 +716,26 @@ class FileWatcher:
 
     def _run(self) -> None:
         while not self._stop.wait(self.interval):
+            self._ticks += 1
+            if self._ticks % 5 == 0:                       # new files in the watched folders: a change too
+                with self._lock:
+                    trees = list(self._trees)
+                for root, wanted in trees:
+                    try:
+                        new = [f for f in self._scan(root, wanted) if f not in self._files]
+                    except OSError:
+                        continue
+                    for f in new:
+                        with self._lock:
+                            if (root, wanted) not in self._trees:      # unwatched meanwhile
+                                break
+                            st = self._files[f] = self._stat(f)
+                            if st[1] and st[1] == self._expected.pop(f, None):
+                                continue                   # our own write (write_file), already handled
+                        try:
+                            self.callback(f)
+                        except Exception as e:
+                            print(f"[watch] callback failed: {e}")
             with self._lock:
                 items = list(self._files.items())
             for path, (mtime, h) in items:
@@ -680,6 +747,8 @@ class FileWatcher:
                     continue
                 new = self._stat(path)
                 with self._lock:
+                    if path not in self._files:            # unwatched meanwhile (another project opened)
+                        continue
                     self._files[path] = new
                     expected = self._expected.pop(path, None)
                 if new[1] != h and new[1] != expected:

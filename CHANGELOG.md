@@ -3,6 +3,26 @@
 Each release is on the repository's Releases page as `espSim-VERSION.tar.xz` (with its SHA-256): unpack it and run
 `./start.sh`, which installs what is missing on the first run. `tools/release.sh VERSION` makes one.
 
+## Unreleased
+
+Fixes:
+
+- Changing the board (or the framework, or debug mode) now rebuilds before the next run: the last build, made for the
+  old board, was run on the new one.
+- **Flash to board** never writes an out-of-date build: it rebuilds when a source changed since. When that build
+  fails, it says why.
+- A build that fails without file:line errors (the linker's) now shows the end of its log; the message was empty.
+- On Windows, compiler errors are found in the build output again (their paths start with the drive, `C:\`), so the
+  editor marks them and Problems lists them.
+- Source files created after a project was opened (a new header saved from another editor) are watched too, and
+  restart a running simulation like any edit. In MicroPython projects the `.py` files are watched.
+- An agent's `write_file` of `espsim.json` is checked first (broken JSON is refused, not written over the project),
+  is an undo step, and restarts a running simulation when the circuit changed.
+- Saved-state names are checked in `delete_state` and `restore_state` (a name with `../` reached files outside the
+  states folder), and deleting a state that doesn't exist says so.
+- `decode_signal` with the wrong pin names says which ones the protocol takes; `touch` with no touch display in the
+  circuit says so; `set_voltage` reports the voltage the ADC gets (0 to 3.3 V).
+
 ## 0.6.1 (2026-12-10), open beta
 
 - **Windows (beta):** a native Windows build. `start.bat` sets everything up on the first start (`tools/setup.py`,

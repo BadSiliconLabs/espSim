@@ -49,7 +49,6 @@ def adopt(proc) -> None:
         if _job is None:
             _job = _create_job()
         k32, job = _job
-        import ctypes
         from ctypes import wintypes
         k32.OpenProcess.restype = wintypes.HANDLE
         h = k32.OpenProcess(0x0101, False, proc.pid)                   # PROCESS_SET_QUOTA | PROCESS_TERMINATE

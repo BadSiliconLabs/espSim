@@ -13,7 +13,7 @@ from typing import Callable
 
 from . import paths
 
-DIAG_RE = re.compile(r"^(?P<file>[^:\s][^:]*):(?P<line>\d+):(?:(?P<col>\d+):)?\s*(?P<level>fatal error|error|warning|note):\s*(?P<msg>.*)$")
+DIAG_RE = re.compile(r"^(?P<file>(?:[A-Za-z]:)?[^:\s][^:]*):(?P<line>\d+):(?:(?P<col>\d+):)?\s*(?P<level>fatal error|error|warning|note):\s*(?P<msg>.*)$")
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 
 
