@@ -1,10 +1,11 @@
 """MicroPython projects: main.py and its modules on MicroPython's own firmware.
 
-The firmware is MicroPython's release for the generic ESP32-S3 (micropython.org, MIT licence), downloaded once into
-tools/micropython and checked against its SHA-256. There is nothing to compile: the "build" checks the .py files'
-syntax (MicroPython's is a subset of Python's) and picks the firmware - the SPIRAM_OCT build for boards with octal
-PSRAM. The flash holds the firmware at 0; MicroPython makes its file system (LittleFS) in the rest on its first
-boot. When the simulation starts, the project's files are written there through the raw REPL, as mpremote does, and
+The firmware is MicroPython's release for the board's chip (micropython.org, MIT licence): the generic ESP32-S3
+(the SPIRAM_OCT build for boards with octal PSRAM), ESP32, ESP32-C3 or ESP32-C6, downloaded once into tools/micropython and
+checked against its SHA-256. There is nothing to compile: the "build" checks the .py files' syntax (MicroPython's is
+a subset of Python's) and picks the firmware. The image starts with the bootloader, so it goes where the chip's
+bootloader goes (0x1000 on the classic ESP32, 0 on the others); MicroPython makes its file system (LittleFS) in the
+rest of the flash on its first boot. When the simulation starts, the project's files are written there through the raw REPL, as mpremote does, and
 a soft reset runs main.py.
 """
 from __future__ import annotations
@@ -20,11 +21,23 @@ from . import paths
 from .builder import BuildResult, Diagnostic, Firmware
 
 VERSION = "v1.29.0"
-FIRMWARE = {
+FIRMWARE = {          # variant -> (file, SHA-256)
     "standard": ("ESP32_GENERIC_S3-20260824-v1.29.0.bin", "1dd9dcd27ba2d6a1cb7f7b49a063f46d3d807d68b0151161233920228285e300"),
     "spiram_oct": ("ESP32_GENERIC_S3-SPIRAM_OCT-20260824-v1.29.0.bin",
                    "ab24eadfe3ef0e6ee38834d730e648def7cd82f3fa51ee0bbc59c29a6e1bd176"),
+    "esp32": ("ESP32_GENERIC-20260824-v1.29.0.bin", "e67ad6015a0a504c1fec9aa9bbf589d0432ed28e62546f4f8dd8a147f8bd95f6"),
+    "c3": ("ESP32_GENERIC_C3-20260824-v1.29.0.bin", "bf72ed9eb88ad3a8f49d02c3d371f9ea34c90a8a303aeb9e324d8efd4a2a655a"),
+    "c6": ("ESP32_GENERIC_C6-20260824-v1.29.0.bin", "3688ba4e2c3949e639f5772e99fdb0efa1258b162a496133f78c108434195c89"),
 }
+CHIPS = ("s3", "esp32", "c3", "c6")                        # the chips MicroPython projects run on
+
+
+def variant_for(project) -> str:
+    """The firmware build for the project's board."""
+    chip = project.board.chip
+    if chip == "s3":
+        return "spiram_oct" if "PSRAM=opi" in project.fqbn else "standard"
+    return chip
 URL = "https://micropython.org/resources/firmware/"
 
 
@@ -62,8 +75,9 @@ class MicroPythonBuilder:
         t0 = time.time()
         say = on_line or (lambda s: None)
         diags: list[Diagnostic] = []
-        if project.board.chip != "s3":
-            diags.append(Diagnostic(str(project.sketch_dir), 0, 0, "error", "MicroPython projects run on ESP32-S3 boards for now"))
+        if project.board.chip not in CHIPS:
+            diags.append(Diagnostic(str(project.sketch_dir), 0, 0, "error",
+                                    f"MicroPython projects run on ESP32-S3, ESP32, ESP32-C3 and ESP32-C6 boards (not the {project.board.label} yet)"))
             return BuildResult(False, time.time() - t0, None, diags, "")
         files = project_files(project.sketch_dir)
         if not any(f.name == "main.py" and f.parent == project.sketch_dir for f in files):
@@ -78,7 +92,7 @@ class MicroPythonBuilder:
         if any(d.level == "error" for d in diags):
             say("syntax errors: the board would not run it")
             return BuildResult(False, time.time() - t0, None, diags, "\n".join(f"{d.file}:{d.line}: {d.message}" for d in diags))
-        variant = "spiram_oct" if "PSRAM=opi" in project.fqbn else "standard"
+        variant = variant_for(project)
         try:
             fw = firmware_path(variant, say)
         except Exception as e:                                       # no network, a bad download
@@ -86,7 +100,9 @@ class MicroPythonBuilder:
             return BuildResult(False, time.time() - t0, None, diags, str(e))
         n = sum(1 for f in files if f.suffix == ".py")
         say(f"MicroPython {VERSION} ({variant}), {len(files)} file(s), {n} Python file(s): syntax OK")
-        return BuildResult(True, time.time() - t0, Firmware(fw, fw, fw, None, merged=fw, whole=True), diags,
+        from .flasher import BOOTLOADER_OFFSET
+        whole_at = BOOTLOADER_OFFSET.get(project.board.chip, 0)
+        return BuildResult(True, time.time() - t0, Firmware(fw, fw, fw, None, merged=fw, whole=True, whole_at=whole_at), diags,
                            f"MicroPython {VERSION}: {len(files)} file(s)", {"app": fw.stat().st_size})
 
     def cancel(self) -> None:
@@ -101,16 +117,17 @@ class MicroPythonBuilder:
         return {}
 
 
-def compose_flash(fw: Path, flash_path: Path, size: int, stamp: Path) -> Path:
-    """The board's flash: the firmware at 0; the rest (MicroPython's file system) kept from earlier runs. Written
-    again only when the firmware changes (its partition table then grows again on the next boot)."""
+def compose_flash(fw: Path, flash_path: Path, size: int, stamp: Path, at: int = 0) -> Path:
+    """The board's flash: the firmware at `at` (where the chip's bootloader goes); the rest (MicroPython's file
+    system) kept from earlier runs. Written again only when the firmware changes (its partition table then grows
+    again on the next boot)."""
     data = flash_path.read_bytes() if flash_path.exists() else b""
     if len(data) != size:
         data = b"\xff" * size
     blob = fw.read_bytes()
     digest = hashlib.sha256(blob).hexdigest()
     if not stamp.exists() or stamp.read_text().strip() != digest:
-        data = blob + data[len(blob):]
+        data = data[:at] + blob + data[at + len(blob):]
         stamp.parent.mkdir(parents=True, exist_ok=True)
         stamp.write_text(digest)
     flash_path.parent.mkdir(parents=True, exist_ok=True)

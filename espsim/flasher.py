@@ -65,7 +65,7 @@ def flash(fw: Firmware, port: str, chip: str = "s3", baud: int = 921600, on_line
     if getattr(fw, "whole", False):
         parts = False
     if not parts and fw.merged and Path(fw.merged).exists():
-        args += ["0x0", str(fw.merged)]
+        args += [hex(getattr(fw, "whole_at", 0) if getattr(fw, "whole", False) else 0), str(fw.merged)]
         return _run(args, on_line, cancel)
     layout = {"otadata": (0xe000, 0x2000), "app": 0x10000}
     try:

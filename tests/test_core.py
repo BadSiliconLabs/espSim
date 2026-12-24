@@ -1071,3 +1071,22 @@ def test_command_line_help_and_version_do_not_open_the_app():
     assert r.returncode == 0 and r.stdout.strip() == f"espSim {__version__}"
     r = run(str(root / "no-such-project"))
     assert r.returncode == 2 and "does not exist" in r.stderr
+
+
+def test_micropython_firmware_goes_where_the_chips_bootloader_goes(tmp_path, monkeypatch):
+    """MicroPython's image starts with the bootloader: at 0x1000 on the classic ESP32, at 0 on the S3 and C3, in the
+    simulated flash and when a real board is flashed."""
+    from espsim import flasher, mpy
+    from espsim.builder import Firmware
+    img = tmp_path / "mp.bin"
+    img.write_bytes(b"\xe9" + b"M" * 99)
+    flash = tmp_path / "flash.bin"
+    mpy.compose_flash(img, flash, 1 << 20, tmp_path / "stamp", at=0x1000)
+    data = flash.read_bytes()
+    assert data[:0x1000] == b"\xff" * 0x1000 and data[0x1000:0x1000 + 100] == img.read_bytes() and len(data) == 1 << 20
+    calls = []
+    monkeypatch.setattr(flasher, "_run", lambda args, on_line, cancel: (calls.append(args), (True, ""))[1])
+    for at in (0x1000, 0):
+        flasher.flash(Firmware(img, img, img, None, merged=img, whole=True, whole_at=at), "/dev/null", "esp32")
+        assert calls[-1][-2:] == [hex(at), str(img)]
+    assert set(mpy.CHIPS) == {"s3", "esp32", "c3", "c6"}

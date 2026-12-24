@@ -3729,16 +3729,18 @@ def test_lora_sx1262_between_boards(tmp_path):
         s.stop()
 
 
-def test_micropython_project(ws, tmp_path):
-    """A MicroPython project: MicroPython's firmware boots, the project's files (main.py and a module in lib/) are
-    written through the raw REPL and main.py runs - the LED blinks, the button is read; a syntax error stops the build
-    with its file and line."""
+@pytest.mark.parametrize("board", ["esp32s3-devkitc-1", "esp32-devkitc", "esp32c3-devkitm-1", "esp32c6-devkitc-1"])
+def test_micropython_project(ws, tmp_path, board):
+    """A MicroPython project on each chip it runs on (S3, classic ESP32 with its image at 0x1000, C3, C6): MicroPython's
+    firmware boots, the project's files (main.py and a module in lib/) are written through the raw REPL and main.py
+    runs - the LED blinks, the button is read; a syntax error stops the build with its file and line."""
     from espsim import mpy
+    from espsim.catalog import board_spec
     try:
-        mpy.firmware_path("standard")
+        mpy.firmware_path({"s3": "standard"}.get(board_spec(board).chip, board_spec(board).chip))
     except Exception as e:
         pytest.skip(f"MicroPython's firmware is not available: {e}")
-    ws.new_project(str(tmp_path / "mp"), template="micropython-blink")
+    ws.new_project(str(tmp_path / "mp"), template="micropython-blink", board=board)
     sk = ws.project.sketch_dir
     (sk / "lib").mkdir()
     (sk / "lib" / "greet.py").write_text("def hello(n):\n    return 'hello %d' % n\n")

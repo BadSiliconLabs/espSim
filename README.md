@@ -257,12 +257,12 @@ Templates (File > New project): Arduino `empty`, `blink`, `oled`, `tft`, `neopix
 ESP-IDF `idf-hello`, `idf-blink`; MicroPython `micropython-blink`.
 
 A **MicroPython project** (`"framework": "micropython"`) is `sketch/main.py` and whatever else is in `sketch/`
-(modules, a `lib/` folder, data files). It runs on MicroPython's own firmware for the ESP32-S3 (v1.29.0 from
-micropython.org, downloaded into `tools/micropython` the first time and checked; the octal-PSRAM build for boards with
-it). Build checks the syntax; Run boots MicroPython, writes the files to its file system through the raw REPL (as
+(modules, a `lib/` folder, data files). It runs on MicroPython's own firmware for the board's chip, ESP32-S3,
+classic ESP32, ESP32-C3 or ESP32-C6 (v1.29.0 from micropython.org, downloaded into `tools/micropython` the first time and
+checked; on the S3 the octal-PSRAM build for boards with it). Build checks the syntax; Run boots MicroPython, writes the files to its file system through the raw REPL (as
 `mpremote` does) and soft-resets, so `main.py` runs; the REPL is on the serial console (UART0). The board's file
-system stays between runs, like any board's flash. Flash to board does the same on a real ESP32-S3: MicroPython's
-firmware, then the files over the serial port (a file system another firmware left behind is formatted first). An ESP-IDF project has `"framework": "esp-idf"` and its CMake project in
+system stays between runs, like any board's flash. Flash to board does the same on a real board: MicroPython's
+firmware (at 0x1000 on the classic ESP32, where its bootloader goes), then the files over the serial port (a file system another firmware left behind is formatted first). An ESP-IDF project has `"framework": "esp-idf"` and its CMake project in
 `firmware/` (`firmware/main/main.c`, `sdkconfig.defaults`); Build > menuconfig opens IDF's configuration in a terminal.
 Two optional keys help larger IDF projects: `build_inputs` (folders outside the CMake project that it compiles,
 e.g. `["sketch"]` for sources shared with an Arduino build; they count for the build cache) and `prebuild` (a command
@@ -498,7 +498,7 @@ ESPSIM_FLASH_DEVICE=/dev/ttyACM0 .venv/bin/python -m pytest tests/test_flash_dev
 - Light sleep (S3) wakes on the timer, ext0/ext1, GPIO and UART; touch wake is not modelled.
 - The debug mode (the debugger, the GDB server) checks every instruction and runs much slower; the profiler costs
   about 25 % at full speed.
-- MicroPython projects run on the ESP32-S3 (MicroPython v1.29.0); not yet on the other chips.
+- MicroPython projects run on the ESP32-S3, classic ESP32, ESP32-C3 and ESP32-C6 (MicroPython v1.29.0); not on the P4.
 - Peripherals the engine lacks are listed by `--log-periph`; see `engine/esp32sim/docs/peripherals.md`.
 - Arduino-ESP32 core 3.3.8 is the validated version. Some libraries have their own bugs: ESP32Servo 3.2.1 hangs on
   the S3 (it reads `timerCount[-1]` after taking an MCPWM timer); drive servos with `ledcAttach`/`ledcWrite`.

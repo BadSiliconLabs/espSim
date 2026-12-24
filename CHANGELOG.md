@@ -11,6 +11,9 @@ Each release is on the repository's Releases page as `espSim-VERSION.tar.xz` (wi
   report, as the chips do (the CST816S library reads only on that interrupt). Tested with TAMC_GT911 and the CST816S
   library, both now installed with espSim.
 - The **ESP32-S3-BOX-3 preset** has its touch: the sketch draws a dot where you touch the screen.
+- **MicroPython on the classic ESP32, the ESP32-C3 and the ESP32-C6**, besides the S3: MicroPython's own release for each chip,
+  in the simulation and on a real board (on the classic ESP32 its image goes at 0x1000, where the bootloader goes).
+  The MicroPython test runs on all four.
 - `start.sh` and `start.bat` install the Arduino libraries a new version adds (a git pull no longer leaves them out).
 
 ## 0.6.2 (2026-12-24), open beta

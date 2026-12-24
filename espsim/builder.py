@@ -43,7 +43,8 @@ class Firmware:
     app: Path
     elf: Path | None
     merged: Path | None = None
-    whole: bool = False                    # merged is the whole image, written at 0 (MicroPython's firmware)
+    whole: bool = False                    # merged is the whole image (MicroPython's firmware), written at whole_at
+    whole_at: int = 0                      # (where the chip's bootloader goes: 0x1000 on the classic ESP32)
 
     def exists(self) -> bool:
         return self.bootloader.exists() and self.partitions.exists() and self.app.exists()

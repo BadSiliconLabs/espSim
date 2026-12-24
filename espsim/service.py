@@ -792,7 +792,8 @@ class Workspace:
         size = int(flash_mb) << 20
         if self._need_project().framework == "micropython":
             from . import mpy
-            return mpy.compose_flash(Path(fw.merged), path, size, self._need_project().root / ".espsim" / "mpy-firmware.sha")
+            return mpy.compose_flash(Path(fw.merged), path, size, self._need_project().root / ".espsim" / "mpy-firmware.sha",
+                                     getattr(fw, "whole_at", 0))
         try:
             data = bytearray(path.read_bytes()) if path.exists() else bytearray()
             if len(data) != size:
