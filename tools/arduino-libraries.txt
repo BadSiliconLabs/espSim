@@ -14,6 +14,8 @@ OneWire
 DallasTemperature
 XPT2046_Touchscreen
 Adafruit FT6206 Library
+TAMC_GT911
+CST816S
 MD_MAX72XX
 TM1637
 AccelStepper

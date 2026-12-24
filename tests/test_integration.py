@@ -3770,7 +3770,7 @@ def test_micropython_project(ws, tmp_path):
 
 
 def test_s3_box_3_preset(ws, tmp_path):
-    """The ESP32-S3-BOX-3 preset: its 320x240 display draws and the BOOT button is read."""
+    """The ESP32-S3-BOX-3 preset: its 320x240 display draws, the BOOT button is read and the GT911 touch lands where it was touched."""
     ws.new_project(str(tmp_path / "box"), template="s3-box-3")
     assert ws.build()["ok"]
     ws.set_sim_config(hostfwd=[])
@@ -3780,3 +3780,89 @@ def test_s3_box_3_preset(ws, tmp_path):
     assert ws.wait_serial("pressed 1", 5, since=0)["found"]
     img = ws.display_image("lcd")
     assert img.size == (320, 240) and len(img.getcolors(1 << 20) or []) > 2
+    off = ws.serial_read(0)["offset"]
+    ws.touch("lcd", 250, 180, True)                                       # the GT911: where it was touched, on screen
+    m = ws.wait_serial(r"touch (\d+) (\d+)", 5, since=off)
+    assert m["found"] and m["groups"] == ["250", "180"], m
+    ws.touch("lcd", 250, 180, False)
+    ws.run_for(0.3)
+    assert ws.display_image("lcd").getpixel((250, 180)) != img.getpixel((250, 180))      # the dot
+
+
+TOUCH_SKETCH = r"""#include <SPI.h>
+#include <Wire.h>
+#include <%(tft_inc)s>
+#include <%(touch_inc)s>
+%(tft_decl)s
+%(touch_decl)s
+void setup() {
+  Serial.begin(115200);
+  SPI.begin(12, -1, 11);
+  tft.begin();
+  tft.fillScreen(0x001F);
+%(touch_begin)s
+  Serial.println("touch ready");
+}
+void loop() {
+%(touch_loop)s
+  delay(10);
+}
+"""
+
+
+def _touch_project(ws, tmp_path, name, tft, touch, sketch):
+    ws.new_project(str(tmp_path / name), template="empty")
+    ws.add_part(tft, {"sclk": 12, "mosi": 11, "cs": 10, "dc": 9, "rst": 14}, "tft")
+    ws.add_part(touch, {"sda": 8, "scl": 9 + 9, "irq": 4, "rst": 5}, "touch", props={"display": "tft"})
+    main = ws.project.sketch_main()
+    ws.write_file(str(main.relative_to(ws.project.root)), TOUCH_SKETCH % sketch)
+    ws.set_sim_config(hostfwd=[])
+    res = ws.build()
+    assert res["ok"], res["diagnostics"][:5] or res["log_tail"][-2000:]
+    ws.start_sim(build_first=False)
+    assert ws.wait_serial("touch ready", 30, since=0)["found"], ws.serial_read(0)["text"][-800:]
+    ws.run_for(0.3)
+
+
+def test_gt911_touch_through_tamc_gt911(ws, tmp_path):
+    """A GT911 over an ILI9341, read by the TAMC_GT911 library (polling, with its reset sequence and its
+    configuration write): the touched pixel, the point count, and nothing once the finger is lifted."""
+    _touch_project(ws, tmp_path, "gt", "ili9341", "gt911", {
+        "tft_inc": "Adafruit_ILI9341.h", "touch_inc": "TAMC_GT911.h",
+        "tft_decl": "Adafruit_ILI9341 tft(10, 9, 14);",
+        "touch_decl": "TAMC_GT911 tp(8, 18, 4, 5, 240, 320);",
+        "touch_begin": "  tp.begin();\n  tp.setRotation(ROTATION_INVERTED);     // (the library's raw coordinates)\n"
+                       "  Serial.printf(\"gt911 config %d\\n\", tp.touches);",
+        "touch_loop": "  static bool was = false;\n  tp.read();\n"
+                      "  if (tp.isTouched) { Serial.printf(\"touch %d %d n=%d\\n\", tp.points[0].x, tp.points[0].y, tp.touches); was = true; }\n"
+                      "  else if (was) { Serial.println(\"lifted\"); was = false; }"})
+    off = ws.serial_read(0)["offset"]
+    ws.touch("tft", 100, 200, True)
+    m = ws.wait_serial(r"touch (\d+) (\d+) n=(\d+)", 5, since=off)
+    assert m["found"] and m["groups"] == ["100", "200", "1"], m
+    ws.touch("tft", 100, 200, False)
+    assert ws.wait_serial("lifted", 5, since=m["offset"])["found"]
+    ws.run_for(0.3)                                                               # (the next state report)
+    assert ws.sim_state()["parts"]["touch"]["down"] is False
+
+
+def test_cst816_touch_through_the_cst816s_library(ws, tmp_path):
+    """A CST816 over a GC9A01 round display, read by the CST816S library, which reads only on the interrupt (a
+    rising edge by default): the chip ID, the touch with its event, and the lift."""
+    _touch_project(ws, tmp_path, "cst", "gc9a01", "cst816", {
+        "tft_inc": "Adafruit_GC9A01A.h", "touch_inc": "CST816S.h",
+        "tft_decl": "Adafruit_GC9A01A tft(10, 9, 14);",
+        "touch_decl": "CST816S touch(8, 18, 5, 4);",
+        "touch_begin": "  touch.begin();\n  Serial.printf(\"cst816 id %02X\\n\", touch.data.versionInfo[0]);",
+        "touch_loop": "  if (touch.available())\n"
+                      "    Serial.printf(\"touch %d %d points=%d event=%d\\n\", touch.data.x, touch.data.y, touch.data.points, touch.data.event);"})
+    assert ws.wait_serial("cst816 id B4", 1, since=0)["found"]
+    off = ws.serial_read(0)["offset"]
+    ws.touch("tft", 120, 60, True)
+    m = ws.wait_serial(r"touch (\d+) (\d+) points=(\d) event=(\d)", 5, since=off)
+    # glass coordinates: this panel's glass runs the other way round to the frame the library draws (as the
+    # FT6206 reports it on the same display), so pixel (120, 60) is glass (239 - 120, 239 - 60); event 2: contact
+    assert m["found"] and m["groups"] == ["119", "179", "1", "2"], m
+    ws.touch("tft", 120, 60, False)
+    m = ws.wait_serial(r"touch (\d+) (\d+) points=(\d) event=(\d)", 5, since=m["offset"])
+    assert m["found"] and m["groups"][2:] == ["0", "1"], m                         # event 1: up

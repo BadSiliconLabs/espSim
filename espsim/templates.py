@@ -13,7 +13,7 @@ TEMPLATES = {
     "cardputer": "Board preset: M5Stack Cardputer (StampS3) - 1.14\" ST7789 screen and its 56-key keyboard",
     "cardputer-adv": "Board preset: M5Stack Cardputer-Adv (Stamp-S3A) - 1.14\" ST7789 screen, 56-key keyboard on a TCA8418",
     "t-display-s3": "Board preset: LilyGO T-Display S3 - 1.9\" ST7789 170x320 on an 8-bit parallel bus, two buttons",
-    "s3-box-3": "Board preset: Espressif ESP32-S3-BOX-3 - 2.4\" 320x240 display (ILI9342C, as an ILI9341 in landscape), BOOT button",
+    "s3-box-3": "Board preset: Espressif ESP32-S3-BOX-3 - 2.4\" 320x240 touch display (ILI9342C, as an ILI9341 in landscape; GT911 touch), BOOT button",
     "xiao-s3": "Board preset: Seeed XIAO ESP32-S3 - its user LED (GPIO21, active low) and BOOT button",
     "cyd": "Board preset: ESP32-2432S028 \"cheap yellow display\" (classic ESP32) - 2.8\" TFT, touch, RGB LED, light sensor",
     "micropython-blink": "MicroPython: main.py blinks an LED on GPIO5 and reads a button on GPIO0",
@@ -531,15 +531,20 @@ void loop() {
 """
 
 S3_BOX_3 = r"""// Espressif ESP32-S3-BOX-3: a 2.4" 320x240 ILI9342C on SPI (SCLK 7, MOSI 6, CS 5, DC 4, RST 48, backlight 47),
-// the BOOT button on GPIO0. (The ILI9342C takes the ILI9341's commands; its touch, GT911, is not simulated yet.)
+// the GT911 touch on I2C (SDA 8, SCL 18, INT 3; its reset shared with the display's), the BOOT button on GPIO0.
+// (The ILI9342C takes the ILI9341's commands.) Touch the screen: a dot where you touch.
 #include <SPI.h>
 #include <Adafruit_ILI9341.h>
+#include <TAMC_GT911.h>
 Adafruit_ILI9341 tft(&SPI, 4, 5, 48);
+TAMC_GT911 touch(8, 18, 3, 48, 240, 320);       // the glass: 240 x 320, portrait
 int presses = 0;
 void setup() {
   Serial.begin(115200);
   pinMode(47, OUTPUT); digitalWrite(47, HIGH);
   pinMode(0, INPUT_PULLUP);
+  touch.begin();                                // (before the display: the reset line is shared)
+  touch.setRotation(ROTATION_INVERTED);         // the glass's own coordinates, turned to the screen below
   SPI.begin(7, -1, 6, 5);
   tft.begin(40000000);
   tft.setRotation(1);
@@ -547,7 +552,7 @@ void setup() {
   tft.setTextColor(ILI9341_WHITE); tft.setTextSize(3);
   tft.setCursor(16, 16); tft.print("ESP32-S3-BOX-3");
   tft.setTextSize(2); tft.setTextColor(ILI9341_YELLOW);
-  tft.setCursor(16, 60); tft.print("press BOOT");
+  tft.setCursor(16, 60); tft.print("press BOOT, or touch");
   Serial.println("box ready");
 }
 void loop() {
@@ -561,6 +566,12 @@ void loop() {
     Serial.printf("pressed %d\n", presses);
   }
   was = down;
+  touch.read();
+  if (touch.isTouched) {                        // the glass is portrait, the screen landscape
+    int x = touch.points[0].y, y = 239 - touch.points[0].x;
+    tft.fillCircle(x, y, 6, ILI9341_ORANGE);
+    Serial.printf("touch %d %d\n", x, y);
+  }
   delay(10);
 }
 """
@@ -692,6 +703,7 @@ def apply_template(proj, name: str) -> None:
     elif name == "s3-box-3":
         proj.add_part("ili9341", {"sclk": 7, "mosi": 6, "cs": 5, "dc": 4, "rst": 48, "bl": 47}, "lcd", x=420, y=40)
         proj.add_part("button", {"io": 0}, "boot", x=800, y=40)
+        proj.add_part("gt911", {"sda": 8, "scl": 18, "irq": 3}, "touch", {"display": "lcd"}, x=800, y=140)
         code = S3_BOX_3
     elif name == "xiao-s3":
         proj.add_part("led", {"a": 21}, "user_led", x=420, y=40)

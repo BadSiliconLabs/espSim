@@ -9,6 +9,7 @@ pub mod bmm150;
 pub mod co5300;
 pub mod dcs_panel;
 pub mod ft5x06;
+pub mod touch_i2c;
 pub mod hd44780;
 pub mod misc;
 pub mod imu_motion;

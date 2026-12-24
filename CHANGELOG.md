@@ -3,6 +3,15 @@
 Each release is on the repository's Releases page as `espSim-VERSION.tar.xz` (with its SHA-256): unpack it and run
 `./start.sh`, which installs what is missing on the first run. `tools/release.sh VERSION` makes one.
 
+## Unreleased
+
+- **Touch controllers GT911 and CST816:** the GT911 (up to 5 points, I2C 0x5D or 0x14) of the ESP32-S3-BOX-3 and of
+  most 4" to 7" RGB panels, and the CST816 (one point with its down/contact/up event, I2C 0x15) of small round
+  displays and watches. Both report glass pixel coordinates like the FT6206 and pulse their interrupt line for each
+  report, as the chips do (the CST816S library reads only on that interrupt). Tested with TAMC_GT911 and the CST816S
+  library, both now installed with espSim.
+- The **ESP32-S3-BOX-3 preset** has its touch: the sketch draws a dot where you touch the screen.
+
 ## 0.6.2 (2026-12-24), open beta
 
 Bug fixes and polish, from two debugging passes. On Windows, compiler errors now show in the editor and in Problems.

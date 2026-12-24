@@ -492,6 +492,25 @@ _add(PartSpec("ft6206", "FT6206 capacitive touch (I2C)", "Touch",
               I2C_PINS + (PinSpec("irq", "in", required=False),),
               (PropSpec("display", "str", "", "id of the display it covers"), PropSpec("addr", "int", 0x38)), size=(90, 50), touch=True,
               arduino_libs=("Adafruit FT6206 Library",)))
+_add(PartSpec("gt911", "GT911 capacitive touch (I2C)", "Touch",
+              "Goodix capacitive touch controller on I2C 0x5D (0x14 on some boards): ESP32-S3-BOX-3, many 4\" to 7\" "
+              "RGB panels. Up to 5 points in glass pixel coordinates; its configuration reports the covered display's "
+              "size. irq pulses low for each report.",
+              I2C_PINS + (PinSpec("irq", "in", required=False, desc="INT, a short low pulse per report"),
+                          PinSpec("rst", "out", required=False, desc="RESET (the driver's reset sequence)")),
+              (PropSpec("display", "str", "", "id of the display it covers"),
+               PropSpec("addr", "int", 0x5D, choices=(0x5D, 0x14))), size=(90, 50), touch=True,
+              arduino_libs=("TAMC_GT911",)))
+_add(PartSpec("cst816", "CST816 capacitive touch (I2C)", "Touch",
+              "Hynitron capacitive touch controller on I2C 0x15, on most small round displays (GC9A01 1.28\") and "
+              "watches: one point in glass pixel coordinates, the event (down, contact, up). irq pulses low for each "
+              "report: the CST816S library reads on that interrupt.",
+              I2C_PINS + (PinSpec("irq", "in", required=False, desc="IRQ, a short low pulse per report"),
+                          PinSpec("rst", "out", required=False, desc="RESET")),
+              (PropSpec("display", "str", "", "id of the display it covers"),
+               PropSpec("variant", "choice", "s", "chip ID it reports: S 0xB4, T 0xB5, D 0xB6", choices=("s", "t", "d")),
+               PropSpec("addr", "int", 0x15)), size=(90, 50), touch=True,
+              arduino_libs=("CST816S",)))
 
 
 @dataclass(frozen=True)

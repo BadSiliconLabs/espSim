@@ -372,7 +372,7 @@ def send_serial(text: str, newline: bool = True) -> str:
 @mcp.tool()
 def touch(x: int, y: int, down: bool = True, display: str | None = None) -> str:
     """Touch a display at pixel (x, y) of the picture screenshot shows; down=false releases. Needs a touch
-    controller part (xpt2046 or ft6206) whose `display` is that display. `display` defaults to the first one."""
+    controller part (xpt2046, ft6206, gt911 or cst816) whose `display` is that display. `display` defaults to the first one."""
     return _j(B.call("touch", part=display, x=x, y=y, down=down))
 
 

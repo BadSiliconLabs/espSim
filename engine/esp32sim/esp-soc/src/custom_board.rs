@@ -121,7 +121,7 @@ enum Kind {
     Sonar { trig: u8, echo: u8, dev: HcSr04 },
     OneWire { pin: u8, dev: Ds18b20 },
     Xpt { dev: Xpt2046, cs: u8, irq: Option<u8>, display: String },
-    Ft { points: Ft5x06Points, addr: u8, pins: Option<(u8, u8)>, irq: Option<u8>, display: String, chip: u8 },
+    Ft { points: Ft5x06Points, addr: u8, pins: Option<(u8, u8)>, irq: Option<u8>, display: String, chip: TouchChip },
     Max { chain: Max7219Chain, din: u8, clk: u8, cs: u8, last_clk: bool, last_cs: bool },
     Tm { dev: Tm1637, clk: u8, dio: u8 },
     Encoder { clk: u8, dt: u8, sw: Option<u8>, position: i64, pressed: bool, next_free: u64 },
@@ -357,9 +357,15 @@ impl CustomBoard {
                 Kind::OneWire { pin: need("data")?, dev: Ds18b20::new(fnum("temperature", 22.0), serial) }
             }
             "xpt2046" => Kind::Xpt { dev: Xpt2046::new(), cs: need("cs")?, irq: pin_of(p, "irq"), display: p.str_or("display", "").to_string() },
-            "ft6206" | "ft6236" => {
-                let chip = if ty == "ft6236" { 0x36 } else { 0x06 };
-                Kind::Ft { points: Default::default(), addr: p.i64_or("addr", 0x38) as u8, pins: pin_of(p, "sda").zip(pin_of(p, "scl")),
+            "ft6206" | "ft6236" | "gt911" | "cst816" => {
+                let (chip, addr) = match ty {
+                    "ft6236" => (TouchChip::Focal(0x36), 0x38),
+                    "gt911" => (TouchChip::Gt911, crate::devices::touch_i2c::GT911_ADDRESS as i64),
+                    "cst816" => (TouchChip::Cst816(match p.str_or("variant", "s") { "t" => 0xb5, "d" => 0xb6, _ => 0xb4 }),
+                                 crate::devices::touch_i2c::CST816_ADDRESS as i64),
+                    _ => (TouchChip::Focal(0x06), 0x38),
+                };
+                Kind::Ft { points: Default::default(), addr: p.i64_or("addr", addr) as u8, pins: pin_of(p, "sda").zip(pin_of(p, "scl")),
                            irq: pin_of(p, "irq"), display: p.str_or("display", "").to_string(), chip }
             }
             "sd_card" => {
@@ -672,17 +678,27 @@ impl CustomBoard {
                 Kind::Xpt { dev, irq, .. } => {
                     let (gx, gy, w, h) = g.unwrap_or((x as f64, y as f64, 240.0, 320.0));
                     dev.set_point(gx, gy, w, h, down);
-                    if let Some(pin) = irq { irqs.push((*pin, !down)); }
+                    if let Some(pin) = irq { irqs.push((*pin, cycle, !down)); }
                 }
-                Kind::Ft { points, irq, .. } => {
+                Kind::Ft { points, irq, chip, .. } => {
                     let (gx, gy) = g.map_or((x as f64, y as f64), |g| (g.0, g.1));
                     points.lock().unwrap()[0] = down.then_some((gx as u16, gy as u16));
-                    if let Some(pin) = irq { irqs.push((*pin, !down)); }
+                    if let Some(pin) = irq {
+                        match chip {
+                            // GT911 and CST816: a short low pulse for each report (down, moves, the lift), as
+                            // on the chips; drivers take it on either edge
+                            TouchChip::Gt911 | TouchChip::Cst816(_) => {
+                                irqs.push((*pin, cycle, false));
+                                irqs.push((*pin, cycle + (self.cpu * 100.0) as u64, true));     // 100 µs
+                            }
+                            TouchChip::Focal(_) => irqs.push((*pin, cycle, !down)),     // low while touched
+                        }
+                    }
                 }
                 _ => {}
             }
         }
-        for (pin, level) in irqs { self.schedule(pin, &[(cycle, level)]); }
+        for (pin, at, level) in irqs { self.schedule(pin, &[(at, level)]); }
     }
 }
 
@@ -1466,13 +1482,23 @@ impl CustomBoard {
                     let buses: &[u8] = if pins.is_some() { &[0, 1] } else { &[0] };
                     for &bus in buses { v.push((bus, *addr, p.id.clone(), Box::new(RegI2c::new(state.clone(), *pins)))); }
                 }
-                Kind::Ft { points, addr, pins, chip, .. } => {
+                Kind::Ft { points, addr, pins, chip, display, .. } => {
                     let buses: &[u8] = if pins.is_some() { &[0, 1] } else { &[0] };
                     for &bus in buses {
-                        let mut d = Ft5x06::new(points.clone());
-                        d.start(false); d.write(0xa3); d.write(*chip);      // FT62x6 chip id
-                        d.start(false); d.write(0xa8); d.write(0x11);       // FocalTech
-                        v.push((bus, *addr, p.id.clone(), Box::new(PinnedFt { inner: d, pins: *pins })));
+                        let inner: Box<dyn I2cDevice> = match chip {
+                            TouchChip::Focal(id) => {
+                                let mut d = Ft5x06::new(points.clone());
+                                d.start(false); d.write(0xa3); d.write(*id);        // FT62x6 chip id
+                                d.start(false); d.write(0xa8); d.write(0x11);       // FocalTech
+                                Box::new(d)
+                            }
+                            TouchChip::Gt911 => {                                   // its configuration: the glass it covers
+                                let (w, h) = self.display_to_glass(display, 0, 0).map_or((320, 240), |g| (g.2 as u16, g.3 as u16));
+                                Box::new(crate::devices::touch_i2c::Gt911::new(points.clone(), w, h))
+                            }
+                            TouchChip::Cst816(id) => Box::new(crate::devices::touch_i2c::Cst816::new(points.clone(), *id)),
+                        };
+                        v.push((bus, *addr, p.id.clone(), Box::new(PinnedFt { inner, pins: *pins })));
                     }
                 }
                 Kind::Chip { chip, addr, pins } => {
@@ -1491,7 +1517,11 @@ impl CustomBoard {
 }
 
 /// The FT5x06 model with a pin binding, for boards that wire it to chosen I2C pins.
-struct PinnedFt { inner: Ft5x06, pins: Option<(u8, u8)> }
+/// The capacitive touch controllers (Kind::Ft): the same fingers, each chip's own registers.
+#[derive(Clone, Copy)]
+enum TouchChip { Focal(u8), Gt911, Cst816(u8) }
+
+struct PinnedFt { inner: Box<dyn I2cDevice>, pins: Option<(u8, u8)> }
 impl I2cDevice for PinnedFt {
     fn pins(&self) -> Option<(u8, u8)> { self.pins }
     fn start(&mut self, read: bool) -> bool { self.inner.start(read) }

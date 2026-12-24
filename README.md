@@ -206,7 +206,8 @@ Templates for a new project include board presets with their parts already wired
   latched on WR's rising edge, as TFT_eSPI and Arduino_GFX drive it from GPIOs; esp_lcd's LCD_CAM i80 mode is not
   modelled) and its two buttons.
 - `s3-box-3`: Espressif ESP32-S3-BOX-3, its 2.4" 320x240 ILI9342C (as an ILI9341 in landscape: same commands) on
-  SPI 7/6, CS 5, DC 4, RST 48, backlight 47, and the BOOT button. Its GT911 touch and audio codec are not simulated.
+  SPI 7/6, CS 5, DC 4, RST 48, backlight 47, its GT911 touch (I2C 8/18, INT 3: the sketch draws a dot where you touch)
+  and the BOOT button. Its audio codec is not simulated.
 - `xiao-s3`: Seeed XIAO ESP32-S3 (a board of its own: 8 MB octal PSRAM, D0-D10), its user LED (GPIO21, on when low)
   and BOOT button; Serial is on its USB port, as the board's definition says.
 
@@ -317,6 +318,8 @@ puts them, never the whole-flash image: a board keeps its own files (LittleFS, S
 | `gps` | tx (rx) | NEO-6M style: NMEA (RMC, VTG, GGA, GSA, GSV) once a second on a UART, 9600 baud; position, speed, satellites and fix are live controls; `route` drives along a path. |
 | `xpt2046` | sclk, mosi, miso, cs, (irq) | Resistive touch on the TFT's SPI bus; `display` names the screen it covers. |
 | `ft6206` | sda, scl, (irq) | Capacitive touch (I2C 0x38), glass pixel coordinates. |
+| `gt911` | sda, scl, (irq), (rst) | Capacitive touch (I2C 0x5D or 0x14), up to 5 points in glass pixel coordinates; irq pulses per report. TAMC_GT911, `esp_lcd_touch_gt911`. |
+| `cst816` | sda, scl, (irq), (rst) | Capacitive touch of small round displays (I2C 0x15), one point and its event; irq pulses per report. CST816S library, `esp_lcd_touch_cst816s`. |
 
 Sensor values are live controls: sliders in Properties (or `set_sensor` over MCP) change what the firmware reads
 while it runs; when stopped they set the start values. Each sensor tile shows how often the firmware read it.
@@ -410,7 +413,7 @@ Tools (83), by what they are for:
 - `engine/esp32sim` is [mikroverk/esp32sim](https://github.com/mikroverk/esp32sim) at the commit in
   `engine/ESP32SIM_UPSTREAM_COMMIT`. The espSim changes are one reviewable commit on top: a chip-neutral
   board wired from JSON (`esp-soc/src/custom_board.rs`, `--board custom:<file>`), SSD1306/SH1106 and
-  HD44780/PCF8574 models, sensors (BME280, MPU6050, DHT, DS18B20, HC-SR04) and touch controllers (XPT2046, FT6206),
+  HD44780/PCF8574 models, sensors (BME280, MPU6050, DHT, DS18B20, HC-SR04) and touch controllers (XPT2046, FT6206, GT911, CST816),
   MAX7219/TM1637/encoder/stepper models, SD card (SPI mode, image file), keypad matrix, flash saving, the gateway as
   the host on the NAT, the FPU enabled out of reset (float code in C++ global constructors
   crashed before), and protocol messages for several displays, part states, probe edges, analog input, part input, pause/resume.
