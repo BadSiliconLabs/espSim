@@ -868,8 +868,13 @@ class PartItem(QGraphicsObject):
         return QRectF(8, 22, w - 16, h - 30).contains(pos)
 
     def _display_xy(self, pos: QPointF) -> tuple[int, int]:
+        """The display pixel under `pos`; a click on the part's frame goes to the nearest edge pixel."""
         k = self.scale_factor
-        return int((pos.x() - 12) / k), int((pos.y() - 26) / k)
+        x, y = int((pos.x() - 12) / k), int((pos.y() - 26) / k)
+        if self.image is not None:
+            x = max(0, min(self.image.width() - 1, x))
+            y = max(0, min(self.image.height() - 1, y))
+        return x, y
 
     def itemChange(self, change, value):
         if change == QGraphicsItem.ItemPositionHasChanged:

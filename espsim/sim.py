@@ -700,7 +700,10 @@ class SimSession:
 
     def wait_serial(self, pattern: str, timeout: float = 10.0, since: int | None = None) -> dict:
         """Wait for a regex in the console output after offset `since` (default: now)."""
-        rx = re.compile(pattern)
+        try:
+            rx = re.compile(pattern)
+        except re.error as e:
+            raise ValueError(f"not a valid regular expression ({e}): {pattern!r}") from None
         with self._cond:
             pos = self.serial_total if since is None else since
             deadline = time.time() + timeout

@@ -22,6 +22,19 @@ Fixes:
   states folder), and deleting a state that doesn't exist says so.
 - `decode_signal` with the wrong pin names says which ones the protocol takes; `touch` with no touch display in the
   circuit says so; `set_voltage` reports the voltage the ADC gets (0 to 3.3 V).
+- Stopping the simulation no longer fails over a recording (a recording started at 0 frames a second made the stop
+  fail and left the engine running); recordings take 1 to 60 fps and a display that exists.
+- Parts take only pins they have and GPIOs the board has (`add_part`, `update_part`): a typo used to be saved and the
+  next run refused to start. Simulation settings that would stop the next start are refused (`flash_mb` 2 to 32 MB,
+  port forwards as "8080:80", networks with an SSID); the Simulation settings dialog offers the sizes chips come in.
+- `press`, `release` and `set_switch` work on buttons, switches and encoders (on a display they drove its SPI clock);
+  `touch` stays on the display's pixels and on parts that can be touched; GPIO numbers are checked everywhere.
+- Clearer errors: a missing part lists the parts there are; a folder given as a file, a bad regular expression in
+  `wait_serial`, a missing decoder pin, a window that ends before it starts, an unknown power state.
+- `./espsim.sh --help` and `--version` print instead of opening the app, and a project that is not there is reported
+  instead of an empty window. `espsim-mcp.sh --help` explains the server, and started by hand it says it waits for an
+  agent.
+- Screenshots taken without a path keep the newest 50; the recent projects list is written safely.
 
 ## 0.6.1 (2026-12-10), open beta
 

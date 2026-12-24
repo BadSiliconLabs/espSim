@@ -273,4 +273,4 @@ class VideoRecorder:
         self._stop.set()
         if self._thread.is_alive():
             self._thread.join(25)
-        return {"path": str(self.path), "frames": self.frames, "seconds": self.frames / self.fps, "error": self.error}
+        return {"path": str(self.path), "frames": self.frames, "seconds": self.frames / self.fps if self.fps else 0, "error": self.error}

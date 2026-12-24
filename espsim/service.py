@@ -192,7 +192,7 @@ class Workspace:
             recent = []
         drop = {str(root)} | {str(x) for x in forget}
         recent = [str(root)] + [r for r in recent if r not in drop]
-        f.write_text(json.dumps(recent[:12]))
+        paths.atomic_write(f, json.dumps(recent[:12]))
 
     @staticmethod
     def forget(root) -> None:
@@ -348,6 +348,8 @@ class Workspace:
                  x: int | None = None, y: int | None = None, origin: str = "user") -> dict:
         with self.lock:
             p = self._need_project()
+            if pins is not None:
+                pins = {k: v for k, v in p.check_pins(type, pins).items() if v is not None}
             part = p.add_part(type, pins, id, props, x, y)
             self.save_project(origin, "circuit")
         self.log(origin, "add part", f"{part['id']} ({type}) pins {part['pins']}")
@@ -358,6 +360,8 @@ class Workspace:
                     y: int | None = None, new_id: str | None = None, origin: str = "user", layout_only: bool = False) -> dict:
         with self.lock:
             p = self._need_project()
+            if pins:
+                pins = p.check_pins(p.part(id)["type"], pins)
             part = p.update_part(id, pins, props, x, y, new_id)
             self.save_project(origin, "layout" if layout_only else "circuit")
         if not layout_only:
@@ -396,6 +400,7 @@ class Workspace:
                        flash_mb: int | None = None, psram_mb: int | None = None, extra_args: list | None = None,
                        ble: bool | None = None, ble_nearby: list | None = None, wifi_nearby: list | None = None,
                        profile: bool | None = None, gdb: bool | None = None, origin: str = "user") -> dict:
+        self._check_sim_config(wifi, hostfwd, flash_mb, psram_mb, wifi_nearby, ble_nearby)
         with self.lock:
             p = self._need_project()
             s = p.data["sim"]
@@ -407,6 +412,25 @@ class Workspace:
             self.save_project(origin, "circuit")
         self.log(origin, "simulation settings", json.dumps(p.data["sim"]))
         return p.data["sim"]
+
+    @staticmethod
+    def _check_sim_config(wifi, hostfwd, flash_mb, psram_mb, wifi_nearby, ble_nearby) -> None:
+        """Simulation settings that would stop the next start are refused here, with what is expected."""
+        if flash_mb is not None and flash_mb not in (2, 4, 8, 16, 32):
+            raise WorkspaceError("flash_mb: 2, 4, 8, 16 or 32")
+        if psram_mb is not None and psram_mb not in (0, 2, 4, 8, 16, 32):
+            raise WorkspaceError("psram_mb: 0 (none), 2, 4, 8, 16 or 32")
+        for name, nets in (("wifi", wifi), ("wifi_nearby", wifi_nearby)):
+            for n in nets or []:
+                if not isinstance(n, dict) or not str(n.get("ssid") or "").strip():
+                    raise WorkspaceError(f'{name}: each network is {{"ssid": "name", "psk": "password"}} (psk optional)')
+        for d in ble_nearby or []:
+            if not isinstance(d, dict) or not (d.get("name") or d.get("adv")):
+                raise WorkspaceError('ble_nearby: each device is {"name": "Thermo", "rssi": -60} or {"adv": "hex"}')
+        for rule in hostfwd or []:
+            host, sep, guest = str(rule).partition(":")
+            if not (host.isdigit() and 0 < int(host) < 65536 and (not sep or guest.isdigit() and 0 < int(guest) < 65536)):
+                raise WorkspaceError(f'hostfwd: "HOSTPORT:BOARDPORT" such as "8080:80", not {rule!r}')
 
     def wiring_list(self) -> str:
         """The circuit for building it for real, as Markdown: the parts (a BOM), every pin with the GPIO or part pin it
@@ -470,10 +494,14 @@ class Workspace:
         f = self._resolve(path)
         if not f.exists():
             raise WorkspaceError(f"{path} does not exist")
+        if f.is_dir():
+            raise WorkspaceError(f"{path} is a folder (list_files lists the files)")
         return f.read_text(errors="replace")
 
     def write_file(self, path: str, content: str, origin: str = "user") -> dict:
         f = self._resolve(path)
+        if f.is_dir():
+            raise WorkspaceError(f"{path} is a folder: name a file in it")
         if f == self._need_project().file:          # a broken espsim.json is refused, not written over the good one
             try:
                 if not isinstance(json.loads(content), dict):
@@ -817,7 +845,11 @@ class Workspace:
                 self.log("app", "flash not saved", str(s.flash_save_result.get("error", "timeout")))
         if s:
             if self.recorder:
-                self.stop_recording()
+                try:
+                    self.stop_recording()
+                except Exception as e:                       # the run stops whatever the recording does
+                    self.recorder = None
+                    self.log("app", "recording not saved", str(e))
             s.stop()
             self.log(origin, "simulation stopped", "")
             self.emit("sim_stopped", None)
@@ -860,10 +892,19 @@ class Workspace:
     def reset(self, origin="user"):
         self._sess().reset(); self.log(origin, "reset board"); return {"ok": True}
 
-    def _part_pin(self, part_or_pin, pin_name: str | None = None) -> tuple[int, dict | None]:
+    PRESSABLE = ("button", "switch", "rotary_encoder")
+
+    def _part_pin(self, part_or_pin, pin_name: str | None = None, kinds: tuple | None = None) -> tuple[int, dict | None]:
+        """A part's pin (its usual one, or `pin_name`), or a GPIO given as a number; `kinds`: the part types allowed."""
         if isinstance(part_or_pin, int) or (isinstance(part_or_pin, str) and part_or_pin.isdigit()):
+            board = self._need_project().board
+            if int(part_or_pin) not in board.gpios:
+                raise WorkspaceError(f"GPIO{part_or_pin} is not a pin of the {board.label}")
             return int(part_or_pin), None
         part = self._need_project().part(str(part_or_pin))
+        if kinds and part["type"] not in kinds:
+            raise WorkspaceError(f"{part['id']} is a {part['type']}: this works on {', '.join(kinds)} parts "
+                                 "(or a GPIO number)")
         pins = part.get("pins", {})
         name = pin_name or {"button": "io", "switch": "io", "potentiometer": "sig", "ldr": "sig", "rotary_encoder": "sw"}.get(part["type"]) or next(iter(pins), None)
         if name not in pins:
@@ -872,7 +913,9 @@ class Workspace:
 
     def press(self, part: str, ms: int | None = 150, origin: str = "user") -> dict:
         s = self._sess()
-        pin, spec = self._part_pin(part)
+        if ms is not None and ms < 0:
+            raise WorkspaceError("ms: how long to hold it, 0 or more (none: hold until release)")
+        pin, spec = self._part_pin(part, kinds=self.PRESSABLE)
         active_low = (spec or {}).get("active", "low") == "low"
         s.set_gpio(pin, 0 if active_low else 1)
         self.log(origin, "press", f"{part}" + (f" for {ms} ms" if ms else ""))
@@ -888,7 +931,7 @@ class Workspace:
 
     def release(self, part: str, origin: str = "user") -> dict:
         s = self._sess()
-        pin, spec = self._part_pin(part)
+        pin, spec = self._part_pin(part, kinds=self.PRESSABLE)
         active_low = (spec or {}).get("active", "low") == "low"
         s.set_gpio(pin, 1 if active_low else 0)
         self.log(origin, "release", part)
@@ -896,7 +939,7 @@ class Workspace:
 
     def set_switch(self, part: str, on: bool, origin: str = "user") -> dict:
         s = self._sess()
-        pin, spec = self._part_pin(part)
+        pin, spec = self._part_pin(part, kinds=self.PRESSABLE)
         active_low = (spec or {}).get("active", "low") == "low"
         lvl = (0 if active_low else 1) if on else (1 if active_low else 0)
         s.set_gpio(pin, lvl)
@@ -905,6 +948,10 @@ class Workspace:
 
     def set_input(self, pin: int, level: int, origin: str = "user") -> dict:
         board = self._need_project().board
+        try:
+            pin, level = int(pin), int(level)
+        except (TypeError, ValueError):
+            raise WorkspaceError("pin: a GPIO number; level: 0 or 1") from None
         if int(pin) not in board.gpios:              # anything else would be accepted and do nothing
             raise WorkspaceError(f"GPIO{pin} is not a pin of the {board.label} (its GPIOs: "
                                  f"{', '.join(str(g) for g in board.gpios)})")
@@ -917,7 +964,10 @@ class Workspace:
     def set_voltage(self, part_or_pin, volts: float, origin: str = "user") -> dict:
         s = self._sess()
         pin, _ = self._part_pin(part_or_pin)
-        volts = max(0.0, min(3.3, float(volts)))                   # the ADC's range (the session clamps the same)
+        try:
+            volts = max(0.0, min(3.3, float(volts)))
+        except (TypeError, ValueError):
+            raise WorkspaceError(f"volts: a number from 0 to 3.3, not {volts!r}") from None                   # the ADC's range (the session clamps the same)
         s.set_voltage(pin, volts)
         self.log(origin, "set voltage", f"{part_or_pin} = {volts:.2f} V")
         return {"pin": pin, "volts": volts}
@@ -934,7 +984,20 @@ class Workspace:
                          if catalog.PARTS.get(q.get("type")) and catalog.PARTS[q["type"]].touch), None)
             if part is None:
                 raise WorkspaceError("the circuit has no touch display (name the part to touch)")
-        self._sess().touch(x, y, down, part)
+        else:
+            q = self._need_project().part(part)
+            spec = catalog.PARTS.get(q.get("type"))
+            if not (spec and (spec.touch or spec.display)):
+                raise WorkspaceError(f"{part} is a {q.get('type')}: touch a display or a touch controller")
+        sess = self._sess()
+        shown = sess.display_index(part)
+        if shown is None:                            # a touch controller: the display it covers
+            shown = sess.display_index(self._need_project().part(part).get("display") or "")
+        size = sess.displays.get(shown) if shown is not None else None
+        if size and not (0 <= int(x) < size[0] and 0 <= int(y) < size[1]):
+            raise WorkspaceError(f"({x}, {y}) is off the display: it is {size[0]} x {size[1]} pixels, "
+                                 f"x 0 to {size[0] - 1}, y 0 to {size[1] - 1}")
+        sess.touch(x, y, down, part)
         if origin == "agent":
             self.log(origin, "touch", f"{part} ({x}, {y}) {'down' if down else 'up'}")
         return {"part": part, "x": x, "y": y, "down": down}
@@ -1222,6 +1285,8 @@ class Workspace:
         return self._sess().wait_serial(pattern, timeout, since)
 
     def run_for(self, seconds: float) -> dict:
+        if not 0 <= float(seconds) <= 3600:
+            raise WorkspaceError("seconds: 0 to 3600 of emulated time")
         t = self._sess().run_for(seconds)
         return {"sim_time": t}
 
@@ -1248,14 +1313,21 @@ class Workspace:
         out = Path(path) if path else (self._need_project().root / ".espsim" / "shots" / f"{target}-{time.strftime('%H%M%S')}.png")
         out.parent.mkdir(parents=True, exist_ok=True)
         img.save(out)
+        if not path:                                 # the automatic ones: the newest 50 are kept
+            for old in sorted(out.parent.glob("*.png"), key=lambda f: f.stat().st_mtime)[:-50]:
+                old.unlink(missing_ok=True)
         buf = io.BytesIO()
         img.save(buf, "PNG")
         return {"path": str(out), "width": img.width, "height": img.height, "png_base64": base64.b64encode(buf.getvalue()).decode()}
 
     def start_recording(self, path: str | None = None, fps: int = 20, target: str = "board", origin: str = "user") -> dict:
-        self._sess()
+        s = self._sess()
         if self.recorder:
             raise WorkspaceError("already recording")
+        if not 1 <= int(fps) <= 60:
+            raise WorkspaceError("fps: 1 to 60 frames a second")
+        if target != "board" and s.display_index(target) is None:
+            raise WorkspaceError(f"target: board, or a display ({', '.join(s.display_ids) or 'none in this circuit'})")
         out = Path(path) if path else (self._need_project().root / "recordings" / f"sim-{time.strftime('%Y%m%d-%H%M%S')}.mp4")
         out.parent.mkdir(parents=True, exist_ok=True)
         frame = (lambda: self.board_image()) if target == "board" else (lambda: self.display_image(target))
@@ -1287,6 +1359,8 @@ class Workspace:
     def measure(self, pin: int, t0: float = 0.0, t1: float | None = None) -> dict:
         if not self.session:
             raise WorkspaceError("no simulation has run")
+        if t1 is not None and t1 <= t0:
+            raise WorkspaceError(f"the window ends (t1 = {t1} s) before it starts (t0 = {t0} s)")
         return self.session.signals.measure(int(pin), t0, t1)
 
     def decode(self, protocol: str, pins: dict, t0: float = 0.0, t1: float | None = None, options: dict | None = None,
@@ -1301,6 +1375,10 @@ class Workspace:
         unknown = [k for k in list(pins) + list(options or {}) if k not in params]
         if unknown:                                   # (a TypeError from deep inside would not say what to pass)
             raise WorkspaceError(f"{protocol} takes {', '.join(params)}; not {', '.join(unknown)}")
+        required = [n for n, prm in list(inspect.signature(fn).parameters.items())[1:] if prm.default is inspect.Parameter.empty]
+        missing = [n for n in required if n not in pins and n not in (options or {})]
+        if missing:
+            raise WorkspaceError(f"{protocol} needs {', '.join(missing)}")
         try:
             args = {k: int(v) for k, v in pins.items()}
         except (TypeError, ValueError):
@@ -1371,6 +1449,8 @@ class Workspace:
     def power(self, chip_state: str | None = None) -> dict:
         """A rough power budget: typical currents of the chip and each part from their live state, and battery life."""
         from .power import estimate
+        if chip_state not in (None, "active", "wifi", "ble", "light_sleep", "deep_sleep"):
+            raise WorkspaceError("chip_state: active, wifi, ble, light_sleep or deep_sleep")
         p = self._need_project()
         live = (self.session.parts if self.session and self.session.running else {}) or {}
         st = self.session.snapshot() if self.session and self.session.running else {}
@@ -1547,6 +1627,8 @@ class Workspace:
     def step(self, ms: float = 1.0, origin: str = "user") -> dict:
         """Run `ms` emulated milliseconds, then pause (to look at a moment closely)."""
         s = self._sess()
+        if not 0 < float(ms) <= 60000:
+            raise WorkspaceError("ms: more than 0, up to 60000")
         t = s.step(ms)
         self.log(origin, "step", f"{ms:g} ms -> t = {t:.4f} s")
         return {"sim_time": t, "paused": s.paused}

@@ -752,7 +752,7 @@ def test_selection_files_settings_rename_wiring(tmp_path, monkeypatch):
         dlg.ble.setChecked(True)
         dlg.ble_near.add(["Thermo", -60])
         dlg.console.setCurrentIndex(dlg.console.findData("uart0"))
-        dlg.psram.setValue(2)
+        dlg.psram.setCurrentIndex(dlg.psram.findData(2))
         dlg._save()
         s = json.loads((p.root / "espsim.json").read_text())["sim"]
         assert s["wifi"] == [{"ssid": "home", "psk": "secret123"}] and s["ble"] is True and s["console"] == "uart0"
@@ -988,3 +988,86 @@ def test_edits_from_before_a_run_do_not_restart_it(tmp_path):
     finally:
         w.stop()
         cfg.unlink(missing_ok=True)
+
+
+def test_bad_input_is_refused_with_a_clear_message(tmp_path):
+    """What an agent (or a person) can get wrong is refused before it changes anything, and says what is expected."""
+    from types import SimpleNamespace
+    from espsim.analyzer import SignalStore
+    from espsim.service import Workspace, WorkspaceError
+    ws = Workspace(headless=True)
+    try:
+        ws.new_project(str(tmp_path / "v"), template="empty")
+        ws.add_part("led", {"a": 5}, "led1")
+        ws.add_part("button", {"io": 6}, "b1")
+        ws.add_part("ili9341", None, "tft")
+        before = ws.read_file("espsim.json")
+        for pins, says in (({"zz": 5}, "has no pin 'zz'"), ({"a": 999}, "GPIO999 is not a pin"), ({"a": "x"}, "a GPIO number")):
+            with pytest.raises(ValueError, match=says):
+                ws.add_part("led", pins)
+            with pytest.raises(ValueError, match=says):
+                ws.update_part("led1", pins=pins)
+        with pytest.raises(KeyError) as e:
+            ws.update_part("nope", pins={"a": 5})
+        assert str(e.value).startswith("no part 'nope' (parts: led1, b1, tft)")      # not a quoted KeyError
+        for bad, says in ((dict(flash_mb=3), "flash_mb"), (dict(psram_mb=-1), "psram_mb"), (dict(hostfwd=["abc"]), "hostfwd"),
+                          (dict(hostfwd=["80:x"]), "hostfwd"), (dict(wifi=[{"psk": "x"}]), "ssid"), (dict(ble_nearby=[{}]), "ble_nearby")):
+            with pytest.raises(WorkspaceError, match=says):
+                ws.set_sim_config(**bad)
+        assert ws.read_file("espsim.json") == before                       # nothing was changed
+        ws.set_sim_config(hostfwd=["8080:80", "9000"], flash_mb=16)        # good ones still go through
+        with pytest.raises(WorkspaceError, match="is a folder"):
+            ws.read_file("sketch")
+        with pytest.raises(WorkspaceError, match="is a folder"):
+            ws.write_file("sketch", "x")
+        with pytest.raises(WorkspaceError, match="chip_state"):
+            ws.power("weird")
+        ws.session = SimpleNamespace(signals=SignalStore())
+        with pytest.raises(WorkspaceError, match="before it starts"):
+            ws.measure(5, 2.0, 1.0)
+        # a running simulation (stand-in): presses go to buttons only, touches stay on the display
+        sent = []
+        ws.session = SimpleNamespace(running=True, sim_time=0.0, displays={0: (320, 240, b"", 1)}, display_ids=["tft"],
+                                     display_index=lambda pid: 0 if pid == "tft" else None,
+                                     set_gpio=lambda pin, lvl: sent.append((pin, lvl)), touch=lambda *a: sent.append(a))
+        with pytest.raises(WorkspaceError, match="ili9341"):
+            ws.press("tft", ms=None)                                    # (its first pin is the SPI clock)
+        with pytest.raises(WorkspaceError, match="0 or more"):
+            ws.press("b1", ms=-5)
+        ws.press("b1", ms=None)
+        assert sent == [(6, 0)]
+        with pytest.raises(WorkspaceError, match="320 x 240"):
+            ws.touch("tft", 320, 10)
+        with pytest.raises(WorkspaceError, match="touch a display"):
+            ws.touch("led1", 1, 1)
+        ws.touch("tft", 319, 239)
+        with pytest.raises(WorkspaceError, match="fps"):
+            ws.start_recording(fps=0)
+        with pytest.raises(WorkspaceError, match="target"):
+            ws.start_recording(target="led1")
+        with pytest.raises(WorkspaceError, match="GPIO999"):
+            ws.set_voltage(999, 1.0)
+    finally:
+        ws.session = None
+        ws.watcher.stop()
+
+
+def test_wait_serial_says_when_the_pattern_is_not_a_regex():
+    from espsim.sim import SimSession
+    s = SimSession.__new__(SimSession)
+    with pytest.raises(ValueError, match="not a valid regular expression"):
+        SimSession.wait_serial(s, "(", 0.1)
+
+
+def test_command_line_help_and_version_do_not_open_the_app():
+    import subprocess, sys
+    from espsim import __version__
+    root = Path(__file__).resolve().parent.parent
+    run = lambda *a: subprocess.run([sys.executable, "-m", "espsim", *a], cwd=root, capture_output=True, text=True, timeout=60,
+                                    env={**os.environ, "QT_QPA_PLATFORM": "offscreen"})
+    r = run("--help")
+    assert r.returncode == 0 and "espsim.sh run PROJECT" in r.stdout
+    r = run("--version")
+    assert r.returncode == 0 and r.stdout.strip() == f"espSim {__version__}"
+    r = run(str(root / "no-such-project"))
+    assert r.returncode == 2 and "does not exist" in r.stderr

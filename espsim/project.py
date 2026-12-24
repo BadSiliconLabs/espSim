@@ -162,7 +162,30 @@ class Project:
         for p in self.parts:
             if p.get("id") == pid:
                 return p
-        raise KeyError(f"no part '{pid}'")
+        raise NotFound(f"no part '{pid}'" + (f" (parts: {', '.join(q.get('id', '?') for q in self.parts)})" if self.parts else ""))
+
+    def check_pins(self, type_: str, pins: dict | None) -> dict:
+        """Pins as asked for by a person or an agent, checked: names the part has, GPIO numbers the board has (None or
+        "" disconnects). Returns them with the numbers as ints; ValueError says what is wrong."""
+        spec = catalog.part_spec(type_)
+        names = {ps.name for ps in spec.pins}
+        board = self.board
+        out = {}
+        for k, v in (pins or {}).items():
+            if k not in names:
+                raise ValueError(f"{type_} has no pin '{k}' (its pins: {', '.join(ps.name for ps in spec.pins)})")
+            if v is None or v == "":
+                out[k] = None
+                continue
+            try:
+                g = int(v)
+            except (TypeError, ValueError):
+                raise ValueError(f"pin '{k}': a GPIO number, not {v!r}") from None
+            if g not in board.gpios:
+                raise ValueError(f"GPIO{g} is not a pin of the {board.label} (its GPIOs: "
+                                 f"{', '.join(str(x) for x in board.gpios)})")
+            out[k] = g
+        return out
 
     def new_part_id(self, type_: str) -> str:
         base = {"potentiometer": "pot", "ws2812": "pixels", "rgb_led": "rgb", "ssd1306": "oled", "sh1106": "oled",
@@ -607,7 +630,7 @@ class Project:
     def sd_image(self, pid: str | None = None) -> Path:
         cards = [p for p in self.parts if p.get("type") == "sd_card" and (pid is None or p["id"] == pid)]
         if not cards:
-            raise KeyError("no sd_card part" + (f" '{pid}'" if pid else ""))
+            raise NotFound("no sd_card part" + (f" '{pid}'" if pid else "") + " in the circuit")
         return self.ensure_sd_image(cards[0])
 
     def write_engine_circuit(self) -> Path:
@@ -629,6 +652,13 @@ class Project:
         return {"name": self.name, "root": str(self.root), "board": self.data["board"], "chip": self.board.chip,
                 "fqbn": self.fqbn, "framework": self.data["framework"], "sketch": str(self.sketch_main()),
                 "parts": self.parts, "sim": self.data["sim"], "issues": [i.as_dict() for i in self.validate()]}
+
+
+class NotFound(KeyError):
+    """A part (or SD card) that is not in the circuit. A KeyError, whose message reads as written (not quoted)."""
+
+    def __str__(self) -> str:
+        return str(self.args[0]) if self.args else "not found"
 
 
 class FileWatcher:

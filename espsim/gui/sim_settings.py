@@ -4,7 +4,7 @@ flash and PSRAM sizes. Saved with set_sim_config, as an agent would."""
 from __future__ import annotations
 
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QGroupBox, QHBoxLayout,
-                               QHeaderView, QLabel, QMessageBox, QPushButton, QSpinBox, QTableWidget,
+                               QHeaderView, QLabel, QMessageBox, QPushButton, QTableWidget,
                                QTableWidgetItem, QVBoxLayout)
 
 CONSOLES = [("auto", "Automatic: the port the firmware's Serial uses (USB or UART0)"), ("uart0", "UART0"),
@@ -99,17 +99,19 @@ class SimSettings(QDialog):
         self.console.setCurrentIndex(max(0, self.console.findData(s.get("console", "auto"))))
         f.addRow("Console shows", self.console)
         b = p.board
-        self.flash = QSpinBox()
-        self.flash.setRange(0, 32)
-        self.flash.setSpecialValueText(f"the board's ({b.flash_mb} MB)")
-        self.flash.setSuffix(" MB")
-        self.flash.setValue(int(s.get("flash_mb") or 0))
+        # the sizes real flash and PSRAM chips come in (a 3 MB flash would not boot the partition table)
+        self.flash = QComboBox()
+        self.flash.addItem(f"the board's ({b.flash_mb} MB)", None)
+        for mb in (2, 4, 8, 16, 32):
+            self.flash.addItem(f"{mb} MB", mb)
+        self.flash.setCurrentIndex(max(0, self.flash.findData(s.get("flash_mb"))))
         f.addRow("Flash", self.flash)
-        self.psram = QSpinBox()
-        self.psram.setRange(-1, 16)
-        self.psram.setSpecialValueText(f"the board's ({b.psram_mb} MB)" if b.psram_mb else "the board's (none)")
-        self.psram.setSuffix(" MB")
-        self.psram.setValue(-1 if s.get("psram_mb") is None else int(s["psram_mb"]))
+        self.psram = QComboBox()
+        self.psram.addItem(f"the board's ({b.psram_mb} MB)" if b.psram_mb else "the board's (none)", None)
+        self.psram.addItem("none", 0)
+        for mb in (2, 4, 8, 16):
+            self.psram.addItem(f"{mb} MB", mb)
+        self.psram.setCurrentIndex(max(0, self.psram.findData(s.get("psram_mb"))))
         self.psram.setEnabled(b.chip in ("s3", "esp32"))
         f.addRow("PSRAM", self.psram)
         lay.addWidget(other)
@@ -153,8 +155,8 @@ class SimSettings(QDialog):
             raise ValueError("devices around need the Bluetooth LE controller on")
         return {"wifi": wifi, "wifi_nearby": near, "ble": self.ble.isChecked(), "ble_nearby": bles,
                 "console": self.console.currentData(),
-                "flash_mb": self.flash.value() or None,
-                "psram_mb": None if self.psram.value() < 0 else self.psram.value()}
+                "flash_mb": self.flash.currentData(),
+                "psram_mb": self.psram.currentData()}
 
     def _save(self) -> None:
         try:
@@ -168,5 +170,9 @@ class SimSettings(QDialog):
         for k in ("flash_mb", "psram_mb"):
             if v[k] is None:
                 s[k] = None
-        self.ws.set_sim_config(**{k: x for k, x in v.items() if x is not None})
+        try:
+            self.ws.set_sim_config(**{k: x for k, x in v.items() if x is not None})
+        except Exception as e:                       # (refused settings: say why, keep the dialog open)
+            QMessageBox.warning(self, "Simulation settings", str(e))
+            return
         self.accept()

@@ -764,11 +764,31 @@ def get_activity_log(limit: int = 50) -> str:
     return _j(B.call("activity_log", limit=limit))
 
 
+USAGE = """The espSim MCP server: tools for AI agents to build, run and test ESP32 projects in espSim.
+
+  espsim-mcp.sh            over stdio, started by the agent. Register it with:
+                             claude mcp add espsim -- /path/to/espsim-mcp.sh
+  espsim-mcp.sh --http     over streamable HTTP
+  espsim-mcp.sh --help     this text
+
+With the espSim app open, the tools drive the app; otherwise they run their own simulation."""
+
+
 def main() -> None:
-    if len(sys.argv) > 1 and sys.argv[1] == "--http":
+    arg = sys.argv[1] if len(sys.argv) > 1 else ""
+    if arg in ("-h", "--help", "help"):
+        print(USAGE)
+        return
+    if arg == "--http":
         mcp.run("streamable-http")
-    else:
-        mcp.run("stdio")
+        return
+    if arg:
+        print(f"espsim-mcp: unknown option {arg}\n\n{USAGE}", file=sys.stderr)
+        sys.exit(2)
+    if sys.stdin.isatty():           # started by hand: it waits for an agent on stdin (stdout carries the protocol)
+        print("espSim MCP server on stdio: waiting for an agent (register it with claude mcp add espsim -- "
+              "/path/to/espsim-mcp.sh; Ctrl+C to quit; --help for more).", file=sys.stderr)
+    mcp.run("stdio")
 
 
 if __name__ == "__main__":
