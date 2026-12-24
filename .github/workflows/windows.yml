@@ -76,7 +76,7 @@ jobs:
           git fetch --depth=1 origin "refs/tags/$TAG:refs/tags/$TAG"     # the checkout fetches no tags
           VERSION="${TAG#v}"
           NAME="espSim-$VERSION-windows"
-          git archive --format=zip --prefix="$NAME/" -o "$NAME.zip" "$TAG"
+          git archive --worktree-attributes --format=zip --prefix="$NAME/" -o "$NAME.zip" "$TAG"   # (.gitattributes as on master: no website videos)
           mkdir -p "stage/$NAME/engine/prebuilt"
           cp engine/esp32sim/target/release/esp32sim.exe "stage/$NAME/engine/prebuilt/"
           git rev-parse "$TAG:engine/esp32sim" > "stage/$NAME/engine/prebuilt/SOURCE"

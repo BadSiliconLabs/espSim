@@ -52,7 +52,7 @@ fi
 # the archive: the tagged tree (HEAD in a dry run), and espOS at the commit the tree points to
 rm -rf "$DIST/$NAME" && mkdir -p "$DIST"
 REF=$([ "$DRY" = 0 ] && echo "$TAG" || echo HEAD)
-git archive --format=tar --prefix="$NAME/" "$REF" | tar -x -C "$DIST"
+git archive --worktree-attributes --format=tar --prefix="$NAME/" "$REF" | tar -x -C "$DIST"
 if [ "$WITH_ESPOS" = 1 ] && [ -e examples/espos/.git ] && [ -n "$(ls -A examples/espos 2>/dev/null)" ]; then
   sub=$(git ls-tree "$REF" examples/espos | awk '{print $3}')
   (cd examples/espos && git archive --format=tar --prefix="$NAME/examples/espos/" "$sub") | tar -x -C "$DIST"

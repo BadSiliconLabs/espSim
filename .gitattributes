@@ -1,1 +1,2 @@
-*.bat text eol=crlf
+# the website's videos stay out of the release archives (git archive): nobody needs them to run espSim
+/docs/promo export-ignore
