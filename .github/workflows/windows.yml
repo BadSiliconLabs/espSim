@@ -48,6 +48,8 @@ jobs:
           key: win-arduino-3.3.8-${{ hashFiles('tools/arduino-libraries.txt', 'tools/setup.py') }}
       - name: Setup (tools/setup.py, as start.bat runs it)
         run: python tools/setup.py
+      - name: Libraries an update adds (tools/setup.py --libraries, as start.bat runs it)
+        run: python tools/setup.py --libraries
       - name: A sketch builds and runs (espsim.bat run)
         shell: cmd
         run: espsim.bat run examples\kitchen_sink --expect "tick 5" --timeout 40

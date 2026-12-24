@@ -21,5 +21,11 @@ if not exist ".espsim-setup-done" (
     exit /b 1
   )
 )
+rem an update added Arduino libraries (a new part's): install them, not the whole setup again
+%PY% -c "import os,sys; sys.exit(os.path.getmtime('tools/arduino-libraries.txt') > os.path.getmtime('.espsim-setup-done'))" >nul 2>nul
+if errorlevel 1 (
+  echo Arduino libraries added in this version: installing them
+  %PY% tools\setup.py --libraries && type nul > .espsim-setup-done
+)
 set "PYTHONPATH=%~dp0;%PYTHONPATH%"
 start "" "%~dp0.venv\Scripts\pythonw.exe" -m espsim %*

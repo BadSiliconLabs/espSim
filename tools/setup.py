@@ -166,8 +166,20 @@ def optional() -> None:
         print("mtools: " + ("ok (SD card files)" if shutil.which("mcopy") else "missing - install it to edit SD card images"))
 
 
+def libraries() -> None:
+    """Only the Arduino libraries (start.bat, when an update added some to tools/arduino-libraries.txt)."""
+    step("Arduino libraries")
+    a = [arduino_cli(), "--config-file", TOOLS / "arduino-cli.yaml"]
+    libs = [line.strip() for line in (TOOLS / "arduino-libraries.txt").read_text().splitlines()
+            if line.strip() and not line.startswith("#")]
+    run(a + ["lib", "install", *libs], stdout=subprocess.DEVNULL)
+
+
 def main() -> None:
     os.chdir(ROOT)
+    if sys.argv[1:] == ["--libraries"]:
+        libraries()
+        return
     python_env()
     engine()
     roms()
