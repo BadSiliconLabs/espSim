@@ -5,7 +5,7 @@ Each release is on the repository's Releases page as `espSim-VERSION.tar.xz` (wi
 
 ## 0.6.2 (2026-12-24), open beta
 
-Bug fixes and polish, from two debugging passes. Windows users especially: compiler errors show again.
+Bug fixes and polish, from two debugging passes. On Windows, compiler errors now show in the editor and in Problems.
 
 Fixes:
 
