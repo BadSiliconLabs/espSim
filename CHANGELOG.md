@@ -3,7 +3,9 @@
 Each release is on the repository's Releases page as `espSim-VERSION.tar.xz` (with its SHA-256): unpack it and run
 `./start.sh`, which installs what is missing on the first run. `tools/release.sh VERSION` makes one.
 
-## Unreleased
+## 0.6.2 (2026-12-24), open beta
+
+Bug fixes and polish, from two debugging passes. Windows users especially: compiler errors show again.
 
 Fixes:
 
