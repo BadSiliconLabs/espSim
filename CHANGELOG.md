@@ -14,6 +14,9 @@ Each release is on the repository's Releases page as `espSim-VERSION.tar.xz` (wi
 - **MicroPython on the classic ESP32, the ESP32-C3 and the ESP32-C6**, besides the S3: MicroPython's own release for each chip,
   in the simulation and on a real board (on the classic ESP32 its image goes at 0x1000, where the bootloader goes).
   The MicroPython test runs on all four.
+- The Arduino libraries espSim installs are pinned to fixed versions (`tools/arduino-libraries.txt`): every install
+  builds the same way. Without it, setup took each library's newest release, and Adafruit GFX 2.0 (headers moved
+  into `src/`) broke ESP-IDF projects that compile Arduino libraries themselves.
 - `start.sh` and `start.bat` install the Arduino libraries a new version adds (a git pull no longer leaves them out).
 
 ## 0.6.2 (2026-12-24), open beta
