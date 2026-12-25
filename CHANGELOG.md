@@ -3,7 +3,9 @@
 Each release is on the repository's Releases page as `espSim-VERSION.tar.xz` (with its SHA-256): unpack it and run
 `./start.sh`, which installs what is missing on the first run. `tools/release.sh VERSION` makes one.
 
-## Unreleased
+## 0.6.3 (2026-12-25), open beta
+
+Touch controllers GT911 and CST816 (and the ESP32-S3-BOX-3's touch), MicroPython on the classic ESP32, C3 and C6.
 
 - **Touch controllers GT911 and CST816:** the GT911 (up to 5 points, I2C 0x5D or 0x14) of the ESP32-S3-BOX-3 and of
   most 4" to 7" RGB panels, and the CST816 (one point with its down/contact/up event, I2C 0x15) of small round
