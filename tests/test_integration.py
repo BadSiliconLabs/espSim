@@ -3868,3 +3868,45 @@ def test_cst816_touch_through_the_cst816s_library(ws, tmp_path):
     ws.touch("tft", 120, 60, False)
     m = ws.wait_serial(r"touch (\d+) (\d+) points=(\d) event=(\d)", 5, since=m["offset"])
     assert m["found"] and m["groups"][2:] == ["0", "1"], m                         # event 1: up
+
+
+@pytest.mark.parametrize("panel,driver", [("ili9488", "Arduino_ILI9488_18bit"), ("st7796", "Arduino_ST7796")])
+def test_480x320_displays_through_gfx_library_for_arduino(ws, tmp_path, panel, driver):
+    """The 3.5" panels with GFX Library for Arduino: the ILI9488 in 18-bit colour (3 bytes a pixel, its only SPI
+    mode), the ST7796 in 16-bit; red, green and blue land where they were drawn, in both orientations."""
+    ws.new_project(str(tmp_path / panel), template="empty")
+    ws.add_part(panel, {"sclk": 12, "mosi": 11, "cs": 10, "dc": 9, "rst": 14}, "tft")
+    main = ws.project.sketch_main()
+    ws.write_file(str(main.relative_to(ws.project.root)), r"""#include <Arduino_GFX_Library.h>
+Arduino_DataBus *bus = new Arduino_ESP32SPI(9, 10, 12, 11, GFX_NOT_DEFINED);
+Arduino_GFX *gfx = new %s(bus, 14, 0);
+void setup() {
+  Serial.begin(115200);
+  gfx->begin();
+  gfx->fillScreen(RGB565_RED);
+  gfx->fillRect(20, 30, 60, 40, RGB565_BLUE);
+  gfx->fillRect(200, 400, 50, 50, RGB565_GREEN);
+  Serial.printf("drawn %%d x %%d\n", gfx->width(), gfx->height());
+  delay(300);
+  gfx->setRotation(1);
+  gfx->fillRect(400, 10, 40, 40, RGB565_BLUE);
+  Serial.printf("landscape %%d x %%d\n", gfx->width(), gfx->height());
+}
+void loop() { delay(100); }
+""" % driver)
+    ws.set_sim_config(hostfwd=[])
+    res = ws.build()
+    assert res["ok"], res["diagnostics"][:5] or res["log_tail"][-2000:]
+    ws.start_sim(build_first=False)
+    assert ws.wait_serial("drawn 320 x 480", 30, since=0)["found"], ws.serial_read(0)["text"][-800:]
+    ws.run_for(0.1)
+    img = ws.display_image("tft")
+    assert img.size == (320, 480)
+    near = lambda px, want: all(abs(a - b) < 40 for a, b in zip(px, want))
+    assert near(img.getpixel((5, 5)), (255, 0, 0)) and near(img.getpixel((50, 50)), (0, 0, 255)), (img.getpixel((5, 5)), img.getpixel((50, 50)))
+    assert near(img.getpixel((225, 425)), (0, 128, 0)), img.getpixel((225, 425))       # (its RGB565_GREEN: web green)
+    assert ws.wait_serial("landscape 480 x 320", 5, since=0)["found"]
+    ws.run_for(0.2)
+    img = ws.display_image("tft")
+    blue = [(x, y) for x in range(0, img.width, 4) for y in range(0, img.height, 4) if near(img.getpixel((x, y)), (0, 0, 255))]
+    assert len(blue) > 150, len(blue)                                  # the landscape square, in its own frame

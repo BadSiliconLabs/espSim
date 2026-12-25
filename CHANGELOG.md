@@ -3,6 +3,16 @@
 Each release is on the repository's Releases page as `espSim-VERSION.tar.xz` (with its SHA-256): unpack it and run
 `./start.sh`, which installs what is missing on the first run. `tools/release.sh VERSION` makes one.
 
+## Unreleased
+
+- **3.5" displays ILI9488 and ST7796** (320x480, SPI). The ILI9488 takes 18-bit colour over SPI (3 bytes a pixel,
+  its only SPI mode): the display model now takes 18-bit pixels whenever the firmware selects them. Tested with GFX
+  Library for Arduino, now installed with espSim.
+- Board screenshots show every kind of display (the round GC9A01 showed "no frame yet").
+- The library list is complete and exact: dependencies are pinned too and installed without pulling newer versions
+  (a fresh 0.6.3 install still got Adafruit GFX 2.0 through the ILI9341 library's dependency), and it now has
+  RadioLib (the lora_pair example did not build on a fresh install), TinyGPSPlus and U8g2.
+
 ## 0.6.3 (2026-12-25), open beta
 
 Touch controllers GT911 and CST816 (and the ESP32-S3-BOX-3's touch), MicroPython on the classic ESP32, C3 and C6.

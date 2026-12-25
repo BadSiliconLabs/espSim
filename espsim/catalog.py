@@ -98,6 +98,16 @@ _add(PartSpec("ili9341", "ILI9341 TFT 2.4\"/2.8\" 240x320", "Displays",
               "SPI colour TFT (Adafruit_ILI9341, TFT_eSPI, LovyanGFX).", SPI_DISPLAY_PINS,
               TFT_PROPS + (PropSpec("width", "int", 240), PropSpec("height", "int", 320)),
               size=(200, 160), display=True, arduino_libs=("Adafruit ILI9341", "Adafruit GFX Library")))
+_add(PartSpec("ili9488", "ILI9488 TFT 3.5\" 320x480", "Displays",
+              "SPI colour TFT of the usual 3.5\" modules. Over SPI it takes 18-bit pixels (3 bytes each): GFX Library for "
+              "Arduino (Arduino_ILI9488_18bit), TFT_eSPI (ILI9488_DRIVER), LovyanGFX.", SPI_DISPLAY_PINS,
+              TFT_PROPS + (PropSpec("width", "int", 320), PropSpec("height", "int", 480)),
+              size=(220, 300), display=True, arduino_libs=("GFX Library for Arduino",)))
+_add(PartSpec("st7796", "ST7796 TFT 3.5\"/4\" 320x480", "Displays",
+              "SPI colour TFT of many 3.5\" and 4\" modules (16-bit pixels): GFX Library for Arduino (Arduino_ST7796), "
+              "TFT_eSPI (ST7796_DRIVER), LovyanGFX.", SPI_DISPLAY_PINS,
+              TFT_PROPS + (PropSpec("width", "int", 320), PropSpec("height", "int", 480)),
+              size=(220, 300), display=True, arduino_libs=("GFX Library for Arduino",)))
 _add(PartSpec("st7789", "ST7789 TFT (240x240, 135x240, 170x320...)", "Displays",
               "SPI IPS colour TFT. Set width/height/offsets for the module's visible window.", SPI_DISPLAY_PINS,
               (PropSpec("rotation", "choice", "auto", "", ("auto", "0", "90", "180", "270")),

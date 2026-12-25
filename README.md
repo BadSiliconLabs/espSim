@@ -277,6 +277,7 @@ puts them, never the whole-flash image: a board keeps its own files (LittleFS, S
 | Type | Pins | Notes |
 | --- | --- | --- |
 | `ili9341`, `st7789`, `st7735` | sclk, mosi, cs, dc, (miso, rst, bl) | SPI TFTs (hardware or bit-banged SPI). Rotation follows MADCTL or is fixed; visible window offsets, BGR, IPS. |
+| `ili9488`, `st7796` | sclk, mosi, cs, dc, (miso, rst, bl) | 3.5"/4" 320x480 SPI TFTs. The ILI9488 takes 18-bit colour over SPI (3 bytes a pixel); the ST7796 16-bit. GFX Library for Arduino, TFT_eSPI, LovyanGFX. |
 | `ssd1306`, `sh1106` | sda, scl (or sclk, mosi, cs, dc, rst) | Monochrome OLEDs, I2C or SPI, 128x64 / 128x32, pixel colour. |
 | `lcd1602`, `lcd2004` | sda, scl | HD44780 behind a PCF8574 backpack (LiquidCrystal_I2C), custom characters. |
 | `led`, `rgb_led` | a / r, g, b | Level or PWM brightness, active high or low, common anode or cathode. |

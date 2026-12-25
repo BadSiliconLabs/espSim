@@ -123,7 +123,7 @@ elif [ tools/arduino-libraries.txt -nt "$MARK" ]; then
   # an update added Arduino libraries (a new part's): install them, not the whole setup again
   echo "Arduino libraries added in this version: installing them"
   grep -v "^#" tools/arduino-libraries.txt | tr "\n" "\0" \
-    | xargs -0 tools/bin/arduino-cli --config-file tools/arduino-cli.yaml lib install >/dev/null && touch "$MARK"
+    | xargs -0 tools/bin/arduino-cli --config-file tools/arduino-cli.yaml lib install --no-deps >/dev/null && touch "$MARK"
 fi
 
 [ "$START" = 1 ] || { echo; echo "Setup done. Start with ./start.sh"; exit 0; }

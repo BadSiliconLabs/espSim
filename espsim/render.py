@@ -64,11 +64,13 @@ def _seg_text(dev: dict, i: int) -> str:
 
 def render_part(part: dict, state: dict | None, session, scale_displays: bool = True) -> Image.Image:
     """One tile: a title strip and the part's current look."""
+    from .catalog import PARTS
+    DISPLAYS = {k for k, s in PARTS.items() if s.display}
     f, fs = _font(12), _font(11)
     ty, pid = part.get("type"), part.get("id")
     st = state or {}
     body: Image.Image
-    if ty in ("ili9341", "st7789", "st7789_par8", "st7735", "ssd1306", "sh1106", "ili9488"):
+    if ty in DISPLAYS:                                   # (every display part: TFTs, round ones, OLEDs)
         idx = session.display_index(pid) if session else None
         img = session.display_image(idx) if (session and idx is not None) else None
         if img is None:

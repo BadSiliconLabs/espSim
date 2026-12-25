@@ -154,7 +154,7 @@ def arduino() -> None:
     run(a + ["core", "install", f"esp32:esp32@{CORE_VERSION}"])
     libs = [line.strip() for line in (TOOLS / "arduino-libraries.txt").read_text().splitlines()
             if line.strip() and not line.startswith("#")]
-    run(a + ["lib", "install", *libs], stdout=subprocess.DEVNULL)
+    run(a + ["lib", "install", "--no-deps", *libs], stdout=subprocess.DEVNULL)
 
 
 def optional() -> None:
@@ -172,7 +172,7 @@ def libraries() -> None:
     a = [arduino_cli(), "--config-file", TOOLS / "arduino-cli.yaml"]
     libs = [line.strip() for line in (TOOLS / "arduino-libraries.txt").read_text().splitlines()
             if line.strip() and not line.startswith("#")]
-    run(a + ["lib", "install", *libs], stdout=subprocess.DEVNULL)
+    run(a + ["lib", "install", "--no-deps", *libs], stdout=subprocess.DEVNULL)
 
 
 def main() -> None:

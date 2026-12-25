@@ -18,6 +18,11 @@ pub struct DcsPanel {
     cmd: u8, args: [u8; 4], argn: u8,
     x0: u16, x1: u16, y0: u16, y1: u16, xc: u16, yc: u16,
     pixel_hi: Option<u8>,
+    /// 18-bit pixels (COLMOD 0x66 written by the firmware): three bytes each, R, G, B with six bits
+    /// MSB-aligned, as the ILI9488's SPI interface takes them (it has no 16-bit SPI mode). The
+    /// power-on value is 18-bit too, but until the firmware writes COLMOD pixels are read as 16-bit
+    /// (drivers that never set it send RGB565).
+    rgb666: bool, px3: [u8; 2], px3n: u8,
     /// RAMRD (2Eh): the bytes of the pixel being read out, and how many of them are left; a
     /// read starts with one dummy byte, then three per pixel (R, G, B, six bits each, MSB-aligned)
     rd: [u8; 3], rd_left: u8, rd_dummy: bool,
@@ -33,7 +38,7 @@ impl DcsPanel {
     pub fn new(cols: usize, rows: usize) -> Self {
         DcsPanel { cols, rows, gram: vec![0; cols * rows], madctl: 0, colmod: 0x66, inverted: false, sleeping: true, on: false, dc: false,
                    little_endian: false, ramctrl: false, cmd: 0, args: [0; 4], argn: 0, x0: 0, x1: cols as u16 - 1, y0: 0, y1: rows as u16 - 1, xc: 0, yc: 0,
-                   pixel_hi: None, rd: [0; 3], rd_left: 0, rd_dummy: false, frames: 0, pixels_written: 0, resets: 0 }
+                   pixel_hi: None, rgb666: false, px3: [0; 2], px3n: 0, rd: [0; 3], rd_left: 0, rd_dummy: false, frames: 0, pixels_written: 0, resets: 0 }
     }
     /// ST7735: 132 × 162 of RAM behind the 0.96" and 1.8" modules.
     pub fn st7735() -> Self { Self::new(132, 162) }
@@ -68,7 +73,7 @@ impl DcsPanel {
     /// One byte from the SPI master, a command or data depending on `dc`.
     pub fn byte(&mut self, b: u8) {
         if !self.dc {
-            self.cmd = b; self.argn = 0; self.pixel_hi = None;
+            self.cmd = b; self.argn = 0; self.pixel_hi = None; self.px3n = 0;
             match b {
                 0x01 => self.reset(),
                 0x11 => self.sleeping = false, 0x10 => self.sleeping = true,
@@ -90,8 +95,14 @@ impl DcsPanel {
                 }
             }
             0x36 => self.madctl = b,
-            0x3a => self.colmod = b,
+            0x3a => { self.colmod = b; self.rgb666 = b & 0x07 == 0x06; }
             0xb0 if self.ramctrl => { if self.argn == 1 { self.little_endian = b & 0x08 != 0; } self.argn = self.argn.saturating_add(1); }
+            0x2c if self.rgb666 => {
+                if self.px3n < 2 { self.px3[self.px3n as usize] = b; self.px3n += 1; return; }
+                self.px3n = 0;
+                let (r, g, bl) = (self.px3[0] as u16, self.px3[1] as u16, b as u16);
+                self.write_pixel((r >> 3) << 11 | (g >> 2) << 5 | bl >> 3);
+            }
             0x2c => match self.pixel_hi.take() {
                 None => self.pixel_hi = Some(b),
                 Some(first) => self.write_pixel(if self.little_endian { u16::from_le_bytes([first, b]) } else { u16::from_be_bytes([first, b]) }),
@@ -138,6 +149,20 @@ impl DcsPanel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn eighteen_bit_pixels_once_the_firmware_selects_them() {
+        let mut p = DcsPanel::new(4, 2);
+        let cmd = |p: &mut DcsPanel, c: u8, data: &[u8]| { p.dc = false; p.byte(c); p.dc = true; for &d in data { p.byte(d); } };
+        cmd(&mut p, 0x2c, &[0xf8, 0x00]);                         // no COLMOD written yet: RGB565
+        assert_eq!(p.gram[0], 0xf800);
+        cmd(&mut p, 0x3a, &[0x66]);                               // 18-bit: R, G, B bytes
+        cmd(&mut p, 0x2c, &[0xfc, 0x00, 0x00, 0x00, 0xfc, 0x00, 0x00, 0x00, 0xfc]);
+        assert_eq!(&p.gram[0..3], &[0xf800, 0x07e0, 0x001f]);
+        cmd(&mut p, 0x3a, &[0x55]);                               // back to 16-bit
+        cmd(&mut p, 0x2c, &[0x07, 0xe0]);
+        assert_eq!(p.gram[0], 0x07e0);
+    }
     fn cmd(p: &mut DcsPanel, c: u8, params: &[u8]) { p.dc = false; p.byte(c); p.dc = true; for &b in params { p.byte(b); } }
 
     #[test]

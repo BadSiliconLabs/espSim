@@ -299,12 +299,15 @@ impl CustomBoard {
             }
             "sx1262" => Kind::Lora { radio: crate::devices::sx1262::Sx1262::new(240.0), cs: need("cs")?, dio1: pin_of(p, "dio1"),
                                       busy: pin_of(p, "busy"), rst: pin_of(p, "rst"), dio1_level: false, armed: None },
-            "ili9341" | "st7789" | "st7735" | "ili9488" | "gc9a01" | "st7789_par8" => {
+            "ili9341" | "st7789" | "st7735" | "ili9488" | "st7796" | "gc9a01" | "st7789_par8" => {
                 let s = spi();
                 if s.dc.is_none() { return Err("missing pin 'dc'".into()); }
                 let (panel, dw, dh, mirror, bgr, inv) = match ty {
                     "ili9341" => (DcsPanel::new(240, 320), 240, 320, (true, false), true, false),
                     "ili9488" => (DcsPanel::new(320, 480), 320, 480, (true, false), true, false),
+                    // upright with MADCTL BGR alone (GFX Library for Arduino's rotation 0); modules that want MX
+                    // set mirror_x
+                    "st7796" => (DcsPanel::new(320, 480), 320, 480, (false, false), true, false),
                     "gc9a01" => (DcsPanel::new(240, 240), 240, 240, (false, true), true, true),
                     "st7735" => (DcsPanel::st7735(), 128, 160, (false, false), false, false),
                     "st7789_par8" => (DcsPanel::st7789(), 170, 320, (false, false), false, true),

@@ -1,6 +1,7 @@
 # The Arduino libraries espSim installs (tools/setup.sh and tools/setup.py read this list): one per line, each at a
 # fixed version, so every install builds the same way (arduino-cli would otherwise take the newest, and a new major
-# version can break builds: Adafruit GFX 2.0 moved its headers into src/).
+# version can break builds: Adafruit GFX 2.0 moved its headers into src/). Installed with --no-deps: a library's
+# dependencies would otherwise come at their newest version, whatever this list says.
 Adafruit GFX Library@1.13.0
 Adafruit ILI9341@1.7.1
 Adafruit SSD1306@2.5.18
@@ -40,3 +41,18 @@ Adafruit PWM Servo Driver Library@3.0.3
 Sensirion I2C SCD4x@1.1.0
 Adafruit GC9A01A@1.2.0
 SparkFun MAX3010x Pulse and Proximity Sensor Library@1.1.2
+GFX Library for Arduino@1.7.0
+RadioLib@8.0.0
+SD@1.3.0
+TinyGPSPlus@1.0.3
+U8g2@2.36.19
+# what the libraries above depend on, at fixed versions too (installed with --no-deps)
+Adafruit BusIO@1.17.4
+Adafruit SH110X@2.1.15
+Adafruit STMPE610@1.1.6
+Adafruit TSC2007@1.1.2
+Adafruit TouchScreen@1.1.6
+Adafruit seesaw Library@1.8.0
+ESP32Servo@3.2.1
+LedControl@1.0.6
+Sensirion Core@0.7.3

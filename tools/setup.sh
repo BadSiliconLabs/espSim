@@ -43,7 +43,7 @@ if [ ! -f tools/arduino-cli.yaml ]; then
 fi
 $A core update-index >/dev/null
 $A core install "esp32:esp32@$CORE_VERSION"
-grep -v "^#" tools/arduino-libraries.txt | tr "\n" "\0" | xargs -0 $A lib install >/dev/null
+grep -v "^#" tools/arduino-libraries.txt | tr "\n" "\0" | xargs -0 $A lib install --no-deps >/dev/null
 
 step "Optional tools"
 command -v mcopy >/dev/null && echo "mtools: ok (SD card files)" || echo "mtools: missing - install it to edit SD card images (apt install mtools)"
