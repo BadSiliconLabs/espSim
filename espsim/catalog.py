@@ -169,6 +169,18 @@ _add(PartSpec("lcd2004", "LCD 20x4 (I2C backpack)", "Displays",
 _add(PartSpec("led", "LED", "Basic I/O", "LED with series resistor to GND (active high) or to 3V3 (active low).",
               (PinSpec("a", "out", desc="anode side (GPIO)"),),
               (PropSpec("color", "color", "#ff2020"), PropSpec("active", "choice", "high", "", ("high", "low"))), size=(40, 50)))
+_add(PartSpec("led_matrix", "LED matrix (single LEDs, multiplexed)", "Basic I/O",
+              "A grid of single LEDs driven straight from GPIOs and multiplexed by the firmware (a clock's 8x5, a homemade "
+              "display): LED (r, c) lights while row r and column c are at their active levels. Wire as many rows (r1..r8) and "
+              "columns (c1..c16) as the grid has. Each LED's brightness is the time it is lit, and with `resistors` set to "
+              "rows or cols the LEDs on one resistor share its current, as in the real circuit (a scan that lights a whole "
+              "row on a row resistor makes busy rows dimmer).",
+              (PinSpec("r1", "out", desc="row 1"),) + tuple(PinSpec(f"r{i}", "out", required=False, desc=f"row {i}") for i in range(2, 9))
+              + (PinSpec("c1", "out", desc="column 1"),) + tuple(PinSpec(f"c{i}", "out", required=False, desc=f"column {i}") for i in range(2, 17)),
+              (PropSpec("row_active", "choice", "high", "the level that lights a row", ("high", "low")),
+               PropSpec("col_active", "choice", "low", "the level that lights a column", ("low", "high")),
+               PropSpec("resistors", "choice", "each", "which LEDs share a resistor: each its own, a row's, a column's", ("each", "rows", "cols")),
+               PropSpec("color", "color", "#ff2020")), size=(200, 150)))
 _add(PartSpec("rgb_led", "RGB LED", "Basic I/O", "Common-cathode or common-anode RGB LED, one GPIO per colour (PWM gives mixing).",
               (PinSpec("r", "out"), PinSpec("g", "out"), PinSpec("b", "out")),
               (PropSpec("common", "choice", "cathode", "", ("cathode", "anode")),), size=(50, 50)))

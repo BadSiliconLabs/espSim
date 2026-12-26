@@ -103,6 +103,10 @@ struct SpiWiring { sclk: Option<u8>, mosi: Option<u8>, cs: Option<u8>, dc: Optio
 
 enum Kind {
     Led { pin: u8, active: Active },
+    /// A matrix of single LEDs multiplexed from GPIOs: LED (r, c) lights while row r is at `row_on` and column c at
+    /// `col_on` (both driven). `share`: which LEDs share a resistor, and so its current (0 each its own, 1 a row's,
+    /// 2 a column's). The meter adds up each LED's lit time at every GPIO change.
+    LedMatrix { rows: Vec<u8>, cols: Vec<u8>, row_on: bool, col_on: bool, share: u8, meter: Mutex<MatrixMeter> },
     RgbLed { pins: [u8; 3], active: Active },
     Button { pin: u8, active: Active, pressed: bool },
     Gpio { pin: u8 },                   // relay, generic digital output
@@ -158,6 +162,52 @@ enum Kind {
 }
 
 struct Part { id: String, kind: Kind }
+
+/// An LED matrix's light: each LED's lit time (weighted by the current it gets) since the last report, and the
+/// brightness the last report gave (0..1 of a lone, always-lit LED).
+#[derive(Default)]
+struct MatrixMeter { acc: Vec<f64>, last: u64, win_start: u64, out: u64, oe: u64, bright: Vec<f32>, measured: bool }
+
+impl MatrixMeter {
+    fn lit(rows: &[u8], cols: &[u8], row_on: bool, col_on: bool, share: u8, out: u64, oe: u64) -> Vec<f64> {
+        let act = |g: u8, on: bool| g < 64 && (oe >> g) & 1 == 1 && ((out >> g) & 1 == 1) == on;
+        let ra: Vec<bool> = rows.iter().map(|&g| act(g, row_on)).collect();
+        let ca: Vec<bool> = cols.iter().map(|&g| act(g, col_on)).collect();
+        let nr: Vec<usize> = ra.iter().map(|&r| if r { ca.iter().filter(|&&c| c).count() } else { 0 }).collect();   // lit per row
+        let nc: Vec<usize> = ca.iter().map(|&c| if c { ra.iter().filter(|&&r| r).count() } else { 0 }).collect();   // lit per column
+        let mut w = vec![0.0; rows.len() * cols.len()];
+        for (r, &rr) in ra.iter().enumerate() {
+            for (c, &cc) in ca.iter().enumerate() {
+                if rr && cc {
+                    w[r * cols.len() + c] = match share { 1 => 1.0 / nr[r] as f64, 2 => 1.0 / nc[c] as f64, _ => 1.0 };
+                }
+            }
+        }
+        w
+    }
+    /// The lit time up to `upto`, with the levels since the last update.
+    fn integrate(&mut self, rows: &[u8], cols: &[u8], row_on: bool, col_on: bool, share: u8, upto: u64) {
+        if self.acc.len() != rows.len() * cols.len() { self.acc = vec![0.0; rows.len() * cols.len()]; }
+        if upto > self.last {
+            let dt = (upto - self.last) as f64;
+            for (a, w) in self.acc.iter_mut().zip(Self::lit(rows, cols, row_on, col_on, share, self.out, self.oe)) { *a += dt * w; }
+            self.last = upto;
+        }
+    }
+    /// The brightness since the last report; with no GPIO change since, the last one (or the levels now, at first).
+    fn report(&mut self, rows: &[u8], cols: &[u8], row_on: bool, col_on: bool, share: u8) -> Vec<f32> {
+        let window = self.last.saturating_sub(self.win_start);
+        if window > 0 && self.acc.len() == rows.len() * cols.len() {
+            self.bright = self.acc.iter().map(|&a| (a / window as f64) as f32).collect();
+            self.acc.iter_mut().for_each(|a| *a = 0.0);
+            self.win_start = self.last;
+            self.measured = true;
+        } else if !self.measured {
+            self.bright = Self::lit(rows, cols, row_on, col_on, share, self.out, self.oe).into_iter().map(|x| x as f32).collect();
+        }
+        self.bright.clone()
+    }
+}
 
 pub struct CustomBoard {
     parts: Vec<Part>,
@@ -285,6 +335,14 @@ impl CustomBoard {
         let bool_or = |k: &str, d: bool| match p.get(k) { Some(Json::Bool(v)) => *v, _ => d };
         Ok(Some(match ty {
             "led" => Kind::Led { pin: need("a")?, active: active_of(p, Active::High) },
+            "led_matrix" => {
+                let rows: Vec<u8> = (1..=16).filter_map(|i| pin_of(p, &format!("r{i}"))).collect();
+                let cols: Vec<u8> = (1..=32).filter_map(|i| pin_of(p, &format!("c{i}"))).collect();
+                if rows.is_empty() || cols.is_empty() { return Err("needs row pins r1.. and column pins c1..".into()); }
+                let share = match p.str_or("resistors", "each") { "rows" => 1, "cols" => 2, _ => 0 };
+                Kind::LedMatrix { rows, cols, row_on: p.str_or("row_active", "high") != "low",
+                                  col_on: p.str_or("col_active", "low") == "high", share, meter: Mutex::new(MatrixMeter::default()) }
+            }
             "rgb_led" => Kind::RgbLed { pins: [need("r")?, need("g")?, need("b")?], active: if p.str_or("common", "cathode") == "anode" { Active::Low } else { Active::High } },
             "button" | "switch" => Kind::Button { pin: need("io")?, active: active_of(p, Active::Low), pressed: false },
             "relay" | "gpio_out" | "logic_probe" => Kind::Gpio { pin: need("in").or_else(|_| need("io"))? },
@@ -714,6 +772,13 @@ impl BoardModel for CustomBoard {
     fn name(&self) -> &'static str { "custom" }
 
     fn gpio_output_at(&mut self, cycle: VirtualCycle, changes: &[(u8, bool)], enabled: u64, output: u64) {
+        for p in &mut self.parts {                       // LED matrices: the lit time until now, then the new levels
+            if let Kind::LedMatrix { rows, cols, row_on, col_on, share, meter } = &mut p.kind {
+                let m = meter.get_mut().unwrap();
+                m.integrate(rows, cols, *row_on, *col_on, *share, cycle);
+                m.out = output; m.oe = enabled;
+            }
+        }
         self.oe = enabled;
         let cpu_mhz = self.cpu;
         let mut lora_changed = false;
@@ -1231,6 +1296,12 @@ impl BoardModel for CustomBoard {
             if i > 0 { s.push(','); }
             let _ = write!(s, "\"{}\":", Self::json_str(&p.id));
             match &p.kind {
+                Kind::LedMatrix { rows, cols, row_on, col_on, share, meter } => {
+                    let b = meter.lock().unwrap().report(rows, cols, *row_on, *col_on, *share);
+                    let lit = b.iter().filter(|&&x| x > 0.0).count();
+                    let v: Vec<String> = b.iter().map(|x| format!("{:.4}", x)).collect();
+                    let _ = write!(s, "{{\"rows\":{},\"cols\":{},\"lit\":{lit},\"leds\":[{}]}}", rows.len(), cols.len(), v.join(","));
+                }
                 Kind::Led { pin, active } => {
                     let lvl = self.level(*pin) && self.driven(*pin);
                     let (on, br) = match duty(*pin) {
@@ -1395,6 +1466,35 @@ fn _edge(_: BoardEdge) {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn led_matrix_measures_each_leds_light_and_shared_resistors() {
+        // 2 rows (GPIO 1, 2; lit when LOW) x 3 columns (GPIO 3, 4, 5; lit when HIGH), one resistor per row
+        let mk = |res: &str| CustomBoard::from_json(&format!(r#"{{"parts":[{{"id":"m","type":"led_matrix","row_active":"low","col_active":"high","resistors":"{res}","pins":{{"r1":1,"r2":2,"c1":3,"c2":4,"c3":5}}}}]}}"#)).unwrap();
+        let oe = 0b111110u64;
+        let leds = |b: &CustomBoard| -> Vec<f64> {
+            let j = b.parts_json(&|_| None).unwrap();
+            let i = j.find("\"leds\":[").unwrap() + 8; let k = j[i..].find(']').unwrap() + i;
+            j[i..k].split(',').map(|x| x.parse().unwrap()).collect()
+        };
+        // a row scan: row 1 with columns 1-3 lit, then row 2 with column 1 only, half the time each
+        let row_scan = |b: &mut CustomBoard| {
+            for k in 0..10u64 {
+                b.gpio_output_at(k * 200, &[], oe, 0b111100 | 0b100);        // row1 low (bit1=0), row2 high, cols 3,4,5 high
+                b.gpio_output_at(k * 200 + 100, &[], oe, 0b001010);          // row1 high, row2 low, col 3 high
+            }
+            b.gpio_output_at(2000, &[], oe, 0b000110);                       // all dark
+        };
+        let mut b = mk("rows");
+        row_scan(&mut b);
+        let l = leds(&b);
+        // row 1's three LEDs share its resistor: a third each, for half the time; row 2's single LED: all of it
+        assert!((l[0] - 0.5 / 3.0).abs() < 0.01 && (l[3] - 0.5).abs() < 0.01 && l[4] == 0.0, "{l:?}");
+        let mut b = mk("each");
+        row_scan(&mut b);
+        let l = leds(&b);
+        assert!((l[0] - 0.5).abs() < 0.01 && (l[3] - 0.5).abs() < 0.01, "{l:?}");     // own resistors: even
+    }
     #[test]
     fn parses_parts_and_reports_errors() {
         let b = CustomBoard::from_json(r#"{"parts":[{"id":"l","type":"led","pins":{"a":5}},{"id":"x","type":"nope"},{"id":"p","type":"pot","pins":{"sig":1}}]}"#).unwrap();

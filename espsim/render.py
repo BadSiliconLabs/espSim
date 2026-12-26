@@ -98,6 +98,20 @@ def render_part(part: dict, state: dict | None, session, scale_displays: bool = 
         col = tuple(int(30 + (x - 30) * br) for x in c) if on else (60, 60, 60)
         body = Image.new("RGB", (60, 60), PANEL)
         ImageDraw.Draw(body).ellipse((10, 10, 50, 50), fill=col, outline=INK)
+    elif ty == "led_matrix":
+        pins = part.get("pins") or {}
+        rows = sum(1 for i in range(1, 9) if f"r{i}" in pins) or 5
+        cols = sum(1 for i in range(1, 17) if f"c{i}" in pins) or 8
+        leds = [float(x) for x in (st.get("leds") or [])]
+        top = max(leds) if leds else 0.0
+        c = _hex(part.get("color", "#ff2020"))
+        body = Image.new("RGB", (cols * 22 + 8, rows * 22 + 8), (22, 22, 22))
+        dr = ImageDraw.Draw(body)
+        for i in range(rows * cols):
+            v = leds[i] / top if top > 0 and i < len(leds) else 0.0
+            col = tuple(int(25 + (x - 25) * v) for x in c) if v > 0.02 else (50, 30, 30)
+            x, y = 4 + (i % cols) * 22, 4 + (i // cols) * 22
+            dr.ellipse((x + 3, y + 3, x + 18, y + 18), fill=col)
     elif ty == "rgb_led":
         rgb = st.get("rgb", [0, 0, 0])
         body = Image.new("RGB", (60, 60), PANEL)

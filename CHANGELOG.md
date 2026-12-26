@@ -5,6 +5,9 @@ Each release is on the repository's Releases page as `espSim-VERSION.tar.xz` (wi
 
 ## Unreleased
 
+- **LED matrix part** (`led_matrix`): a grid of single LEDs multiplexed straight from GPIOs, as in homemade clocks
+  and displays. Each LED's brightness is measured from the time it is lit, and with one resistor per row or column
+  the LEDs on it share its current, so the simulation shows a scan's uneven brightness as the real circuit has it.
 - **3.5" displays ILI9488 and ST7796** (320x480, SPI). The ILI9488 takes 18-bit colour over SPI (3 bytes a pixel,
   its only SPI mode): the display model now takes 18-bit pixels whenever the firmware selects them. Tested with GFX
   Library for Arduino, now installed with espSim.

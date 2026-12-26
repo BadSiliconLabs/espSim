@@ -281,6 +281,7 @@ puts them, never the whole-flash image: a board keeps its own files (LittleFS, S
 | `ssd1306`, `sh1106` | sda, scl (or sclk, mosi, cs, dc, rst) | Monochrome OLEDs, I2C or SPI, 128x64 / 128x32, pixel colour. |
 | `lcd1602`, `lcd2004` | sda, scl | HD44780 behind a PCF8574 backpack (LiquidCrystal_I2C), custom characters. |
 | `led`, `rgb_led` | a / r, g, b | Level or PWM brightness, active high or low, common anode or cathode. |
+| `led_matrix` | r1..r8, c1..c16 | Single LEDs multiplexed from GPIOs: each LED's brightness from its lit time; `resistors` rows / cols makes the LEDs on one resistor share its current. |
 | `button`, `switch` | io | Active low (INPUT_PULLUP) or high; keyboard shortcut. |
 | `potentiometer`, `ldr` | sig | A voltage 0..3.3 V on an ADC pin. |
 | `ws2812` | din | Strip or matrix (serpentine). |

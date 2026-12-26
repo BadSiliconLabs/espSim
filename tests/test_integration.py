@@ -3910,3 +3910,57 @@ void loop() { delay(100); }
     img = ws.display_image("tft")
     blue = [(x, y) for x in range(0, img.width, 4) for y in range(0, img.height, 4) if near(img.getpixel((x, y)), (0, 0, 255))]
     assert len(blue) > 150, len(blue)                                  # the landscape square, in its own frame
+
+
+MATRIX_SKETCH = r"""// 2 rows (GPIO 25, 26; lit when LOW) x 4 columns (GPIO 16, 17, 18, 19; lit when HIGH). Row 1 shows 4 LEDs, row 2 one.
+const int R[] = {25, 26}, C[] = {16, 17, 18, 19};
+const uint8_t PIX[2] = {0x0F, 0x01};
+void setup() {
+  Serial.begin(115200);
+  for (int r = 0; r < 2; r++) { pinMode(R[r], OUTPUT); digitalWrite(R[r], HIGH); }
+  for (int c = 0; c < 4; c++) { pinMode(C[c], OUTPUT); digitalWrite(C[c], LOW); }
+  Serial.println("matrix ready");
+}
+void loop() {
+#if COLUMN_SCAN
+  for (int c = 0; c < 4; c++) {           // one column at a time: every lit LED on its own row resistor
+    for (int r = 0; r < 2; r++) digitalWrite(R[r], (PIX[r] >> c) & 1 ? LOW : HIGH);
+    digitalWrite(C[c], HIGH); delayMicroseconds(500); digitalWrite(C[c], LOW);
+  }
+#else
+  for (int r = 0; r < 2; r++) {           // one row at a time: its lit LEDs share the row's resistor
+    for (int c = 0; c < 4; c++) digitalWrite(C[c], (PIX[r] >> c) & 1 ? HIGH : LOW);
+    digitalWrite(R[r], LOW); delayMicroseconds(1000); digitalWrite(R[r], HIGH);
+  }
+#endif
+}
+"""
+
+
+@pytest.mark.parametrize("scan", ["rows", "columns"])
+def test_led_matrix_brightness_follows_the_scan_and_the_resistors(ws, tmp_path, scan):
+    """A multiplexed LED matrix with one resistor per row: a row scan shares a row's resistor between its lit LEDs
+    (the busy row is dimmer, 4 LEDs at a quarter each), a column scan gives every lit LED the same light."""
+    ws.new_project(str(tmp_path / scan), template="empty", board="esp32-devkitc")
+    ws.add_part("led_matrix", {"r1": 25, "r2": 26, "c1": 16, "c2": 17, "c3": 18, "c4": 19}, "m",
+                props={"row_active": "low", "col_active": "high", "resistors": "rows"})
+    main = ws.project.sketch_main()
+    ws.write_file(str(main.relative_to(ws.project.root)), ("#define COLUMN_SCAN 1\n" if scan == "columns" else "") + MATRIX_SKETCH)
+    ws.set_sim_config(hostfwd=[])
+    res = ws.build()
+    assert res["ok"], res["diagnostics"][:3] or res["log_tail"][-1500:]
+    ws.start_sim(build_first=False)
+    assert ws.wait_serial("matrix ready", 30, since=0)["found"]
+    ws.run_for(0.3)
+    ws.sim_state()                                            # (starts a fresh measuring window)
+    ws.run_for(0.3)
+    st = ws.sim_state()["parts"]["m"]
+    leds = [float(x) for x in st["leds"]]
+    assert st["rows"] == 2 and st["cols"] == 4 and st["lit"] == 5, st
+    row1, lone = leds[0:4], leds[4]
+    assert leds[5:] == [0.0, 0.0, 0.0] and max(row1) / min(row1) < 1.1, leds
+    ratio = lone / row1[0]
+    if scan == "rows":
+        assert 3.0 < ratio < 5.0, leds                       # the lone LED gets its row's whole current
+    else:
+        assert 0.85 < ratio < 1.15, leds                     # even

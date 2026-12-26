@@ -295,6 +295,9 @@ class PartItem(QGraphicsObject):
                 w, h = int(self.part.get("count", 8)), 1
             s = 18 if w * h <= 64 else 11
             return max(110, w * s + 20), h * s + 44
+        if ty == "led_matrix":
+            rows, cols = _matrix_shape(self.part)
+            return max(110, cols * 22 + 24), rows * 22 + 44
         if self.spec and self.spec.interactive == "analog":
             return 150, 84
         if ty == "max7219":
@@ -459,6 +462,23 @@ class PartItem(QGraphicsObject):
             else:
                 body = QColor(c).darker(260)
             p.setPen(QPen(QColor("#222"), 1)); p.setBrush(body); p.drawEllipse(QPointF(cx, cy), 12, 12)
+            return
+        if ty == "led_matrix":
+            rows, cols = _matrix_shape(self.part)
+            leds = [float(x) for x in (st.get("leds") or [])]
+            top = max(leds) if leds else 0.0              # shown relative to the brightest LED: evenness stays visible
+            c = _qcolor(self.part.get("color"))
+            p.fillRect(QRectF(r.x(), r.y(), cols * 22 + 4, rows * 22 + 4), QColor("#161616"))
+            for i in range(rows * cols):
+                cx, cy = r.x() + 13 + (i % cols) * 22, r.y() + 13 + (i // cols) * 22
+                v = (leds[i] / top) if top > 0 and i < len(leds) else 0.0
+                if v > 0.02:
+                    glow = QColor(c); glow.setAlpha(int(40 + 110 * v))
+                    p.setPen(Qt.NoPen); p.setBrush(glow); p.drawEllipse(QPointF(cx, cy), 10, 10)
+                    body = QColor(int(c.red() * (0.35 + 0.65 * v)), int(c.green() * (0.35 + 0.65 * v)), int(c.blue() * (0.35 + 0.65 * v)))
+                else:
+                    body = QColor(c).darker(300)
+                p.setPen(QPen(QColor("#222"), 1)); p.setBrush(body); p.drawEllipse(QPointF(cx, cy), 7, 7)
             return
         if ty == "rgb_led":
             rgb = st.get("rgb", [0, 0, 0])
@@ -892,6 +912,14 @@ class PartItem(QGraphicsObject):
         m.addAction("Duplicate").triggered.connect(lambda: self.view.duplicateRequested.emit(self.pid))
         m.addAction("Delete").triggered.connect(lambda: self.view.deleteRequested.emit(self.pid))
         m.exec(e.screenPos())
+
+
+def _matrix_shape(part: dict) -> tuple[int, int]:
+    """An LED matrix's rows and columns: the r/c pins wired (5 x 8 before any are)."""
+    pins = part.get("pins") or {}
+    rows = sum(1 for i in range(1, 9) if f"r{i}" in pins) or 5
+    cols = sum(1 for i in range(1, 17) if f"c{i}" in pins) or 8
+    return rows, cols
 
 
 class CircuitView(QGraphicsView):
