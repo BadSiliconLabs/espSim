@@ -1164,10 +1164,17 @@ class Workspace:
         return {"part": part, "detents": int(detents)}
 
     def _host_sensor_levels(self, part: dict, values: dict, sess) -> bool:
-        """For sensors the host drives (catalog.HOST_SENSORS, joystick): put their values on the pins. True if it was one."""
+        """For sensors the host drives: put their values on the pins. True if it was one."""
         ty, pins = part.get("type"), part.get("pins", {})
         def val(k, d):
             return float(values.get(k, part.get(k, d)))
+        if ty == "voltage_divider":
+            g = pins.get("sig")
+            if g is not None:
+                volts = min(3.3, catalog.divider_voltage(part))
+                if sess.running: sess.set_voltage(g, volts)
+                else: sess.analog_in[g] = volts
+            return True
         if ty in catalog.HOST_SENSORS:
             _l, pin, ctl, _cl, lo, hi, dflt, _u, mode, k = catalog.HOST_SENSORS[ty]
             g = pins.get(pin)

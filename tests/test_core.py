@@ -34,6 +34,37 @@ def test_auto_pins_are_free_and_valid(proj):
     assert next(p for p in proj.parts if p["type"] == "ssd1306")["id"] == "oled1"
 
 
+def test_voltage_divider_drives_the_adc_and_warns_before_clipping(proj):
+    from types import SimpleNamespace
+    from espsim.service import Workspace
+    part = proj.add_part("voltage_divider", props={"vin": 9, "r1": 20000, "r2": 10000})
+    pin = part["pins"]["sig"]
+    assert pin in proj.board.adc and catalog.divider_voltage(part) == pytest.approx(3.0)
+    assert not [i for i in proj.validate() if i.part == part["id"]]
+    assert proj.engine_circuit()["parts"][0]["type"] == "analog"
+    assert part["type"] == "voltage_divider"
+    ws = Workspace(headless=True)
+    try:
+        sess = SimpleNamespace(running=False, analog_in={pin: 1.0})
+        assert ws._host_sensor_levels(part, {}, sess)
+        assert sess.analog_in[pin] == pytest.approx(3.0)
+        part.update(vin=4.4, r1=100, r2=300)                # 3.3 V, even with float roundoff
+        assert not [i for i in proj.validate() if i.part == part["id"]]
+        part.update(vin=10, r1=10000, r2=10000)
+        warnings = [i for i in proj.validate() if i.part == part["id"] and i.level == "warning"]
+        assert len(warnings) == 1 and "5 V" in warnings[0].message and "3.3 V" in warnings[0].message
+        ws._host_sensor_levels(part, {}, sess)
+        assert sess.analog_in[pin] == 3.3
+    finally:
+        ws.watcher.stop()
+
+
+@pytest.mark.parametrize("props", [{"r1": 0, "r2": 0}, {"r1": -1}, {"r2": "oops"}, {"vin": -1}, {"vin": "nan"}])
+def test_voltage_divider_rejects_invalid_values(proj, props):
+    proj.add_part("voltage_divider", {"sig": 4}, "div", props)
+    assert any(i.part == "div" and i.level == "error" for i in proj.validate())
+
+
 def test_validation_catches_conflicts(proj):
     proj.add_part("led", {"a": 5}, "a")
     proj.add_part("led", {"a": 5}, "b")
@@ -542,6 +573,24 @@ def _gui_env(tmp_path, monkeypatch):
     monkeypatch.setenv("ESPSIM_STATE_DIR", str(tmp_path / "state"))
     from PySide6.QtWidgets import QApplication
     return QApplication.instance() or QApplication([])
+
+
+def test_voltage_divider_properties_are_not_adc_limited(proj, tmp_path, monkeypatch):
+    app = _gui_env(tmp_path, monkeypatch)
+    from PySide6.QtWidgets import QDoubleSpinBox, QLabel
+    from espsim.gui.properties import Inspector
+    part = proj.add_part("voltage_divider", {"sig": 4}, props={"vin": 10})
+    w = Inspector()
+    try:
+        w.show_project(proj, part["id"])
+        assert [s.value() for s in w.findChildren(QDoubleSpinBox)] == [10, 10000, 10000]
+        assert any("5 V" in l.text() and "3.3 V" in l.text() for l in w.findChildren(QLabel))
+        part["r1"] = "oops"
+        w.show_project(proj, part["id"])
+        assert any("must be numbers" in l.text() for l in w.findChildren(QLabel))
+    finally:
+        w.close()
+        del app
 
 
 def test_clicking_the_board_shows_its_properties(tmp_path, monkeypatch):

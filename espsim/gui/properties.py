@@ -236,7 +236,18 @@ class Inspector(QScrollArea):
             if pr.name == "addr":
                 w.setDisplayIntegerBase(16); w.setPrefix("0x"); w.setRange(0, 127)
             w.setValue(int(val)); w.valueChanged.connect(emit); return w
-        if pr.kind == "float":
+        if pr.kind == "float" and part["type"] == "voltage_divider":
+            # The supply and resistances aren't limited to the ADC range. Leave
+            # malformed values from a hand-edited project editable as text below.
+            try:
+                number = float(val)
+            except (TypeError, ValueError, OverflowError):
+                number = None
+            if number is not None and 0 <= number <= 1e9:
+                w = QDoubleSpinBox(); w.setDecimals(3); w.setRange(0, 1e9)
+                w.setSingleStep(0.1 if pr.name == "vin" else 100); w.setValue(number)
+                w.valueChanged.connect(emit); return w
+        elif pr.kind == "float":
             w = QDoubleSpinBox(); w.setRange(0, 3.3); w.setSingleStep(0.05); w.setDecimals(2); w.setValue(float(val))
             w.valueChanged.connect(emit); return w
         if pr.kind in ("choice",) or pr.choices:
