@@ -284,6 +284,7 @@ puts them, never the whole-flash image: a board keeps its own files (LittleFS, S
 | `led_matrix` | r1..r8, c1..c16 | Single LEDs multiplexed from GPIOs: each LED's brightness from its lit time; `resistors` rows / cols makes the LEDs on one resistor share its current. |
 | `button`, `switch` | io | Active low (INPUT_PULLUP) or high; keyboard shortcut. |
 | `potentiometer`, `ldr` | sig | A voltage 0..3.3 V on an ADC pin. |
+| `voltage_divider` | sig | `vin` (V) through `r1` to sig, `r2` from sig to ground (ohms). The default 5 V and two 10 kΩ resistors give 2.5 V. Problems warns above 3.3 V before the simulated input is clipped. |
 | `ws2812` | din | Strip or matrix (serpentine). |
 | `servo` | pwm | Angle from the 50 Hz pulse width. |
 | `buzzer` | io | Tone from the PWM frequency. |

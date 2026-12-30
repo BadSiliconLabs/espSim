@@ -1831,6 +1831,24 @@ def test_record_and_replay_a_test(ws, tmp_path):
     ns["test_recorded"]()                                   # the replay passes on its own
 
 
+def test_voltage_divider_reaches_the_sketch(ws, tmp_path):
+    ws.new_project(str(tmp_path / "divider"), template="empty")
+    ws.add_part("voltage_divider", id="sample", pins={"sig": 4}, props={"vin": 9, "r1": 5000, "r2": 1000})
+    ws.add_part("voltage_divider", id="half", pins={"sig": 6})
+    ws.write_file("sketch/sketch.ino", """void setup() { Serial.begin(115200); }
+void loop() {
+  Serial.printf("divider=%u mV, half=%u mV\\n", analogReadMilliVolts(4), analogReadMilliVolts(6));
+  delay(200);
+}
+""")
+    ws.start_sim()
+    assert ws.wait_serial(r"divider=.*\n", 40, since=0)["found"]
+    ws.run_for(1.0)                                          # let the initial ADC values reach the board
+    line = ws.wait_serial(r"divider=.*\n", 5, since=ws.sim_state()["serial_offset"])["match"]
+    m = re.search(r"divider=(\d+) mV, half=(\d+) mV", line)
+    assert m and abs(int(m[1]) - 1500) < 120 and abs(int(m[2]) - 2500) < 120, line
+
+
 def test_host_driven_sensors_and_joystick(ws, tmp_path):
     """PIR (digital), soil moisture (analog) and a joystick: start values and live changes reach the pins."""
     ws.new_project(str(tmp_path / "hs"), template="blink")

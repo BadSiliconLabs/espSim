@@ -404,6 +404,15 @@ class Project:
                     issues.append(Issue("error", pid, f"{ty} has no pin '{k}' (pins: {', '.join(sorted(names))})"))
             i2c_wired = "sda" in pins or "scl" in pins
             spi_wired = "dc" in pins
+            if ty == "voltage_divider":
+                try:
+                    volts = catalog.divider_voltage(p)
+                except ValueError as e:
+                    issues.append(Issue("error", pid, str(e)))
+                else:
+                    if "sig" in pins and round(volts, 12) > 3.3:   # 4.4 * 0.75 rounds just above 3.3
+                        issues.append(Issue("warning", pid, f"GPIO{pins['sig']}: voltage divider gives {volts:g} V, "
+                                            "over the 3.3 V ADC range. Increase r1 or reduce r2."))
             if ty in ("tp4056", "max17048"):
                 cell = next((q for q in self.parts if q.get("id") == p.get("cell")), None)
                 if not p.get("cell"):
@@ -535,6 +544,8 @@ class Project:
                     q["route"] = []
             if q.get("type") == "sd_card":
                 q["image"] = str(self.ensure_sd_image(p))
+            if q.get("type") == "voltage_divider":
+                q["type"] = "analog"                       # host drives the ADC, no engine device
             if q.get("type") == "keypad" and q.get("ctrl"):
                 q["pins"] = {}                              # scanned by its controller, not by GPIOs
             parts.append(q)

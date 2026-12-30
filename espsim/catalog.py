@@ -11,6 +11,7 @@ property passed through to the engine unchanged.
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -194,6 +195,11 @@ _add(PartSpec("potentiometer", "Potentiometer", "Basic I/O", "Analog voltage 0..
               (PropSpec("value", "float", 1.65, "initial voltage"),), size=(60, 60), interactive="analog"))
 _add(PartSpec("ldr", "Light sensor (LDR divider)", "Basic I/O", "Analog voltage that follows the light level slider.",
               (PinSpec("sig", "analog"),), (PropSpec("value", "float", 1.0),), size=(50, 50), interactive="analog"))
+_add(PartSpec("voltage_divider", "Voltage divider", "Basic I/O", "Two resistors from Vin to ground. The ADC sees Vin x R2 / (R1 + R2).",
+              (PinSpec("sig", "analog", desc="junction of R1 and R2 to an ADC-capable GPIO"),),
+              (PropSpec("vin", "float", 5.0, "supply voltage (V)"),
+               PropSpec("r1", "float", 10000.0, "Vin to sig (ohms)"),
+               PropSpec("r2", "float", 10000.0, "sig to ground (ohms)"))))
 _add(PartSpec("ws2812", "WS2812 / NeoPixel strip or matrix", "Basic I/O", "Addressable RGB LEDs on one data pin (RMT).",
               (PinSpec("din", "out"),),
               (PropSpec("count", "int", 8, "LEDs in a strip"), PropSpec("width", "int", 0, "matrix columns (0 = strip)"),
@@ -680,6 +686,18 @@ _i2c_pullup_props()
 # 20 mA comfortably per pin; 40 mA is its absolute maximum.
 LED_VF = {"red": 2.0, "orange": 2.0, "yellow": 2.1, "green": 3.0, "blue": 3.0, "white": 3.0}
 PIN_MA_OK, PIN_MA_MAX = 20.0, 40.0
+
+
+def divider_voltage(part: dict) -> float:
+    """Unclipped voltage at the midpoint, shared by the circuit check and simulation."""
+    props = PARTS["voltage_divider"].prop_defaults() | part
+    try:
+        vin, r1, r2 = (float(props[k]) for k in ("vin", "r1", "r2"))
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("vin (V), r1 and r2 (ohms) must be numbers") from None
+    if not all(math.isfinite(v) and v >= 0 for v in (vin, r1, r2)) or not 0 < r1 + r2 < math.inf:
+        raise ValueError("vin, r1 and r2 must be finite and non-negative, with a positive total resistance")
+    return vin * (r2 / (r1 + r2))
 
 
 def led_forward_voltage(color: str) -> float:
